@@ -14,6 +14,10 @@ categories = ["command-line-utilities", "development-tools::testing"]
 # Internal crates are not published; see docs/decisions/0004-distribution.md.
 publish = false
 
+# Not on crates.io, but released as a binary by cargo-dist (dist-workspace.toml).
+[package.metadata.dist]
+dist = true
+
 [[bin]]
 name = "relicstratum"
 path = "src/main.rs"

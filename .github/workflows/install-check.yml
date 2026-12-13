@@ -1,0 +1,43 @@
+name: install-check
+
+# Installs the published release the way users do, with the short install
+# links, on every platform it ships for, and runs the installed binary.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unix:
+    name: install (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-14, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: curl -fsSL https://is.gd/relicstratum | sh
+        run: curl -fsSL https://is.gd/relicstratum | sh
+      - name: run the installed binary
+        run: |
+          "$HOME/.relicstratum/bin/relicstratum" --version
+          "$HOME/.relicstratum/bin/relicstratum" about --json > about.json
+          grep -q THIRD_PARTY_LICENSES about.json
+
+  windows:
+    name: install (windows-2022)
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: irm https://is.gd/relicstratum_ps | iex
+        shell: powershell
+        run: irm https://is.gd/relicstratum_ps | iex
+      - name: run the installed binary
+        shell: powershell
+        run: |
+          & "$env:USERPROFILE\.relicstratum\bin\relicstratum.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
