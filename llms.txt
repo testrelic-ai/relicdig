@@ -14,6 +14,8 @@ Key facts:
 
 ## Docs
 
+- [Website](https://testrelic-ai.github.io/relicstratum/): overview, report views, architecture, FAQ
+- [Live demo report](https://testrelic-ai.github.io/relicstratum/demo/report/): a real run of examples/shop-node, with its [results.json](https://testrelic-ai.github.io/relicstratum/demo/results.json)
 - [README](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/README.md): overview, screenshots, quick start, FAQ
 - [Architecture](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/docs/architecture.md): components, per-test sequence, correlation, outputs, security model
 - [Install](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/docs/install.md)

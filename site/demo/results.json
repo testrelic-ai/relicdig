@@ -1,0 +1,1048 @@
+{
+  "schema_version": 1,
+  "tool": {
+    "name": "relicstratum",
+    "version": "0.1.0"
+  },
+  "run": {
+    "id": "20261213T220007Z-48a19d",
+    "project": "shop-node",
+    "started_at": "2026-12-13T22:00:07.0137737Z",
+    "finished_at": "2026-12-13T22:00:23.521405Z",
+    "wall_ms": 16507,
+    "workers": 1,
+    "mode": "spawn",
+    "config_sha256": "997c07d5a6e90a23de956a18821cbe4f14bfd97044d33c0e21675c929102b720",
+    "runner": {
+      "name": "playwright",
+      "version": "1.61.1"
+    },
+    "frontend_mode": "serve",
+    "backends": [
+      {
+        "name": "api",
+        "runtime": "node"
+      }
+    ],
+    "max_settle_ms": 5000,
+    "telemetry": {
+      "hits_between_tests": 0,
+      "late_requests": 0,
+      "backend_crashes": 0,
+      "startup_ms": 2355
+    }
+  },
+  "sources": [
+    {
+      "name": "local",
+      "kind": "local",
+      "path": "examples/shop-node"
+    }
+  ],
+  "files": [
+    {
+      "id": "f_63b503f77321",
+      "tier": "frontend",
+      "source": "local",
+      "path": "frontend/src/app.js",
+      "sha256": "6261c1fb209c51e8905d04410ee1ec8a5030829cd78a758398c0b46c655e4d55",
+      "language": "javascript",
+      "blocks": [
+        {
+          "id": "b_9da213e582f1",
+          "kind": "function",
+          "name": "render()",
+          "start_line": 11,
+          "end_line": 14,
+          "parent": null
+        },
+        {
+          "id": "b_b20ab70a6685",
+          "kind": "function",
+          "name": "applyCoupon()",
+          "start_line": 16,
+          "end_line": 30,
+          "parent": null
+        },
+        {
+          "id": "b_9b14373631aa",
+          "kind": "branch",
+          "name": "if (!res.ok)",
+          "start_line": 23,
+          "end_line": 25,
+          "parent": "b_b20ab70a6685"
+        },
+        {
+          "id": "b_31844a600937",
+          "kind": "branch",
+          "name": "else of if (!res.ok)",
+          "start_line": 25,
+          "end_line": 29,
+          "parent": "b_b20ab70a6685"
+        },
+        {
+          "id": "b_11578df46023",
+          "kind": "callback",
+          "name": "couponForm.addEventListener 'submit' callback",
+          "start_line": 32,
+          "end_line": 35,
+          "parent": null
+        },
+        {
+          "id": "b_d9e71f2ac8fd",
+          "kind": "callback",
+          "name": "payForm.addEventListener 'submit' callback",
+          "start_line": 37,
+          "end_line": 60,
+          "parent": null
+        },
+        {
+          "id": "b_1605e8375455",
+          "kind": "branch",
+          "name": "if (!number)",
+          "start_line": 40,
+          "end_line": 43,
+          "parent": "b_d9e71f2ac8fd"
+        },
+        {
+          "id": "b_89c885c561f4",
+          "kind": "branch",
+          "name": "if (!res.ok)",
+          "start_line": 51,
+          "end_line": 54,
+          "parent": "b_d9e71f2ac8fd"
+        },
+        {
+          "id": "b_52666309d908",
+          "kind": "branch",
+          "name": "else of if (!res.ok)",
+          "start_line": 54,
+          "end_line": 56,
+          "parent": "b_d9e71f2ac8fd"
+        },
+        {
+          "id": "b_01bc1f51f66d",
+          "kind": "branch",
+          "name": "catch",
+          "start_line": 57,
+          "end_line": 59,
+          "parent": "b_d9e71f2ac8fd"
+        }
+      ],
+      "code_lines": [
+        11,
+        12,
+        13,
+        16,
+        17,
+        18,
+        19,
+        20,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        32,
+        33,
+        34,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        44,
+        45,
+        46,
+        47,
+        48,
+        50,
+        51,
+        53,
+        54,
+        55,
+        57,
+        58
+      ]
+    },
+    {
+      "id": "f_9844831f0ffc",
+      "tier": "backend",
+      "source": "local",
+      "path": "backend/src/checkout.js",
+      "sha256": "8302ef1008959b73961e8b07db3a20665236c37ef65ebf611d1183e36cf11729",
+      "language": "javascript",
+      "backend": "api",
+      "blocks": [
+        {
+          "id": "b_3ec49f75851f",
+          "kind": "function",
+          "name": "chargeCard()",
+          "start_line": 8,
+          "end_line": 11,
+          "parent": null
+        },
+        {
+          "id": "b_9e65c0721a62",
+          "kind": "function",
+          "name": "sendReceipt()",
+          "start_line": 13,
+          "end_line": 16,
+          "parent": null
+        },
+        {
+          "id": "b_c8aec298f9eb",
+          "kind": "function",
+          "name": "checkout()",
+          "start_line": 18,
+          "end_line": 33,
+          "parent": null
+        },
+        {
+          "id": "b_829ad20c6eb3",
+          "kind": "branch",
+          "name": "if (!card)",
+          "start_line": 19,
+          "end_line": 21,
+          "parent": "b_c8aec298f9eb"
+        },
+        {
+          "id": "b_b6f64dee8fab",
+          "kind": "branch",
+          "name": "if (!charge.ok)",
+          "start_line": 23,
+          "end_line": 25,
+          "parent": "b_c8aec298f9eb"
+        },
+        {
+          "id": "b_3dbb1dfc73e9",
+          "kind": "callback",
+          "name": "setTimeout callback",
+          "start_line": 29,
+          "end_line": 31,
+          "parent": "b_c8aec298f9eb"
+        },
+        {
+          "id": "b_1cee4d39c0f9",
+          "kind": "function",
+          "name": "refund()",
+          "start_line": 35,
+          "end_line": 45,
+          "parent": null
+        },
+        {
+          "id": "b_a35606bb19f2",
+          "kind": "branch",
+          "name": "if (!order)",
+          "start_line": 37,
+          "end_line": 39,
+          "parent": "b_1cee4d39c0f9"
+        },
+        {
+          "id": "b_a82660773187",
+          "kind": "branch",
+          "name": "if (order.refunded)",
+          "start_line": 40,
+          "end_line": 42,
+          "parent": "b_1cee4d39c0f9"
+        }
+      ],
+      "code_lines": [
+        8,
+        9,
+        10,
+        13,
+        14,
+        15,
+        18,
+        19,
+        20,
+        22,
+        23,
+        24,
+        26,
+        27,
+        29,
+        30,
+        31,
+        32,
+        35,
+        36,
+        37,
+        38,
+        40,
+        41,
+        43,
+        44
+      ]
+    },
+    {
+      "id": "f_9ffabf78fb15",
+      "tier": "backend",
+      "source": "local",
+      "path": "backend/src/coupons.js",
+      "sha256": "b1a2d7070f69b3336ed3d74deb2a72a06f63281b049587d8b7c327df684fc89c",
+      "language": "javascript",
+      "backend": "api",
+      "blocks": [
+        {
+          "id": "b_f40384b01fce",
+          "kind": "function",
+          "name": "applyCoupon()",
+          "start_line": 10,
+          "end_line": 23,
+          "parent": null
+        },
+        {
+          "id": "b_c20bfdd4f432",
+          "kind": "branch",
+          "name": "if (!coupon)",
+          "start_line": 12,
+          "end_line": 14,
+          "parent": "b_f40384b01fce"
+        },
+        {
+          "id": "b_7c2a6351edd8",
+          "kind": "branch",
+          "name": "if (new Date(coupon.expires) < new Date…)",
+          "start_line": 15,
+          "end_line": 17,
+          "parent": "b_f40384b01fce"
+        },
+        {
+          "id": "b_686ff7bb165a",
+          "kind": "branch",
+          "name": "if (coupon.minSubtotal && subtotal < co…)",
+          "start_line": 18,
+          "end_line": 20,
+          "parent": "b_f40384b01fce"
+        }
+      ],
+      "code_lines": [
+        10,
+        11,
+        12,
+        13,
+        15,
+        16,
+        18,
+        19,
+        21,
+        22
+      ]
+    },
+    {
+      "id": "f_12824bdb5b57",
+      "tier": "backend",
+      "source": "local",
+      "path": "backend/src/server.js",
+      "sha256": "25a6051d207d353ba0e2de29bdf5f410558502027d047a43c35e58b53295f8c4",
+      "language": "javascript",
+      "backend": "api",
+      "blocks": [
+        {
+          "id": "b_09a7717771d9",
+          "kind": "function",
+          "name": "readJson()",
+          "start_line": 11,
+          "end_line": 15,
+          "parent": null
+        },
+        {
+          "id": "b_af1eb50a10ca",
+          "kind": "callback",
+          "name": "http.createServer callback",
+          "start_line": 17,
+          "end_line": 44,
+          "parent": null
+        },
+        {
+          "id": "b_75d1e17e9b6f",
+          "kind": "branch",
+          "name": "if (req.method === 'POST' && req.url ==…)",
+          "start_line": 20,
+          "end_line": 25,
+          "parent": "b_af1eb50a10ca"
+        },
+        {
+          "id": "b_93e090625981",
+          "kind": "branch",
+          "name": "if (req.method === 'POST' && req.url ==…)",
+          "start_line": 26,
+          "end_line": 31,
+          "parent": "b_af1eb50a10ca"
+        },
+        {
+          "id": "b_576ad100c10b",
+          "kind": "branch",
+          "name": "if (req.method === 'POST' && req.url ==…)",
+          "start_line": 32,
+          "end_line": 37,
+          "parent": "b_af1eb50a10ca"
+        },
+        {
+          "id": "b_192d0e087d25",
+          "kind": "branch",
+          "name": "catch",
+          "start_line": 40,
+          "end_line": 43,
+          "parent": "b_af1eb50a10ca"
+        }
+      ],
+      "code_lines": [
+        11,
+        12,
+        13,
+        14,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        26,
+        27,
+        28,
+        29,
+        30,
+        32,
+        33,
+        34,
+        35,
+        36,
+        38,
+        39,
+        40,
+        41,
+        42
+      ]
+    }
+  ],
+  "tests": [
+    {
+      "id": "t_d508438eea8f",
+      "title": "checkout › guest pays with card",
+      "file": "checkout.spec.js",
+      "line": 6,
+      "project": "chromium",
+      "status": "passed",
+      "duration_ms": 311,
+      "settled_ms": 307,
+      "error": null,
+      "trace_id": "27faeb622cf243f88d1c74ff770ce05d",
+      "worker": 0,
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/api/checkout",
+          "status": 201,
+          "ms": 26,
+          "backend": "api",
+          "traceparent": "00-27faeb622cf243f88d1c74ff770ce05d-ca814e58749f48ae-01"
+        }
+      ],
+      "coverage": {
+        "f_12824bdb5b57": {
+          "blocks": [
+            "b_09a7717771d9",
+            "b_af1eb50a10ca",
+            "b_93e090625981"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            14,
+            17,
+            18,
+            19,
+            20,
+            26,
+            27,
+            28,
+            29,
+            30
+          ],
+          "lines_miss": [
+            21,
+            22,
+            23,
+            24,
+            32,
+            33,
+            34,
+            35,
+            36,
+            38,
+            39,
+            40,
+            41,
+            42
+          ]
+        },
+        "f_63b503f77321": {
+          "blocks": [
+            "b_9da213e582f1",
+            "b_d9e71f2ac8fd",
+            "b_52666309d908"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            37,
+            38,
+            39,
+            40,
+            44,
+            45,
+            46,
+            47,
+            48,
+            50,
+            51,
+            54,
+            55,
+            57
+          ],
+          "lines_miss": [
+            16,
+            17,
+            18,
+            19,
+            20,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            32,
+            33,
+            34,
+            41,
+            42,
+            53,
+            58
+          ]
+        },
+        "f_9844831f0ffc": {
+          "blocks": [
+            "b_3ec49f75851f",
+            "b_9e65c0721a62",
+            "b_c8aec298f9eb",
+            "b_3dbb1dfc73e9"
+          ],
+          "lines_hit": [
+            8,
+            9,
+            10,
+            13,
+            14,
+            15,
+            18,
+            19,
+            22,
+            23,
+            26,
+            27,
+            29,
+            30,
+            31,
+            32
+          ],
+          "lines_miss": [
+            20,
+            24,
+            35,
+            36,
+            37,
+            38,
+            40,
+            41,
+            43,
+            44
+          ]
+        }
+      }
+    },
+    {
+      "id": "t_49f406a3cd73",
+      "title": "checkout › declined card shows error",
+      "file": "checkout.spec.js",
+      "line": 14,
+      "project": "chromium",
+      "status": "failed",
+      "duration_ms": 2224,
+      "settled_ms": 315,
+      "error": "Error: expect(locator).toHaveText(expected) failed\n\nLocator:  locator('#message')\nExpected: \"Payment failed: Card declined\"\nReceived: \"Payment failed: undefined\"\nTimeout:  2000ms\n\nCall log:\n  - Expect \"toHaveText\" with timeout 2000ms\n  - waiting for locator('#message')\n    - locator resolved to <p id=\"message\" role=\"status\"></p>\n    - unexpected value \"\"\n    19 × locator resolved to <p id=\"message\" role=\"status\">Payment failed: undefined</p>\n       - unexpected value \"Payment failed: undefined\"\n",
+      "trace_id": "633bd3eb476e4622bbaec65a5d3e170b",
+      "worker": 0,
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/api/checkout",
+          "status": 402,
+          "ms": 8,
+          "backend": "api",
+          "traceparent": "00-633bd3eb476e4622bbaec65a5d3e170b-a2793389071444bc-01"
+        }
+      ],
+      "coverage": {
+        "f_12824bdb5b57": {
+          "blocks": [
+            "b_09a7717771d9",
+            "b_af1eb50a10ca",
+            "b_93e090625981"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            14,
+            17,
+            18,
+            19,
+            20,
+            26,
+            27,
+            28,
+            29,
+            30
+          ],
+          "lines_miss": [
+            21,
+            22,
+            23,
+            24,
+            32,
+            33,
+            34,
+            35,
+            36,
+            38,
+            39,
+            40,
+            41,
+            42
+          ]
+        },
+        "f_63b503f77321": {
+          "blocks": [
+            "b_9da213e582f1",
+            "b_d9e71f2ac8fd",
+            "b_89c885c561f4"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            37,
+            38,
+            39,
+            40,
+            44,
+            45,
+            46,
+            47,
+            48,
+            50,
+            51,
+            53,
+            54,
+            57
+          ],
+          "lines_miss": [
+            16,
+            17,
+            18,
+            19,
+            20,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            32,
+            33,
+            34,
+            41,
+            42,
+            55,
+            58
+          ]
+        },
+        "f_9844831f0ffc": {
+          "blocks": [
+            "b_3ec49f75851f",
+            "b_c8aec298f9eb",
+            "b_b6f64dee8fab"
+          ],
+          "lines_hit": [
+            8,
+            9,
+            10,
+            18,
+            19,
+            22,
+            23,
+            24
+          ],
+          "lines_miss": [
+            13,
+            14,
+            15,
+            20,
+            26,
+            27,
+            29,
+            30,
+            31,
+            32,
+            35,
+            36,
+            37,
+            38,
+            40,
+            41,
+            43,
+            44
+          ]
+        }
+      }
+    },
+    {
+      "id": "t_1f6a8043337b",
+      "title": "checkout › empty card number blocked",
+      "file": "checkout.spec.js",
+      "line": 21,
+      "project": "chromium",
+      "status": "passed",
+      "duration_ms": 211,
+      "settled_ms": 315,
+      "error": null,
+      "trace_id": "9cf07b30ecb647349237fadf73f5607a",
+      "worker": 0,
+      "requests": [],
+      "coverage": {
+        "f_63b503f77321": {
+          "blocks": [
+            "b_9da213e582f1",
+            "b_d9e71f2ac8fd",
+            "b_1605e8375455"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            44,
+            45,
+            46,
+            47,
+            48,
+            50,
+            51,
+            54,
+            57
+          ],
+          "lines_miss": [
+            16,
+            17,
+            18,
+            19,
+            20,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            32,
+            33,
+            34,
+            53,
+            55,
+            58
+          ]
+        }
+      }
+    },
+    {
+      "id": "t_247e8c28dd68",
+      "title": "coupon › apply valid coupon",
+      "file": "coupon.spec.js",
+      "line": 6,
+      "project": "chromium",
+      "status": "passed",
+      "duration_ms": 242,
+      "settled_ms": 306,
+      "error": null,
+      "trace_id": "8c513cc2d7f44cc0ad5d8b454faa7a73",
+      "worker": 0,
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/api/coupons/apply",
+          "status": 200,
+          "ms": 9,
+          "backend": "api",
+          "traceparent": "00-8c513cc2d7f44cc0ad5d8b454faa7a73-c83e2a7dfaa844db-01"
+        }
+      ],
+      "coverage": {
+        "f_12824bdb5b57": {
+          "blocks": [
+            "b_09a7717771d9",
+            "b_af1eb50a10ca",
+            "b_75d1e17e9b6f"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            14,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "lines_miss": [
+            26,
+            27,
+            28,
+            29,
+            30,
+            32,
+            33,
+            34,
+            35,
+            36,
+            38,
+            39,
+            40,
+            41,
+            42
+          ]
+        },
+        "f_63b503f77321": {
+          "blocks": [
+            "b_9da213e582f1",
+            "b_b20ab70a6685",
+            "b_31844a600937",
+            "b_11578df46023"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            16,
+            17,
+            18,
+            19,
+            20,
+            22,
+            23,
+            25,
+            26,
+            27,
+            28,
+            32,
+            33,
+            34
+          ],
+          "lines_miss": [
+            24,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            44,
+            45,
+            46,
+            47,
+            48,
+            50,
+            51,
+            53,
+            54,
+            55,
+            57,
+            58
+          ]
+        },
+        "f_9ffabf78fb15": {
+          "blocks": [
+            "b_f40384b01fce"
+          ],
+          "lines_hit": [
+            10,
+            11,
+            12,
+            15,
+            18,
+            21,
+            22
+          ],
+          "lines_miss": [
+            13,
+            16,
+            19
+          ]
+        }
+      }
+    },
+    {
+      "id": "t_fe2fb8097feb",
+      "title": "coupon › reject expired coupon",
+      "file": "coupon.spec.js",
+      "line": 14,
+      "project": "chromium",
+      "status": "passed",
+      "duration_ms": 274,
+      "settled_ms": 313,
+      "error": null,
+      "trace_id": "529ed33076084ac7906780cbd9b62fcd",
+      "worker": 0,
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/api/coupons/apply",
+          "status": 400,
+          "ms": 8,
+          "backend": "api",
+          "traceparent": "00-529ed33076084ac7906780cbd9b62fcd-66489d9df3b5414a-01"
+        }
+      ],
+      "coverage": {
+        "f_12824bdb5b57": {
+          "blocks": [
+            "b_09a7717771d9",
+            "b_af1eb50a10ca",
+            "b_75d1e17e9b6f"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            14,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "lines_miss": [
+            26,
+            27,
+            28,
+            29,
+            30,
+            32,
+            33,
+            34,
+            35,
+            36,
+            38,
+            39,
+            40,
+            41,
+            42
+          ]
+        },
+        "f_63b503f77321": {
+          "blocks": [
+            "b_9da213e582f1",
+            "b_b20ab70a6685",
+            "b_9b14373631aa",
+            "b_11578df46023"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            16,
+            17,
+            18,
+            19,
+            20,
+            22,
+            23,
+            24,
+            25,
+            32,
+            33,
+            34
+          ],
+          "lines_miss": [
+            26,
+            27,
+            28,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            44,
+            45,
+            46,
+            47,
+            48,
+            50,
+            51,
+            53,
+            54,
+            55,
+            57,
+            58
+          ]
+        },
+        "f_9ffabf78fb15": {
+          "blocks": [
+            "b_f40384b01fce",
+            "b_7c2a6351edd8"
+          ],
+          "lines_hit": [
+            10,
+            11,
+            12,
+            15,
+            16
+          ],
+          "lines_miss": [
+            13,
+            18,
+            19,
+            21,
+            22
+          ]
+        }
+      }
+    }
+  ],
+  "warnings": []
+}

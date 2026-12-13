@@ -6,3 +6,4 @@
 **/playwright-report/
 *.snap.new
 /THIRD_PARTY_LICENSES.html
+_site/

@@ -1,0 +1,290 @@
+<?xml version="1.0" ?>
+<!DOCTYPE coverage SYSTEM "http://cobertura.sourceforge.net/xml/coverage-04.dtd">
+<coverage line-rate="0.7778" branch-rate="0.5294" lines-covered="77" lines-valid="99" branches-covered="9" branches-valid="17" complexity="0" version="relicstratum 0.1.0" timestamp="1797199223">
+  <sources>
+    <source>examples/shop-node</source>
+  </sources>
+  <packages>
+    <package name="backend.api" line-rate="0.6667" branch-rate="0.3636" complexity="0">
+      <classes>
+        <class name="backend.src.checkout" filename="backend/src/checkout.js" line-rate="0.6538" branch-rate="0.2500" complexity="0">
+          <methods>
+            <method name="chargeCard()" signature="" line-rate="1.0000" branch-rate="1">
+              <lines>
+                <line number="8" hits="2" branch="false"/>
+                <line number="9" hits="2" branch="false"/>
+                <line number="10" hits="2" branch="false"/>
+              </lines>
+            </method>
+            <method name="sendReceipt()" signature="" line-rate="1.0000" branch-rate="1">
+              <lines>
+                <line number="13" hits="1" branch="false"/>
+                <line number="14" hits="1" branch="false"/>
+                <line number="15" hits="1" branch="false"/>
+              </lines>
+            </method>
+            <method name="checkout()" signature="" line-rate="0.9167" branch-rate="0.5000">
+              <lines>
+                <line number="18" hits="2" branch="false"/>
+                <line number="19" hits="2" branch="true" condition-coverage="0% (0/1)"/>
+                <line number="20" hits="0" branch="false"/>
+                <line number="22" hits="2" branch="false"/>
+                <line number="23" hits="2" branch="true" condition-coverage="100% (1/1)"/>
+                <line number="24" hits="1" branch="false"/>
+                <line number="26" hits="1" branch="false"/>
+                <line number="27" hits="1" branch="false"/>
+                <line number="29" hits="1" branch="false"/>
+                <line number="30" hits="1" branch="false"/>
+                <line number="31" hits="1" branch="false"/>
+                <line number="32" hits="1" branch="false"/>
+              </lines>
+            </method>
+            <method name="setTimeout callback" signature="" line-rate="1.0000" branch-rate="1">
+              <lines>
+                <line number="29" hits="1" branch="false"/>
+                <line number="30" hits="1" branch="false"/>
+                <line number="31" hits="1" branch="false"/>
+              </lines>
+            </method>
+            <method name="refund()" signature="" line-rate="0.0000" branch-rate="0.0000">
+              <lines>
+                <line number="35" hits="0" branch="false"/>
+                <line number="36" hits="0" branch="false"/>
+                <line number="37" hits="0" branch="true" condition-coverage="0% (0/1)"/>
+                <line number="38" hits="0" branch="false"/>
+                <line number="40" hits="0" branch="true" condition-coverage="0% (0/1)"/>
+                <line number="41" hits="0" branch="false"/>
+                <line number="43" hits="0" branch="false"/>
+                <line number="44" hits="0" branch="false"/>
+              </lines>
+            </method>
+          </methods>
+          <lines>
+            <line number="8" hits="2" branch="false"/>
+            <line number="9" hits="2" branch="false"/>
+            <line number="10" hits="2" branch="false"/>
+            <line number="13" hits="1" branch="false"/>
+            <line number="14" hits="1" branch="false"/>
+            <line number="15" hits="1" branch="false"/>
+            <line number="18" hits="2" branch="false"/>
+            <line number="19" hits="2" branch="true" condition-coverage="0% (0/1)"/>
+            <line number="20" hits="0" branch="false"/>
+            <line number="22" hits="2" branch="false"/>
+            <line number="23" hits="2" branch="true" condition-coverage="100% (1/1)"/>
+            <line number="24" hits="1" branch="false"/>
+            <line number="26" hits="1" branch="false"/>
+            <line number="27" hits="1" branch="false"/>
+            <line number="29" hits="1" branch="false"/>
+            <line number="30" hits="1" branch="false"/>
+            <line number="31" hits="1" branch="false"/>
+            <line number="32" hits="1" branch="false"/>
+            <line number="35" hits="0" branch="false"/>
+            <line number="36" hits="0" branch="false"/>
+            <line number="37" hits="0" branch="true" condition-coverage="0% (0/1)"/>
+            <line number="38" hits="0" branch="false"/>
+            <line number="40" hits="0" branch="true" condition-coverage="0% (0/1)"/>
+            <line number="41" hits="0" branch="false"/>
+            <line number="43" hits="0" branch="false"/>
+            <line number="44" hits="0" branch="false"/>
+          </lines>
+        </class>
+        <class name="backend.src.coupons" filename="backend/src/coupons.js" line-rate="0.8000" branch-rate="0.3333" complexity="0">
+          <methods>
+            <method name="applyCoupon()" signature="" line-rate="0.8000" branch-rate="0.3333">
+              <lines>
+                <line number="10" hits="2" branch="false"/>
+                <line number="11" hits="2" branch="false"/>
+                <line number="12" hits="2" branch="true" condition-coverage="0% (0/1)"/>
+                <line number="13" hits="0" branch="false"/>
+                <line number="15" hits="2" branch="true" condition-coverage="100% (1/1)"/>
+                <line number="16" hits="1" branch="false"/>
+                <line number="18" hits="1" branch="true" condition-coverage="0% (0/1)"/>
+                <line number="19" hits="0" branch="false"/>
+                <line number="21" hits="1" branch="false"/>
+                <line number="22" hits="1" branch="false"/>
+              </lines>
+            </method>
+          </methods>
+          <lines>
+            <line number="10" hits="2" branch="false"/>
+            <line number="11" hits="2" branch="false"/>
+            <line number="12" hits="2" branch="true" condition-coverage="0% (0/1)"/>
+            <line number="13" hits="0" branch="false"/>
+            <line number="15" hits="2" branch="true" condition-coverage="100% (1/1)"/>
+            <line number="16" hits="1" branch="false"/>
+            <line number="18" hits="1" branch="true" condition-coverage="0% (0/1)"/>
+            <line number="19" hits="0" branch="false"/>
+            <line number="21" hits="1" branch="false"/>
+            <line number="22" hits="1" branch="false"/>
+          </lines>
+        </class>
+        <class name="backend.src.server" filename="backend/src/server.js" line-rate="0.6296" branch-rate="0.5000" complexity="0">
+          <methods>
+            <method name="readJson()" signature="" line-rate="1.0000" branch-rate="1">
+              <lines>
+                <line number="11" hits="4" branch="false"/>
+                <line number="12" hits="4" branch="false"/>
+                <line number="13" hits="4" branch="false"/>
+                <line number="14" hits="4" branch="false"/>
+              </lines>
+            </method>
+            <method name="http.createServer callback" signature="" line-rate="0.5652" branch-rate="0.5000">
+              <lines>
+                <line number="17" hits="4" branch="false"/>
+                <line number="18" hits="4" branch="false"/>
+                <line number="19" hits="4" branch="false"/>
+                <line number="20" hits="4" branch="true" condition-coverage="100% (1/1)"/>
+                <line number="21" hits="2" branch="false"/>
+                <line number="22" hits="2" branch="false"/>
+                <line number="23" hits="2" branch="false"/>
+                <line number="24" hits="2" branch="false"/>
+                <line number="26" hits="2" branch="true" condition-coverage="100% (1/1)"/>
+                <line number="27" hits="2" branch="false"/>
+                <line number="28" hits="2" branch="false"/>
+                <line number="29" hits="2" branch="false"/>
+                <line number="30" hits="2" branch="false"/>
+                <line number="32" hits="0" branch="true" condition-coverage="0% (0/1)"/>
+                <line number="33" hits="0" branch="false"/>
+                <line number="34" hits="0" branch="false"/>
+                <line number="35" hits="0" branch="false"/>
+                <line number="36" hits="0" branch="false"/>
+                <line number="38" hits="0" branch="false"/>
+                <line number="39" hits="0" branch="false"/>
+                <line number="40" hits="0" branch="true" condition-coverage="0% (0/1)"/>
+                <line number="41" hits="0" branch="false"/>
+                <line number="42" hits="0" branch="false"/>
+              </lines>
+            </method>
+          </methods>
+          <lines>
+            <line number="11" hits="4" branch="false"/>
+            <line number="12" hits="4" branch="false"/>
+            <line number="13" hits="4" branch="false"/>
+            <line number="14" hits="4" branch="false"/>
+            <line number="17" hits="4" branch="false"/>
+            <line number="18" hits="4" branch="false"/>
+            <line number="19" hits="4" branch="false"/>
+            <line number="20" hits="4" branch="true" condition-coverage="100% (1/1)"/>
+            <line number="21" hits="2" branch="false"/>
+            <line number="22" hits="2" branch="false"/>
+            <line number="23" hits="2" branch="false"/>
+            <line number="24" hits="2" branch="false"/>
+            <line number="26" hits="2" branch="true" condition-coverage="100% (1/1)"/>
+            <line number="27" hits="2" branch="false"/>
+            <line number="28" hits="2" branch="false"/>
+            <line number="29" hits="2" branch="false"/>
+            <line number="30" hits="2" branch="false"/>
+            <line number="32" hits="0" branch="true" condition-coverage="0% (0/1)"/>
+            <line number="33" hits="0" branch="false"/>
+            <line number="34" hits="0" branch="false"/>
+            <line number="35" hits="0" branch="false"/>
+            <line number="36" hits="0" branch="false"/>
+            <line number="38" hits="0" branch="false"/>
+            <line number="39" hits="0" branch="false"/>
+            <line number="40" hits="0" branch="true" condition-coverage="0% (0/1)"/>
+            <line number="41" hits="0" branch="false"/>
+            <line number="42" hits="0" branch="false"/>
+          </lines>
+        </class>
+      </classes>
+    </package>
+    <package name="frontend.local" line-rate="0.9722" branch-rate="0.8333" complexity="0">
+      <classes>
+        <class name="frontend.src.app" filename="frontend/src/app.js" line-rate="0.9722" branch-rate="0.8333" complexity="0">
+          <methods>
+            <method name="render()" signature="" line-rate="1.0000" branch-rate="1">
+              <lines>
+                <line number="11" hits="5" branch="false"/>
+                <line number="12" hits="5" branch="false"/>
+                <line number="13" hits="5" branch="false"/>
+              </lines>
+            </method>
+            <method name="applyCoupon()" signature="" line-rate="1.0000" branch-rate="1.0000">
+              <lines>
+                <line number="16" hits="2" branch="false"/>
+                <line number="17" hits="2" branch="false"/>
+                <line number="18" hits="2" branch="false"/>
+                <line number="19" hits="2" branch="false"/>
+                <line number="20" hits="2" branch="false"/>
+                <line number="22" hits="2" branch="false"/>
+                <line number="23" hits="2" branch="true" condition-coverage="100% (1/1)"/>
+                <line number="24" hits="1" branch="false"/>
+                <line number="25" hits="2" branch="true" condition-coverage="100% (1/1)"/>
+                <line number="26" hits="1" branch="false"/>
+                <line number="27" hits="1" branch="false"/>
+                <line number="28" hits="1" branch="false"/>
+              </lines>
+            </method>
+            <method name="couponForm.addEventListener &apos;submit&apos; callback" signature="" line-rate="1.0000" branch-rate="1">
+              <lines>
+                <line number="32" hits="2" branch="false"/>
+                <line number="33" hits="2" branch="false"/>
+                <line number="34" hits="2" branch="false"/>
+              </lines>
+            </method>
+            <method name="payForm.addEventListener &apos;submit&apos; callback" signature="" line-rate="0.9444" branch-rate="0.7500">
+              <lines>
+                <line number="37" hits="3" branch="false"/>
+                <line number="38" hits="3" branch="false"/>
+                <line number="39" hits="3" branch="false"/>
+                <line number="40" hits="3" branch="true" condition-coverage="100% (1/1)"/>
+                <line number="41" hits="1" branch="false"/>
+                <line number="42" hits="1" branch="false"/>
+                <line number="44" hits="3" branch="false"/>
+                <line number="45" hits="3" branch="false"/>
+                <line number="46" hits="3" branch="false"/>
+                <line number="47" hits="3" branch="false"/>
+                <line number="48" hits="3" branch="false"/>
+                <line number="50" hits="3" branch="false"/>
+                <line number="51" hits="3" branch="true" condition-coverage="100% (1/1)"/>
+                <line number="53" hits="1" branch="false"/>
+                <line number="54" hits="3" branch="true" condition-coverage="100% (1/1)"/>
+                <line number="55" hits="1" branch="false"/>
+                <line number="57" hits="3" branch="true" condition-coverage="0% (0/1)"/>
+                <line number="58" hits="0" branch="false"/>
+              </lines>
+            </method>
+          </methods>
+          <lines>
+            <line number="11" hits="5" branch="false"/>
+            <line number="12" hits="5" branch="false"/>
+            <line number="13" hits="5" branch="false"/>
+            <line number="16" hits="2" branch="false"/>
+            <line number="17" hits="2" branch="false"/>
+            <line number="18" hits="2" branch="false"/>
+            <line number="19" hits="2" branch="false"/>
+            <line number="20" hits="2" branch="false"/>
+            <line number="22" hits="2" branch="false"/>
+            <line number="23" hits="2" branch="true" condition-coverage="100% (1/1)"/>
+            <line number="24" hits="1" branch="false"/>
+            <line number="25" hits="2" branch="true" condition-coverage="100% (1/1)"/>
+            <line number="26" hits="1" branch="false"/>
+            <line number="27" hits="1" branch="false"/>
+            <line number="28" hits="1" branch="false"/>
+            <line number="32" hits="2" branch="false"/>
+            <line number="33" hits="2" branch="false"/>
+            <line number="34" hits="2" branch="false"/>
+            <line number="37" hits="3" branch="false"/>
+            <line number="38" hits="3" branch="false"/>
+            <line number="39" hits="3" branch="false"/>
+            <line number="40" hits="3" branch="true" condition-coverage="100% (1/1)"/>
+            <line number="41" hits="1" branch="false"/>
+            <line number="42" hits="1" branch="false"/>
+            <line number="44" hits="3" branch="false"/>
+            <line number="45" hits="3" branch="false"/>
+            <line number="46" hits="3" branch="false"/>
+            <line number="47" hits="3" branch="false"/>
+            <line number="48" hits="3" branch="false"/>
+            <line number="50" hits="3" branch="false"/>
+            <line number="51" hits="3" branch="true" condition-coverage="100% (1/1)"/>
+            <line number="53" hits="1" branch="false"/>
+            <line number="54" hits="3" branch="true" condition-coverage="100% (1/1)"/>
+            <line number="55" hits="1" branch="false"/>
+            <line number="57" hits="3" branch="true" condition-coverage="0% (0/1)"/>
+            <line number="58" hits="0" branch="false"/>
+          </lines>
+        </class>
+      </classes>
+    </package>
+  </packages>
+</coverage>
