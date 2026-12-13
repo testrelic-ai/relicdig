@@ -77,29 +77,57 @@ fn record(
     }
     let _ = writeln!(out, "FNF:{fnf}");
     let _ = writeln!(out, "FNH:{fnh}");
+    // Each branch block is one branch point with two outcomes, "entered" and
+    // "not entered", anchored on a counted line: the block's own first line,
+    // else its first counted line. lcov 2 checks that a hit line has an
+    // evaluated outcome and that branches on a line that did not run are
+    // marked "-" (not evaluated), so the two must agree. A block that ran
+    // proves its anchor line ran, so that line's count is raised to match.
+    let mut lines = line_counts.clone();
+    let mut anchored: Vec<(u32, u32)> = Vec::new();
+    for b in f.blocks.iter().filter(|b| !b.kind.is_function_like()) {
+        let anchor = if lines.contains_key(&b.start_line) {
+            Some(b.start_line)
+        } else {
+            lines
+                .range(b.start_line..=b.end_line)
+                .next()
+                .map(|(l, _)| *l)
+        };
+        let Some(line) = anchor else { continue };
+        let c = block_counts.get(&b.id).copied().unwrap_or(0);
+        let da = lines.entry(line).or_insert(0);
+        *da = (*da).max(c);
+        anchored.push((line, c));
+    }
     let mut brf = 0;
     let mut brh = 0;
     let mut per_line: HashMap<u32, u32> = HashMap::new();
-    for b in f.blocks.iter().filter(|b| !b.kind.is_function_like()) {
-        let idx = per_line.entry(b.start_line).or_insert(0);
-        let c = block_counts.get(&b.id).copied().unwrap_or(0);
-        let _ = writeln!(out, "BRDA:{},0,{},{c}", b.start_line, *idx);
-        *idx += 1;
-        brf += 1;
-        if c > 0 {
-            brh += 1;
+    for (line, entered) in anchored {
+        let block = per_line.entry(line).or_insert(0);
+        let ran = lines.get(&line).copied().unwrap_or(0);
+        if ran == 0 {
+            let _ = writeln!(out, "BRDA:{line},{block},0,-");
+            let _ = writeln!(out, "BRDA:{line},{block},1,-");
+        } else {
+            let skipped = ran - entered.min(ran);
+            let _ = writeln!(out, "BRDA:{line},{block},0,{entered}");
+            let _ = writeln!(out, "BRDA:{line},{block},1,{skipped}");
+            brh += u32::from(entered > 0) + u32::from(skipped > 0);
         }
+        *block += 1;
+        brf += 2;
     }
     let _ = writeln!(out, "BRF:{brf}");
     let _ = writeln!(out, "BRH:{brh}");
     let mut lh = 0;
-    for (line, c) in line_counts {
+    for (line, c) in &lines {
         let _ = writeln!(out, "DA:{line},{c}");
         if *c > 0 {
             lh += 1;
         }
     }
-    let _ = writeln!(out, "LF:{}", line_counts.len());
+    let _ = writeln!(out, "LF:{}", lines.len());
     let _ = writeln!(out, "LH:{lh}");
     out.push_str("end_of_record\n");
 }
@@ -176,6 +204,57 @@ mod tests {
     fn per_test_and_merged_sections() {
         let text = render(&fixture::results(), Some(Path::new("/repo")));
         insta::assert_snapshot!(text);
+    }
+
+    /// The consistency rules lcov 2's `genhtml` enforces between lines and
+    /// branches: every branch sits on a line with a `DA` record; a line that
+    /// ran has an outcome that was taken; a line that did not run has only
+    /// "-" (not evaluated) outcomes.
+    fn assert_lcov2_consistent(text: &str) {
+        for section in text.split("end_of_record") {
+            let mut da: HashMap<u32, u64> = HashMap::new();
+            let mut brda: HashMap<u32, Vec<String>> = HashMap::new();
+            for line in section.lines() {
+                if let Some(rest) = line.strip_prefix("DA:") {
+                    let (l, c) = rest.split_once(',').unwrap();
+                    da.insert(l.parse().unwrap(), c.parse().unwrap());
+                } else if let Some(rest) = line.strip_prefix("BRDA:") {
+                    let parts: Vec<&str> = rest.split(',').collect();
+                    brda.entry(parts[0].parse().unwrap())
+                        .or_default()
+                        .push(parts[3].to_string());
+                }
+            }
+            for (line, outcomes) in &brda {
+                let hits = *da
+                    .get(line)
+                    .unwrap_or_else(|| panic!("branch on line {line} has no DA record"));
+                if hits > 0 {
+                    assert!(
+                        outcomes.iter().any(|o| o != "-" && o != "0"),
+                        "line {line} ran but no branch outcome was taken: {outcomes:?}"
+                    );
+                } else {
+                    assert!(
+                        outcomes.iter().all(|o| o == "-"),
+                        "line {line} did not run but has evaluated branches: {outcomes:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lines_and_branches_agree_the_way_lcov_2_checks() {
+        assert_lcov2_consistent(&render(&fixture::results(), None));
+        // A real run: shop-node, where `if (!coupon)` runs but is never entered.
+        let shop: Results = serde_json::from_str(include_str!(
+            "../../rs-suggest/src/testdata/shop-node.results.json"
+        ))
+        .unwrap();
+        let text = render(&shop, None);
+        assert_lcov2_consistent(&text);
+        assert!(text.contains("BRDA:12,0,0,0\nBRDA:12,0,1,1\n"), "{text}");
     }
 
     #[test]

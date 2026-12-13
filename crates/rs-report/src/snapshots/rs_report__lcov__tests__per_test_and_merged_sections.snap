@@ -28,8 +28,9 @@ FNDA:1,render()
 FNDA:1,form.addEventListener 'submit' callback
 FNF:2
 FNH:2
-BRDA:8,0,0,0
-BRF:1
+BRDA:8,0,0,-
+BRDA:8,0,1,-
+BRF:2
 BRH:0
 DA:1,1
 DA:2,1
@@ -49,8 +50,9 @@ FNDA:1,render()
 FNDA:0,form.addEventListener 'submit' callback
 FNF:2
 FNH:1
-BRDA:8,0,0,0
-BRF:1
+BRDA:8,0,0,-
+BRDA:8,0,1,-
+BRF:2
 BRH:0
 DA:1,1
 DA:2,1
@@ -70,8 +72,9 @@ FNDA:2,render()
 FNDA:1,form.addEventListener 'submit' callback
 FNF:2
 FNH:2
-BRDA:8,0,0,0
-BRF:1
+BRDA:8,0,0,-
+BRDA:8,0,1,-
+BRF:2
 BRH:0
 DA:1,2
 DA:2,2
