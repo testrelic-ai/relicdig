@@ -1,0 +1,9 @@
+# Steps cargo-dist runs before each release build (github-build-setup in
+# dist-workspace.toml): every archive ships the third-party license notices.
+- name: Install cargo-about
+  uses: taiki-e/install-action@v2
+  with:
+    tool: cargo-about
+- name: Generate THIRD_PARTY_LICENSES.html
+  shell: bash
+  run: cargo about generate about.hbs -o THIRD_PARTY_LICENSES.html
