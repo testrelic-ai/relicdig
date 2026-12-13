@@ -149,7 +149,7 @@ $ relicstratum suggest
 
 | Provider | `provider` | Default model | Key variable |
 | --- | --- | --- | --- |
-| [Ostra](https://testrelic.ai) by TestRelic AI | `ostra` | `ostra-pro` | `OSTRA_API_KEY` |
+| [Ostra](https://testrelic.ai) | `TestRelic AI` | `ostra-pro` | `OSTRA_API_KEY` |
 | Claude (Anthropic) | `anthropic` | `claude-opus-5-5` | `ANTHROPIC_API_KEY` |
 | OpenAI | `openai` | set `model` | `OPENAI_API_KEY` |
 | Ollama (local) | `ollama` | set `model` | none |
@@ -184,10 +184,10 @@ flowchart LR
 Around every test:
 
 1. **Reset:** RelicStratum opens a window for the test in the gateway and resets the backend's V8 coverage counters.
-2. **Run:** it runs exactly one Playwright test against the gateway's URL.
-3. **Frontend:** the gateway serves your frontend with a counter at the top of every block, so the browser reports the blocks it ran.
-4. **Backend:** the gateway forwards backend routes with a W3C `traceparent` for the test.
-5. **Settle:** after the test, a settle window waits until no request is in flight and nothing has happened for `settle_ms`, so work that finishes after the response (a receipt sent 50 ms later) belongs to the test that caused it.
+2. **Run:** It runs exactly one Playwright test against the gateway's URL.
+3. **Frontend:** The gateway serves your frontend with a counter at the top of every block, so the browser reports the blocks it ran.
+4. **Backend:** The gateway forwards backend routes with a W3C `traceparent` for the test.
+5. **Settle:** After the test, a settle window waits until no request is in flight and nothing has happened for `settle_ms`, so work that finishes after the response (a receipt sent 50 ms later) belongs to the test that caused it.
 6. **Read:** RelicStratum reads the backend's precise coverage and the browser's hits, maps both onto the scanned blocks and lines (through inline source maps for TypeScript), and writes the test's record.
 
 | Crate | Role |
@@ -212,7 +212,7 @@ RelicStratum v1 is being built in [ten milestones](docs/status.md). M0 to M3 are
 | Area | Works today | Planned |
 | --- | --- | --- |
 | Test runner | Playwright | |
-| Backend | Node.js: JavaScript, and TypeScript through `tsx` | Python (M5) |
+| Backend | Node.js: JavaScript and TypeScript through `tsx` | Python (M5) |
 | Frontend | Static frontends served by RelicStratum (`serve` mode) | Dev servers in proxy mode, source maps, CSP, HMR (M4) |
 | Reports | HTML, `results.json`, LCOV, Cobertura, Markdown, AI-suggested tests | `impact` and PR comments (M8) |
 | Sources | Local folders | Cloud Git (M6) |
@@ -222,7 +222,7 @@ RelicStratum v1 is being built in [ten milestones](docs/status.md). M0 to M3 are
 
 ## Install
 
-RelicStratum is one self-contained executable written in Rust. It does not need Node, Python or anything else for itself; your suite still needs whatever it needs (for Playwright, Node and its browsers).
+RelicStratum is one self-contained executable written in Rust. It doesn't require Node, Python, or anything else to run; your suite still needs whatever it needs (for Playwright, Node and its browsers).
 
 ```sh
 cargo install --git https://github.com/testrelic-ai/relicstratum relicstratum
@@ -234,7 +234,7 @@ See [docs/install.md](docs/install.md) for building from a checkout.
 
 ### What is per-test end-to-end coverage?
 
-Code coverage measured separately for each end-to-end test, across the browser and the backend at once. Instead of one number for the whole suite, you get, for every test, the exact functions, branches and lines it executed in each tier. That tells you what a test really exercises, what no test reaches and which tests matter for a change.
+Code coverage measured separately for each end-to-end test, across the browser and the backend at once. Instead of one number for the whole suite, you get, for every test, the exact functions, branches and lines it executed in each tier. That shows what a test really exercises, what no test reaches, and which tests matter for a change.
 
 ### How is RelicStratum different from Istanbul (nyc), c8 or coverage.py?
 
@@ -246,7 +246,7 @@ No. RelicStratum starts your backend under its coverage collector and puts a gat
 
 ### Which languages and frameworks are supported?
 
-Today: Playwright suites; Node.js backends in JavaScript, or in TypeScript run through `tsx`; static frontends served by RelicStratum. The scanner already reads JavaScript, TypeScript, JSX, TSX and Python. Python backends and dev-server frontends are next on the [milestone plan](docs/status.md).
+Today: Playwright suites; Node.js backends in JavaScript or TypeScript run through `tsx`; static frontends served by RelicStratum. The scanner already reads JavaScript, TypeScript, JSX, TSX and Python. Python backends and dev-server frontends are next on the [milestone plan](docs/status.md).
 
 ### Does RelicStratum send my code anywhere?
 
@@ -262,7 +262,7 @@ Each test ends with a settle window. RelicStratum waits until no request is in f
 
 ### Does it work in CI?
 
-Yes. RelicStratum is one executable with no runtime dependencies, it writes LCOV, Cobertura and a Markdown summary, and its exit codes tell failed tests (1) apart from usage or configuration (2), environment (3) and collector (5) problems. PR comments and test impact analysis come with milestone M8.
+Yes. RelicStratum is one executable with no runtime dependencies; it writes LCOV, Cobertura and a Markdown summary, and its exit codes tell failed tests (1) apart from usage or configuration (2), environment (3) and collector (5) problems. PR comments and test impact analysis come with milestone M8.
 
 ### Is RelicStratum free? What is the license?
 
@@ -296,7 +296,4 @@ Contributions are accepted under the Developer Certificate of Origin; see [CONTR
 </a>
 
 **Developed and maintained by [TestRelic AI](https://testrelic.ai)**
-
-RelicStratum is an open-source project by TestRelic AI · [testrelic.ai](https://testrelic.ai)
-
 </div>
