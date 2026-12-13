@@ -7,7 +7,7 @@ The v1 build plan has ten milestones in strict order (see the build spec). This 
 | M0 Workspace and licensing | Done locally; CI workflows written, not yet run on GitHub |
 | M1 Config and scan | Done |
 | M2 Prototype parity | Done |
-| M3 Reports | Done, with one check left to CI (below) |
+| M3 Reports | Done |
 | M4 Real frontends (proxy mode, source maps, CSP, HMR) | Not started |
 | M5 Python and TypeScript backends | Not started (the Node bootloader for `start:` commands exists, untested) |
 | M6 Cloud Git | Not started (`rs-git` holds the interface only) |
@@ -23,7 +23,7 @@ The v1 build plan has ten milestones in strict order (see the build spec). This 
 
 **M2.** `relicstratum run` on `examples/shop-node` reproduces the spec's per-test table exactly (see docs/decisions/0005); the receipt sent 50 ms after the response is attributed to "guest pays with card"; with `relicstratum.crash.yaml` the backend dies on the first request, that test is `infra_error` with the backend's log tail and the request that killed it (status 0), the backend restarts, the next test passes, and the run exits 5. Both are automated in `crates/relicstratum/tests/examples.rs` (`RELICSTRATUM_E2E=1`) against `tests/golden/shop-node.json`.
 
-**M3.** The HTML report opens from `file://` in headless Chromium with no console errors and no network requests, and every view, deep link and keyboard shortcut works (`tests/report/check.cjs`). `cobertura.xml` validates against the published `coverage-04.dtd` (checked with lxml). **Left to CI:** running `genhtml` on `lcov.info`; it was not run locally. The LCOV writer's record grammar is unit-tested, and the CI `e2e` job runs `genhtml` and `xmllint --dtdvalid` on Ubuntu.
+**M3.** The HTML report opens from `file://` in headless Chromium with no console errors and no network requests, and every view, deep link and keyboard shortcut works (`tests/report/check.cjs`). `cobertura.xml` validates against the published `coverage-04.dtd` (checked with lxml). On Ubuntu, the CI `e2e` job runs `genhtml` (lcov 2.x) on `lcov.info` and `xmllint --dtdvalid` on `cobertura.xml` from a fresh run. Its first run caught a real defect that lcov 1.x never flagged: a branch whose condition line ran but whose block did not was written with a single `0` outcome, which lcov 2 rejects as inconsistent. Each branch point now has two outcomes (entered, not entered) on a counted line, and a unit test checks lcov 2's line/branch consistency rules on a real run.
 
 ## Added outside the milestone plan (2026-12-13)
 
