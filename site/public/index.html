@@ -391,34 +391,42 @@
     <p class="kicker">AI-suggested tests</p>
     <h2>Let a model draft the tests that are missing</h2>
     <p class="sub">With an <code>ai</code> block in the config, <code>relicstratum suggest</code> (or <code>run --suggest</code>) sends the run's gaps to a model you choose, checks its answer and adds the drafts to the report.</p>
-    <div class="split">
-      <div>
-        <div class="providers">
-          <div class="prov"><b>Ostra</b><code>testrelic</code><span class="muted">TestRelic AI · default ostra-pro</span></div>
-          <div class="prov"><b>Claude</b><code>anthropic</code><span class="muted">Anthropic · default claude-opus-5-5</span></div>
-          <div class="prov"><b>OpenAI</b><code>openai</code><span class="muted">set the model</span></div>
-          <div class="prov"><b>Ollama</b><code>ollama</code><span class="muted">local, no key</span></div>
-          <div class="prov"><b>OpenRouter</b><code>openrouter</code><span class="muted">set the model</span></div>
-          <div class="prov"><b>Any router</b><code>openai-compatible</code><span class="muted">set the model and base_url</span></div>
-        </div>
-        <div class="term">
-          <div class="bar"><i></i><i></i><i></i><span>relicstratum.yaml</span></div>
-<pre><span class="em">ai</span>:
-  <span class="em">provider</span>: testrelic          <span class="dim"># or anthropic, openai, ollama …</span>
-  <span class="em">model</span>: ostra-pro
-  <span class="em">api_key_env</span>: OSTRA_API_KEY   <span class="dim"># never written to a file</span>
-  <span class="em">send</span>: snippets               <span class="dim"># or outline: no code</span></pre>
-        </div>
+    <div class="providers">
+      <div class="prov"><b>Ostra</b><code>testrelic</code><span class="muted">TestRelic AI · default ostra-pro</span></div>
+      <div class="prov"><b>Claude</b><code>anthropic</code><span class="muted">Anthropic · default claude-opus-5-5</span></div>
+      <div class="prov"><b>OpenAI</b><code>openai</code><span class="muted">set the model</span></div>
+      <div class="prov"><b>Ollama</b><code>ollama</code><span class="muted">local, no key</span></div>
+      <div class="prov"><b>OpenRouter</b><code>openrouter</code><span class="muted">set the model</span></div>
+      <div class="prov"><b>Any router</b><code>openai-compatible</code><span class="muted">set the model and base_url</span></div>
+    </div>
+    <ul class="checks">
+      <li><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/></svg><span><b>The answer is untrusted.</b> It must match a JSON schema; suggestions that name gaps the run doesn't have are dropped; file paths must stay inside your test folder.</span></li>
+      <li><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/></svg><span><b>Drafts, never run.</b> They are shown in the report for you to review; nothing is written into your project.</span></li>
+      <li><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/></svg><span><b>You see what is sent.</b> The prompt is saved as <code>suggestions/prompt.md</code>; <code>--dry-run</code> writes it and sends nothing.</span></li>
+      <li><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/></svg><span><b>A failed model call never fails a run.</b> The failure is recorded and shown in the report with a fix.</span></li>
+    </ul>
+    <div class="term-row">
+      <div class="term-copy">
+        <h3>Configure the model</h3>
+        <p>Add an <code>ai</code> block to <code>relicstratum.yaml</code>. Only <code>provider</code> is required for <code>testrelic</code> and <code>anthropic</code>; the key comes from the environment variable you name.</p>
       </div>
-      <div>
-        <ul class="checks">
-          <li><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/></svg><span><b>The answer is untrusted.</b> It must match a JSON schema; suggestions that name gaps the run doesn't have are dropped; file paths must stay inside your test folder.</span></li>
-          <li><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/></svg><span><b>Drafts, never run.</b> They are shown in the report for you to review; nothing is written into your project.</span></li>
-          <li><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/></svg><span><b>You see what is sent.</b> The prompt is saved as <code>suggestions/prompt.md</code>; <code>--dry-run</code> writes it and sends nothing.</span></li>
-          <li><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/></svg><span><b>A failed model call never fails a run.</b> The failure is recorded and shown in the report with a fix.</span></li>
-        </ul>
-        <div class="term" style="margin-top:24px">
-          <div class="bar"><i></i><i></i><i></i><span>terminal</span></div>
+      <div class="term">
+        <div class="bar"><i></i><i></i><i></i><span>relicstratum.yaml</span></div>
+<pre><span class="em">ai</span>:
+  <span class="em">provider</span>: testrelic          <span class="dim"># or anthropic, openai, ollama, openrouter, openai-compatible</span>
+  <span class="em">model</span>: ostra-pro             <span class="dim"># the default for testrelic</span>
+  <span class="em">api_key_env</span>: OSTRA_API_KEY   <span class="dim"># the key is read from this variable, never from this file</span>
+  <span class="em">send</span>: snippets               <span class="dim"># or outline: names and line ranges, no code</span>
+  <span class="em">max_suggestions</span>: 10</pre>
+      </div>
+    </div>
+    <div class="term-row">
+      <div class="term-copy">
+        <h3>Ask for the missing tests</h3>
+        <p>Run <code>relicstratum suggest</code> after a run, or add <code>--suggest</code> to <code>relicstratum run</code>. The drafts land in <code>suggestions.json</code> and the report's Suggested tests view.</p>
+      </div>
+      <div class="term">
+        <div class="bar"><i></i><i></i><i></i><span>terminal</span></div>
 <pre><span class="p">$</span> relicstratum suggest
 <span class="st">[1/3]</span> Loading run 20261213T220007Z-48a19d
 <span class="st">[2/3]</span> Asking model
@@ -426,8 +434,9 @@
       8 back in 51.3 s · kept 8
       would reach 9 of 9 gaps · 2,212 in / 4,366 out tokens
 <span class="st">[3/3]</span> Writing report
+      suggestions: .relicstratum/runs/20261213T220007Z-48a19d/suggestions.json
+      report:      .relicstratum/runs/20261213T220007Z-48a19d/report/index.html
 <span class="em">8 suggested tests for run 20261213T220007Z-48a19d</span></pre>
-        </div>
       </div>
     </div>
   </div>
@@ -500,30 +509,49 @@
     <p class="kicker">Get started</p>
     <h2>Three commands to your first report</h2>
     <p class="sub">RelicStratum is one self-contained executable written in Rust. It needs nothing else for itself; your suite still needs whatever it needs (for Playwright, Node and its browsers).</p>
-    <div class="start">
+    <div class="term-row">
+      <div class="term-copy">
+        <h3>Install and run</h3>
+        <p>Build the one executable from source with cargo, then three commands in your project: write a config, check it, and run the suite with coverage.</p>
+      </div>
       <div class="term">
         <div class="bar"><i></i><i></i><i></i><span>install and run</span></div>
 <pre><span class="p">$</span> cargo install --git https://github.com/testrelic-ai/relicstratum relicstratum
 
 <span class="p">$</span> cd your-project
 <span class="p">$</span> relicstratum init          <span class="dim"># writes relicstratum.yaml (or --format json|txt)</span>
-<span class="p">$</span> relicstratum scan          <span class="dim"># checks the config, lists blocks and tests</span>
-<span class="p">$</span> relicstratum run --open    <span class="dim"># runs the suite and opens the report</span></pre>
+<span class="p">$</span> relicstratum scan          <span class="dim"># checks the config, lists blocks and tests; runs nothing</span>
+<span class="p">$</span> relicstratum run --open    <span class="dim"># runs the suite with coverage and opens the HTML report</span></pre>
+      </div>
+    </div>
+    <div class="term-row">
+      <div class="term-copy">
+        <h3>What a run prints</h3>
+        <p>One line per test: its status, time, the frontend and backend blocks it reached and its backend requests. This is <code>examples/shop-node</code>, with one test failing on purpose.</p>
       </div>
       <div class="term">
         <div class="bar"><i></i><i></i><i></i><span>relicstratum run · examples/shop-node</span></div>
-<pre><span class="st">[1/5]</span> Loading config
+<pre><span class="p">$</span> relicstratum run
+<span class="st">[1/5]</span> Loading config
+      relicstratum.yaml (yaml), project shop-node
 <span class="st">[2/5]</span> Scanning code
       1 frontend file (10 blocks), 3 backend files (19 blocks)
 <span class="st">[3/5]</span> Starting stack
+      backend api (node) on 127.0.0.1:55231
+      gateway http://127.0.0.1:55236
 <span class="st">[4/5]</span> Running tests
-  <span class="ok">✓ passed</span>  checkout › guest pays with card          311 ms  fe  3/10  be  7/19
-  <span class="no">✗ failed</span>  checkout › declined card shows error    2224 ms  fe  3/10  be  6/19
-  <span class="ok">✓ passed</span>  checkout › empty card number blocked     211 ms  fe  3/10  be  0/19
-  <span class="ok">✓ passed</span>  coupon › apply valid coupon              242 ms  fe  4/10  be  4/19
-  <span class="ok">✓ passed</span>  coupon › reject expired coupon           274 ms  fe  4/10  be  5/19
+  <span class="ok">✓ passed</span>  checkout › guest pays with card          311 ms  fe  3/10  be  7/19  1 req
+  <span class="no">✗ failed</span>  checkout › declined card shows error    2224 ms  fe  3/10  be  6/19  1 req
+      <span class="no">Error: expect(locator).toHaveText(expected) failed</span>
+      Locator:  locator('#message')
+      Expected: "Payment failed: Card declined"
+  <span class="ok">✓ passed</span>  checkout › empty card number blocked     211 ms  fe  3/10  be  0/19  0 req
+  <span class="ok">✓ passed</span>  coupon › apply valid coupon              242 ms  fe  4/10  be  4/19  1 req
+  <span class="ok">✓ passed</span>  coupon › reject expired coupon           274 ms  fe  4/10  be  5/19  1 req
 <span class="st">[5/5]</span> Writing results
-<span class="em">5 tests · 4 passed · 1 failed · frontend 9/10 blocks · backend 11/19 blocks · 16.5 s</span></pre>
+<span class="em">5 tests · 4 passed · 1 failed · frontend 9/10 blocks · backend 11/19 blocks · 16.5 s</span>
+      results: .relicstratum/runs/20261213T220007Z-48a19d/results.json
+      report:  .relicstratum/runs/20261213T220007Z-48a19d/report/index.html</pre>
       </div>
     </div>
     <p class="muted" style="margin-top:24px">Read next: <a href="https://github.com/testrelic-ai/relicstratum/blob/main/docs/install.md">install</a> · <a href="https://github.com/testrelic-ai/relicstratum/blob/main/docs/configuration.md">configuration</a> · <a href="https://github.com/testrelic-ai/relicstratum/blob/main/docs/commands.md">commands</a> · <a href="https://github.com/testrelic-ai/relicstratum/blob/main/docs/architecture.md">architecture</a></p>
@@ -535,16 +563,11 @@
 <footer>
   <div class="wrap">
     <div class="foot">
-      <div class="made">
-        <a href="https://testrelic.ai" aria-label="TestRelic AI">
-          <img class="theme-img-light" src="assets/testrelic-mark.svg" width="34" height="43" alt="TestRelic AI logo">
-          <img class="theme-img-dark" src="assets/testrelic-mark-dark.svg" width="34" height="43" alt="TestRelic AI logo">
-        </a>
-        <div>
-          <b>Developed and maintained by <a href="https://testrelic.ai">TestRelic AI</a></b>
-          <span class="muted">RelicStratum is an open-source project by TestRelic AI · <a href="https://testrelic.ai">testrelic.ai</a></span>
-        </div>
-      </div>
+      <a class="made" href="https://testrelic.ai">
+        <img class="theme-img-light" src="assets/testrelic-mark.svg" width="30" height="38" alt="">
+        <img class="theme-img-dark" src="assets/testrelic-mark-dark.svg" width="30" height="38" alt="">
+        <span>Developed and maintained by <b>TestRelic AI</b></span>
+      </a>
       <nav aria-label="Footer">
         <a href="https://github.com/testrelic-ai/relicstratum">GitHub</a>
         <a href="https://github.com/testrelic-ai/relicstratum/tree/main/docs">Documentation</a>
@@ -553,7 +576,7 @@
         <a href="llms.txt">llms.txt</a>
       </nav>
     </div>
-    <p class="legal">RelicStratum is free software under GPL-3.0-or-later; the code it places inside your app and reports is MIT. This site makes no third-party requests and sets no cookies.</p>
+    <p class="legal">Free software under GPL-3.0-or-later; the code RelicStratum places inside your app and reports is MIT. This site makes no third-party requests and sets no cookies.</p>
   </div>
 </footer>
 
