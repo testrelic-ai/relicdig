@@ -149,7 +149,7 @@ $ relicstratum suggest
 
 | Provider | `provider` | Default model | Key variable |
 | --- | --- | --- | --- |
-| [Ostra](https://testrelic.ai) | `TestRelic AI` | `ostra-pro` | `OSTRA_API_KEY` |
+| [Ostra](https://testrelic.ai) | `testrelic` | `ostra-pro` | `OSTRA_API_KEY` |
 | Claude (Anthropic) | `anthropic` | `claude-opus-5-5` | `ANTHROPIC_API_KEY` |
 | OpenAI | `openai` | set `model` | `OPENAI_API_KEY` |
 | Ollama (local) | `ollama` | set `model` | none |
