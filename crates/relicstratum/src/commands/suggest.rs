@@ -271,17 +271,17 @@ pub async fn step(st: &Step<'_>) -> Result<Done> {
         .write_suggestion_file("prompt.md", prompt.markdown().as_bytes())?;
     let sent = prompt.sent.clone();
     let what = format!(
-        "{} gaps, {} test files, {} routes ({})",
-        sent.gaps,
-        sent.test_files,
-        sent.routes,
+        "{}, {}, {} ({})",
+        super::count(sent.gaps as usize, "gap"),
+        super::count(sent.test_files as usize, "test file"),
+        super::count(sent.routes as usize, "route"),
         kb(sent.bytes)
     );
     if st.dry_run {
         out.line(&format!(
-            "      {} gaps · {} test files · {} ({})",
-            sent.gaps,
-            sent.test_files,
+            "      {} · {} · {} ({})",
+            super::count(sent.gaps as usize, "gap"),
+            super::count(sent.test_files as usize, "test file"),
             s.provider.as_str(),
             s.model
         ));
