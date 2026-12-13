@@ -439,9 +439,11 @@ pub async fn run(global: &Global, args: &RunArgs, out: &Out) -> Result<Code> {
     let scan = project.scan()?;
     let (fe_total, be_total) = (scan.frontend_blocks(), scan.backend_blocks());
     out.line(&format!(
-        "      {} frontend files ({fe_total} blocks), {} backend files ({be_total} blocks)",
-        scan.frontend.len(),
-        scan.backend_files()
+        "      {} ({}), {} ({})",
+        super::count(scan.frontend.len(), "frontend file"),
+        super::count(fe_total, "block"),
+        super::count(scan.backend_files(), "backend file"),
+        super::count(be_total, "block")
     ));
     out.event("scan_done", json!({ "frontend": { "files": scan.frontend.len(), "blocks": fe_total }, "backend": { "files": scan.backend_files(), "blocks": be_total } }));
     let texts = Texts::load(&project, &scan)?;
@@ -762,8 +764,8 @@ pub async fn run(global: &Global, args: &RunArgs, out: &Out) -> Result<Code> {
         Code::Success
     };
     let summary = format!(
-        "{} tests · {passed} passed · {failed} failed · frontend {fe_reached}/{fe_all} blocks · backend {be_reached}/{be_all} blocks · {:.1} s",
-        results.tests.len(),
+        "{} · {passed} passed · {failed} failed · frontend {fe_reached}/{fe_all} blocks · backend {be_reached}/{be_all} blocks · {:.1} s",
+        super::count(results.tests.len(), "test"),
         t0.elapsed().as_secs_f64()
     );
     out.event(

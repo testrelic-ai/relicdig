@@ -38,17 +38,18 @@ pub fn run(global: &Global, out: &Out) -> Result<Code> {
     let scan = project.scan()?;
     let fe_files: Vec<_> = scan.frontend.iter().collect();
     out.line(&format!(
-        "      frontend: {} files, {} blocks ({})",
-        scan.frontend.len(),
-        scan.frontend_blocks(),
+        "      frontend: {}, {} ({})",
+        super::count(scan.frontend.len(), "file"),
+        super::count(scan.frontend_blocks(), "block"),
         kinds_summary(&fe_files)
     ));
     for (name, files) in &scan.backends {
         let refs: Vec<_> = files.iter().collect();
         let blocks: usize = files.iter().map(|f| f.blocks.len()).sum();
         out.line(&format!(
-            "      backend {name}: {} files, {blocks} blocks ({})",
-            files.len(),
+            "      backend {name}: {}, {} ({})",
+            super::count(files.len(), "file"),
+            super::count(blocks, "block"),
             kinds_summary(&refs)
         ));
     }
@@ -79,8 +80,8 @@ pub fn run(global: &Global, out: &Out) -> Result<Code> {
     let e2e_root = project.e2e_root()?;
     let tests = rs_scan::discover_tests(&e2e_root).context("reading the test files")?;
     out.line(&format!(
-        "      {} tests in {}",
-        tests.len(),
+        "      {} in {}",
+        super::count(tests.len(), "test"),
         e2e_root.display()
     ));
     for t in &tests {
@@ -102,11 +103,11 @@ pub fn run(global: &Global, out: &Out) -> Result<Code> {
         );
     }
     out.result(&format!(
-        "{} {} frontend blocks · {} backend blocks · {} tests ({} ms)",
+        "{} {} · {} · {} ({} ms)",
         out.paint(Style::Green, "scan ok:"),
-        scan.frontend_blocks(),
-        scan.backend_blocks(),
-        tests.len(),
+        super::count(scan.frontend_blocks(), "frontend block"),
+        super::count(scan.backend_blocks(), "backend block"),
+        super::count(tests.len(), "test"),
         scan.elapsed.as_millis()
     ));
     Ok(Code::Success)

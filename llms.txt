@@ -1,0 +1,33 @@
+# RelicStratum
+
+> RelicStratum is an open-source command-line tool by TestRelic AI (https://testrelic.ai) that runs a web app's Playwright end-to-end suite and records, for every test, which frontend (browser) and backend (server) code that test executed: per-test end-to-end code coverage. It is one self-contained Rust executable with no Node or Python dependency of its own, licensed GPL-3.0-or-later; the code it places inside the app and the report template are MIT.
+
+Key facts:
+
+- Answers: what did each E2E test touch; which code does no E2E test reach (gaps); where did a failing test go wrong (frontend or backend); which tests ran the changed code; which tests are missing.
+- How it works: scans the source into blocks (functions, methods, callbacks, branches) with tree-sitter; starts the Node backend under V8 precise coverage over the Chrome DevTools Protocol; puts a gateway in front of the frontend that instruments the JavaScript it serves and forwards backend calls with a W3C traceparent; runs one test at a time with a settle window for async work; correlates everything into per-test blocks and lines (TypeScript via inline source maps).
+- Needs no changes to the app or tests; the suite only has to read its base URL from an environment variable (E2E_BASE_URL by default).
+- Outputs per run: results.json (schema v1), an offline HTML report (Overview, Tests, Test detail, Coverage with code search, Gaps, Suggested tests), LCOV with one TN: section per test, Cobertura XML, a Markdown summary, and suggestions.json.
+- AI-suggested tests (optional): `relicstratum suggest` or `relicstratum run --suggest` asks Ostra, Claude (Anthropic), OpenAI, Ollama, OpenRouter or any OpenAI-compatible router for the missing E2E tests; the answer is schema-checked against the run's gaps and shown as drafts, never run. Keys come from an environment variable; `--dry-run` sends nothing.
+- Works today: Playwright; Node.js backends (JavaScript, TypeScript through tsx); static frontends served by RelicStratum; Windows, macOS, Linux; install from source with `cargo install --git https://github.com/testrelic-ai/relicstratum relicstratum`. Planned: Python backends, dev-server frontends, cloud Git, PR comments and impact, workers, prebuilt binaries.
+- Commands: init, scan, run, report, suggest, about.
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/README.md): overview, screenshots, quick start, FAQ
+- [Architecture](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/docs/architecture.md): components, per-test sequence, correlation, outputs, security model
+- [Install](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/docs/install.md)
+- [Configuration](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/docs/configuration.md): relicstratum.yaml / .json / .txt, including the `ai` block
+- [Commands](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/docs/commands.md): every command, flag, exit code and the run folder
+- [Build status](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/docs/status.md): milestones and how each was verified
+
+## Data contracts
+
+- [results.json schema v1](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/schema/results.v1.json)
+- [Suggested-tests answer schema](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/schema/suggestions.v1.json)
+
+## Optional
+
+- [Design decisions](https://github.com/testrelic-ai/relicstratum/tree/main/docs/decisions)
+- [Example project: shop-node](https://github.com/testrelic-ai/relicstratum/tree/main/examples/shop-node)
+- [TestRelic AI](https://testrelic.ai): the company that develops and maintains RelicStratum

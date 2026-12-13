@@ -17,6 +17,15 @@ use crate::cli::{AuthCommand, CacheCommand, Cli, Command, ReposCommand, SourcesC
 use crate::exit::{Code, not_yet};
 use crate::output::Out;
 
+/// "1 file", "3 files": a count with its noun in the right number.
+pub fn count(n: usize, one: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {one}s")
+    }
+}
+
 pub async fn dispatch(cli: Cli, out: &Out) -> Result<Code> {
     match cli.command {
         Command::About => about::run(out),
