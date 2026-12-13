@@ -18,7 +18,7 @@ RelicStratum is an open-source command-line tool, one self-contained Rust execut
 [![Written in Rust](https://img.shields.io/badge/written_in-Rust-dea584)](Cargo.toml)
 [![Developed by TestRelic AI](https://img.shields.io/badge/developed_by-TestRelic_AI-005D20)](https://testrelic.ai)
 
-[The report](#the-report) · [Quick start](#quick-start) · [AI-suggested tests](#ai-suggested-tests) · [Architecture](#architecture) · [What works today](#what-works-today) · [FAQ](#faq) · [Docs](docs/)
+**[Website](https://testrelic-ai.github.io/relicstratum/)** · **[Live demo report](https://testrelic-ai.github.io/relicstratum/demo/report/)** · [The report](#the-report) · [Quick start](#quick-start) · [AI-suggested tests](#ai-suggested-tests) · [Architecture](#architecture) · [What works today](#what-works-today) · [FAQ](#faq) · [Docs](docs/)
 
 </div>
 
