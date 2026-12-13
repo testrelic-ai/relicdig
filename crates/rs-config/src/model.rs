@@ -45,7 +45,9 @@ pub struct RawConfig {
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 pub enum AiProvider {
-    Ostra,
+    /// TestRelic AI (the Ostra models). `ostra`, its earlier name, is still accepted.
+    #[serde(alias = "ostra")]
+    Testrelic,
     Anthropic,
     Openai,
     Ollama,
@@ -55,7 +57,7 @@ pub enum AiProvider {
 
 impl AiProvider {
     pub const ALL: [AiProvider; 6] = [
-        AiProvider::Ostra,
+        AiProvider::Testrelic,
         AiProvider::Anthropic,
         AiProvider::Openai,
         AiProvider::Ollama,
@@ -65,7 +67,7 @@ impl AiProvider {
 
     pub fn as_str(self) -> &'static str {
         match self {
-            AiProvider::Ostra => "ostra",
+            AiProvider::Testrelic => "testrelic",
             AiProvider::Anthropic => "anthropic",
             AiProvider::Openai => "openai",
             AiProvider::Ollama => "ollama",
@@ -75,13 +77,16 @@ impl AiProvider {
     }
 
     pub fn parse(s: &str) -> Option<AiProvider> {
+        if s == "ostra" {
+            return Some(AiProvider::Testrelic);
+        }
         AiProvider::ALL.into_iter().find(|p| p.as_str() == s)
     }
 
     /// Base URL used when the config names none.
     pub fn default_base_url(self) -> Option<&'static str> {
         match self {
-            AiProvider::Ostra => Some("https://ostra.testrelic.ai/api/v1"),
+            AiProvider::Testrelic => Some("https://ostra.testrelic.ai/api/v1"),
             AiProvider::Anthropic => Some("https://api.anthropic.com"),
             AiProvider::Openai => Some("https://api.openai.com/v1"),
             AiProvider::Ollama => Some("http://localhost:11434/v1"),
@@ -93,7 +98,7 @@ impl AiProvider {
     /// Model used when the config names none.
     pub fn default_model(self) -> Option<&'static str> {
         match self {
-            AiProvider::Ostra => Some("ostra-pro"),
+            AiProvider::Testrelic => Some("ostra-pro"),
             AiProvider::Anthropic => Some("claude-opus-5-5"),
             _ => None,
         }
@@ -102,7 +107,7 @@ impl AiProvider {
     /// Environment variable the key is read from when the config names none.
     pub fn default_key_env(self) -> Option<&'static str> {
         match self {
-            AiProvider::Ostra => Some("OSTRA_API_KEY"),
+            AiProvider::Testrelic => Some("OSTRA_API_KEY"),
             AiProvider::Anthropic => Some("ANTHROPIC_API_KEY"),
             AiProvider::Openai => Some("OPENAI_API_KEY"),
             AiProvider::Openrouter => Some("OPENROUTER_API_KEY"),
@@ -113,7 +118,7 @@ impl AiProvider {
     /// Human name for messages and the report.
     pub fn display_name(self) -> &'static str {
         match self {
-            AiProvider::Ostra => "Ostra",
+            AiProvider::Testrelic => "Ostra",
             AiProvider::Anthropic => "Claude",
             AiProvider::Openai => "OpenAI",
             AiProvider::Ollama => "Ollama",

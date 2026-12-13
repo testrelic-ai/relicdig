@@ -186,11 +186,11 @@ fn suggest_needs_a_provider() {
 fn suggest_dry_run_saves_the_prompt_and_sends_nothing() {
     let run = stored_run();
     suggest(run.path())
-        .args(["--provider", "ostra", "--dry-run"])
+        .args(["--provider", "testrelic", "--dry-run"])
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "9 gaps · 2 test files · ostra (ostra-pro)",
+            "9 gaps · 2 test files · testrelic (ostra-pro)",
         ))
         .stdout(predicate::str::contains("nothing sent (--dry-run)"));
     let dir = run.path().join("runs").join(RUN_ID);
@@ -206,7 +206,7 @@ fn suggest_dry_run_saves_the_prompt_and_sends_nothing() {
 fn suggest_reports_a_missing_key_and_exits_3() {
     let run = stored_run();
     suggest(run.path())
-        .args(["--provider", "ostra"])
+        .args(["--provider", "testrelic"])
         .assert()
         .code(3)
         .stderr(predicate::str::contains("OSTRA_API_KEY is not set"));

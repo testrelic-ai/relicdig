@@ -261,7 +261,8 @@ pub struct ReportArgs {
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AiProviderArg {
-    Ostra,
+    #[value(alias = "ostra")]
+    Testrelic,
     Anthropic,
     Openai,
     Ollama,
@@ -273,7 +274,7 @@ impl AiProviderArg {
     pub fn to_config(self) -> rs_config::AiProvider {
         use rs_config::AiProvider as P;
         match self {
-            AiProviderArg::Ostra => P::Ostra,
+            AiProviderArg::Testrelic => P::Testrelic,
             AiProviderArg::Anthropic => P::Anthropic,
             AiProviderArg::Openai => P::Openai,
             AiProviderArg::Ollama => P::Ollama,

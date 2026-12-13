@@ -215,7 +215,7 @@ fn job<'a>(s: &'a AiSettings, p: &'a Prompt, g: &'a [Gap], key: Option<&str>) ->
 #[tokio::test]
 async fn ostra_gets_chat_completions_with_structured_output() {
     let server = MockServer::start(vec![Reply::openai_stream(ANSWER)]);
-    let s = settings(AiProvider::Ostra, &format!("{}/api/v1", server.url));
+    let s = settings(AiProvider::Testrelic, &format!("{}/api/v1", server.url));
     let (g, p) = prompt_for(AiSend::Snippets);
     let out = run(&job(&s, &p, &g, Some("ostk_live_test"))).await;
     assert!(out.failure.is_none(), "{:?}", out.failure);
@@ -315,7 +315,7 @@ async fn spend_cap_is_explained() {
         ],
         body: json!({ "error": { "type": "spend_limit_reached", "scope": "key", "message": "cap", "request_id": "req_7Hc2e91" } }).to_string(),
     }]);
-    let s = settings(AiProvider::Ostra, &format!("{}/api/v1", server.url));
+    let s = settings(AiProvider::Testrelic, &format!("{}/api/v1", server.url));
     let (g, p) = prompt_for(AiSend::Snippets);
     let out = run(&job(&s, &p, &g, Some("ostk_live_test"))).await;
     let f = out.failure.unwrap();
@@ -396,7 +396,7 @@ async fn connect_failures_name_the_url() {
 
 #[test]
 fn a_missing_key_is_reported_by_name() {
-    let mut s = settings(AiProvider::Ostra, "https://example.invalid");
+    let mut s = settings(AiProvider::Testrelic, "https://example.invalid");
     s.api_key_env = Some("RELICSTRATUM_TEST_SURELY_UNSET_KEY".into());
     let f = read_key(&s).unwrap_err();
     assert_eq!(f.kind, "key_missing");

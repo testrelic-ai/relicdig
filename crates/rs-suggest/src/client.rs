@@ -148,7 +148,7 @@ pub fn body(call: &Call<'_>, plain: bool) -> Value {
             messages.push(json!({ "role": "user", "content": fix }));
         }
         let mut b = json!({ "model": s.model, "messages": messages, "stream": true });
-        let max = if s.provider == AiProvider::Ostra {
+        let max = if s.provider == AiProvider::Testrelic {
             32768
         } else {
             16000
@@ -164,7 +164,7 @@ pub fn body(call: &Call<'_>, plain: bool) -> Value {
                 "type": "json_schema",
                 "json_schema": { "name": "suggestions", "strict": true, "schema": answer_schema() }
             });
-            if s.provider == AiProvider::Ostra {
+            if s.provider == AiProvider::Testrelic {
                 b["reasoning_effort"] = json!("medium");
             }
         }
@@ -191,7 +191,7 @@ fn request(client: &reqwest::Client, call: &Call<'_>, body: &Value) -> reqwest::
         r = r.header("authorization", format!("Bearer {}", k.expose_secret()));
     }
     match s.provider {
-        AiProvider::Ostra => r = r.header("x-ostra-session", call.session),
+        AiProvider::Testrelic => r = r.header("x-ostra-session", call.session),
         AiProvider::Openrouter => {
             r = r.header("x-title", "RelicStratum").header(
                 "http-referer",

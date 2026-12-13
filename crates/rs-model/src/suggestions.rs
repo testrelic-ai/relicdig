@@ -134,7 +134,7 @@ pub struct SuggestionsFile {
     pub version: u32,
     pub run_id: String,
     pub status: SuggestStatus,
-    /// `ostra`, `anthropic`, `openai`, `ollama`, `openrouter`, `openai-compatible`.
+    /// `testrelic`, `anthropic`, `openai`, `ollama`, `openrouter`, `openai-compatible`.
     pub provider: String,
     pub model: String,
     /// Friendly model name, e.g. `Ostra Pro`.
