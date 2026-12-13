@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  lint:
+    name: fmt + clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --all-targets
+      - name: about prints the GPL notice
+        shell: bash
+        run: cargo run -q -p relicstratum -- about | grep -q "GPL-3.0-or-later"
+
+  e2e:
+    name: examples end to end (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: install the example suites
+        working-directory: examples/shop-node/tests
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: golden results and crash recovery
+        env:
+          RELICSTRATUM_E2E: "1"
+        run: cargo test -p relicstratum --test examples -- --test-threads=1
+      - name: build reports from a fresh run
+        shell: bash
+        working-directory: examples/shop-node
+        run: |
+          cargo run -q -p relicstratum -- run --run-dir "$RUNNER_TEMP/rs" || test $? -eq 1
+          echo "RUN=$RUNNER_TEMP/rs/$(cat "$RUNNER_TEMP/rs/latest" 2>/dev/null || readlink "$RUNNER_TEMP/rs/latest")" >> "$GITHUB_ENV"
+      - name: HTML report opens from file:// with no console errors
+        shell: bash
+        run: PLAYWRIGHT_MODULE="$PWD/examples/shop-node/tests/node_modules/@playwright/test" node tests/report/check.cjs "$RUN/report/index.html"
+      - name: the same report with suggested tests from a mock provider
+        shell: bash
+        run: |
+          node tests/report/mock-provider.cjs tests/golden/suggest-answer.json 47811 &
+          sleep 1
+          (cd examples/shop-node && cargo run -q -p relicstratum -- --run-dir "$RUNNER_TEMP/rs" suggest --provider openai-compatible --model mock-model --base-url http://127.0.0.1:47811/v1)
+          PLAYWRIGHT_MODULE="$PWD/examples/shop-node/tests/node_modules/@playwright/test" node tests/report/check.cjs "$RUN/report/index.html"
+      - name: genhtml accepts the LCOV file; Cobertura validates against its DTD
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get install -y lcov libxml2-utils
+          genhtml "$RUN/lcov.info" --branch-coverage --function-coverage -o "$RUNNER_TEMP/genhtml"
+          xmllint --noout --dtdvalid crates/rs-report/tests/coverage-04.dtd "$RUN/cobertura.xml"
+
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories licenses bans sources
+
+  spdx:
+    name: SPDX headers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: every Rust file starts with the GPL header
+        shell: bash
+        run: |
+          missing=0
+          while IFS= read -r f; do
+            if [ "$(head -n1 "$f")" != "// SPDX-License-Identifier: GPL-3.0-or-later" ]; then
+              echo "missing SPDX header: $f"; missing=1
+            fi
+          done < <(git ls-files '*.rs')
+          while IFS= read -r f; do
+            if ! head -n3 "$f" | grep -q "SPDX-License-Identifier: MIT"; then
+              echo "missing MIT header: $f"; missing=1
+            fi
+          done < <(git ls-files 'agents/**/*.js' 'agents/**/*.cjs' 'agents/**/*.py' 'agents/**/*.ts' 'assets/report/*.html' 'assets/report/*.js' 'assets/report/*.css')
+          exit $missing

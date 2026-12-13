@@ -1,0 +1,602 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Results",
+  "description": "`results.json`.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "tool": {
+      "$ref": "#/$defs/Tool"
+    },
+    "run": {
+      "$ref": "#/$defs/RunInfo"
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SourceInfo"
+      }
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FileRecord"
+      }
+    },
+    "tests": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/TestResult"
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Warning"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "tool",
+    "run",
+    "sources",
+    "files",
+    "tests",
+    "warnings"
+  ],
+  "$defs": {
+    "Tool": {
+      "description": "Name and version of the tool that wrote the results.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "RunInfo": {
+      "description": "Facts about one run.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "finished_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "wall_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "default": 0
+        },
+        "workers": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "mode": {
+          "type": "string"
+        },
+        "config_sha256": {
+          "type": "string"
+        },
+        "interrupted": {
+          "description": "True when the run stopped early (Ctrl+C or a fatal error).",
+          "type": "boolean"
+        },
+        "runner": {
+          "description": "The test runner and its version.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunnerInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "frontend_mode": {
+          "description": "How the frontend was served (`serve` or `proxy`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "backends": {
+          "description": "Backends behind the gateway.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BackendInfo"
+          }
+        },
+        "max_settle_ms": {
+          "description": "The settle-window cap in force (`run.max_settle_ms`).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "telemetry": {
+          "description": "Counters RelicStratum measured during the run.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Telemetry"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "project",
+        "started_at",
+        "workers",
+        "mode",
+        "config_sha256"
+      ]
+    },
+    "RunnerInfo": {
+      "description": "The test runner that ran the suite.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "BackendInfo": {
+      "description": "One backend behind the gateway.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "runtime": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "runtime"
+      ]
+    },
+    "Telemetry": {
+      "description": "Run-wide counters for the report's telemetry panel.",
+      "type": "object",
+      "properties": {
+        "hits_between_tests": {
+          "description": "Browser block hits that arrived with no test window open (dropped).",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "default": 0
+        },
+        "late_requests": {
+          "description": "Backend requests that finished after their test's window closed.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "default": 0
+        },
+        "backend_crashes": {
+          "description": "Times a backend process exited during the run.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 0
+        },
+        "startup_ms": {
+          "description": "Time from the start of the run until the first test started.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "default": 0
+        }
+      }
+    },
+    "SourceInfo": {
+      "description": "Exactly which code a source resolved to.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/SourceKind"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "kind"
+      ]
+    },
+    "SourceKind": {
+      "description": "Local folder or Git repository.",
+      "type": "string",
+      "enum": [
+        "local",
+        "git"
+      ]
+    },
+    "FileRecord": {
+      "description": "One source file whose code the report covers.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "tier": {
+          "$ref": "#/$defs/Tier"
+        },
+        "source": {
+          "type": "string"
+        },
+        "path": {
+          "description": "Path relative to the source's root folder, with `/` separators.",
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "language": {
+          "description": "Language the scanner used (`javascript`, `typescript`, `tsx`, `python`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "backend": {
+          "description": "Name of the backend this file belongs to (backend tier only).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Block"
+          }
+        },
+        "code_lines": {
+          "description": "Lines that can be hit or missed (every other line is neutral).",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        }
+      },
+      "required": [
+        "id",
+        "tier",
+        "source",
+        "path",
+        "sha256",
+        "blocks"
+      ]
+    },
+    "Tier": {
+      "description": "Which tier a file belongs to.",
+      "type": "string",
+      "enum": [
+        "frontend",
+        "backend"
+      ]
+    },
+    "Block": {
+      "description": "A block as recorded in `results.json`.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/BlockKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "start_line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "end_line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "start_line",
+        "end_line"
+      ]
+    },
+    "BlockKind": {
+      "description": "The unit the report counts.",
+      "type": "string",
+      "enum": [
+        "function",
+        "method",
+        "callback",
+        "branch"
+      ]
+    },
+    "TestResult": {
+      "description": "One test and everything it executed.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "project": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/TestStatus"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "settled_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "settle_capped": {
+          "description": "True when the settle window hit `max_settle_ms` while work was still in flight.",
+          "type": "boolean"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trace_id": {
+          "type": "string"
+        },
+        "worker": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "repeat": {
+          "description": "Repeat index when the run used `--repeat` (0-based).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "requests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RequestRecord"
+          }
+        },
+        "coverage": {
+          "description": "File ID -> coverage. Files the test executed nothing in are left out.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/FileCoverage"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "file",
+        "line",
+        "project",
+        "status",
+        "duration_ms",
+        "settled_ms",
+        "trace_id",
+        "worker",
+        "requests",
+        "coverage"
+      ]
+    },
+    "TestStatus": {
+      "description": "Final state of one test.",
+      "type": "string",
+      "enum": [
+        "passed",
+        "failed",
+        "timedOut",
+        "skipped",
+        "infra_error"
+      ]
+    },
+    "RequestRecord": {
+      "description": "One request the gateway forwarded to a backend during a test.",
+      "type": "object",
+      "properties": {
+        "method": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "status": {
+          "description": "HTTP status; 502 when the backend could not be reached; 0 when no\nresponse had arrived when the test's window closed (e.g. the backend crashed).",
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "backend": {
+          "type": "string"
+        },
+        "traceparent": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "method",
+        "path",
+        "status",
+        "ms",
+        "backend",
+        "traceparent"
+      ]
+    },
+    "FileCoverage": {
+      "description": "What one test executed in one file.",
+      "type": "object",
+      "properties": {
+        "blocks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "lines_hit": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "lines_miss": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        }
+      },
+      "required": [
+        "blocks",
+        "lines_hit",
+        "lines_miss"
+      ]
+    },
+    "Warning": {
+      "description": "Something the user should know about the run.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ]
+    }
+  }
+}

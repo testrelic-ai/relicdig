@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 TestRelic AI and RelicStratum contributors
+
+//! Agents embedded in the binary and written to a temp folder at run time, so
+//! users install one file.
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+
+/// (relative path, contents)
+const AGENTS: &[(&str, &str)] = &[
+    (
+        "node/boot.cjs",
+        include_str!("../../../agents/node/boot.cjs"),
+    ),
+    ("LICENSE-MIT", include_str!("../../../agents/LICENSE-MIT")),
+];
+
+/// Write the agents (once per content hash) and return their folder.
+pub fn agents_dir() -> Result<PathBuf> {
+    let mut all = String::new();
+    for (p, c) in AGENTS {
+        all.push_str(p);
+        all.push_str(c);
+    }
+    let dir = std::env::temp_dir().join(format!("relicstratum-agents-{}", rs_model::sha12(&all)));
+    for (rel, contents) in AGENTS {
+        let path = dir.join(rel);
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(*contents) {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)
+                    .with_context(|| format!("cannot create {}", parent.display()))?;
+            }
+            std::fs::write(&path, contents)
+                .with_context(|| format!("cannot write {}", path.display()))?;
+        }
+    }
+    Ok(dir)
+}

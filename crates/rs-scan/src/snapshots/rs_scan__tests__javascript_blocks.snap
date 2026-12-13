@@ -1,0 +1,24 @@
+---
+source: crates/rs-scan/src/tests.rs
+expression: "render(&f, JS)"
+---
+function render()                           L4-6 probe L5 counter after "{" | qual render #0 | parent -
+function applyCoupon()                      L8-18 probe L9 counter after "{" | qual applyCoupon #0 | parent -
+branch   if (!res.ok)                       L10-13 probe L11 counter after "{" | qual applyCoupon/if (!res.ok) #0 | parent applyCoupon()
+branch   else of if (!res.ok)               L13-15 probe L14 counter after "{" | qual applyCoupon/else of if (!res.ok) #0 | parent applyCoupon()
+branch   if (code)                          L16-16 probe L16 counter wrap | qual applyCoupon/if (code) #0 | parent applyCoupon()
+branch   else of if (code)                  L17-17 probe L17 counter wrap | qual applyCoupon/else of if (code) #0 | parent applyCoupon()
+callback .addEventListener 'submit' callback L20-34 probe L21 counter after "{" | qual .addEventListener 'submit' callback #0 | parent -
+branch   catch                              L24-26 probe L25 counter after "{" | qual .addEventListener 'submit' callback/catch #0 | parent .addEventListener 'submit' callback
+branch   case 'submit'                      L28-30 probe L29 counter after ":" | qual .addEventListener 'submit' callback/case 'submit' #0 | parent .addEventListener 'submit' callback
+branch   default                            L31-32 probe L32 counter after ":" | qual .addEventListener 'submit' callback/default #0 | parent .addEventListener 'submit' callback
+method   Cart.add()                         L37-37 probe L37 counter after "{" | qual Cart.add #0 | parent -
+method   Cart.total()                       L38-40 probe L39 counter after "{" | qual Cart.total #0 | parent -
+callback this.items.reduce callback         L39-39 probe L39 counter expr | qual Cart.total/this.items.reduce callback #0 | parent Cart.total()
+callback double()                           L44-44 probe L44 counter expr | qual double #0 | parent -
+method   helpers.triple()                   L45-45 probe L45 counter after "{" | qual helpers.triple #0 | parent -
+callback .then callback                     L48-48 probe L48 counter after "{" | qual .then callback #0 | parent -
+callback .then callback                     L48-48 probe L48 counter after "{" | qual .then callback #1 | parent -
+function App()                              L54-56 probe L55 counter after "{" | qual App #0 | parent -
+callback onClick callback                   L55-55 probe L55 counter after "{" | qual App/onClick callback #0 | parent App()
+lines: 1:· 2:m 3:· 4:H0 5:0 6:· 7:· 8:H1 9:1 10:1 11:2 12:2 13:1 14:3 15:· 16:1 17:1 18:· 19:· 20:H6 21:6 22:6 23:6 24:6 25:7 26:· 27:6 28:6 29:8 30:8 31:6 32:9 33:· 34:· 35:· 36:m 37:H10 38:H11 39:H12 40:· 41:· 42:· 43:m 44:H13 45:H14 46:· 47:· 48:H16 49:· 50:m 51:m 52:· 53:· 54:H17 55:H18 56:·

@@ -1,0 +1,102 @@
+{
+  "suggestions": [
+    {
+      "title": "Unknown coupon code is rejected",
+      "priority": "medium",
+      "kind": "browser",
+      "file": "coupon.spec.js",
+      "new_file": false,
+      "why": "Tests try a valid and an expired code, never an unknown one.",
+      "code": "test('unknown coupon code is rejected', async ({ page }) => {\n  await page.goto('/');\n  await page.fill('#coupon', 'NOPE99');\n  await page.click('#apply');\n  await expect(page.locator('#message')).toHaveText('Unknown coupon');\n  await expect(page.locator('#total')).toHaveText('$100.00');\n});\n",
+      "gaps": [
+        "g7"
+      ]
+    },
+    {
+      "title": "Refund an order once, then reject a second refund",
+      "priority": "high",
+      "kind": "api",
+      "file": "refunds.spec.js",
+      "new_file": true,
+      "why": "No test calls POST /api/refunds, so the whole refund path is unreached. The shop has no refund button, so the draft drives the API through the gateway; RelicStratum still credits the backend blocks to this test.",
+      "code": "const { test, expect } = require('@playwright/test');\n\ntest('refund an order once, then reject a second refund', async ({ request }) => {\n  const paid = await request.post('/api/checkout', {\n    data: { card: '4242424242424242', total: 100 },\n  });\n  expect(paid.status()).toBe(201);\n  const { orderId } = await paid.json();\n\n  const first = await request.post('/api/refunds', { data: { orderId } });\n  expect(first.status()).toBe(200);\n  expect(await first.json()).toEqual({ refunded: orderId });\n\n  const second = await request.post('/api/refunds', { data: { orderId } });\n  expect(second.status()).toBe(409);\n  expect(await second.json()).toEqual({ error: 'Already refunded' });\n});\n",
+      "gaps": [
+        "g1",
+        "g4",
+        "g5"
+      ]
+    },
+    {
+      "title": "BIG50 needs a $500 subtotal",
+      "priority": "medium",
+      "kind": "browser",
+      "file": "coupon.spec.js",
+      "new_file": false,
+      "why": "The cart is $100, so the minimum-spend message is reachable with no setup.",
+      "code": "test('BIG50 needs a $500 subtotal', async ({ page }) => {\n  await page.goto('/');\n  await page.fill('#coupon', 'BIG50');\n  await page.click('#apply');\n  await expect(page.locator('#message')).toHaveText('Spend $500 to use this coupon');\n  await expect(page.locator('#total')).toHaveText('$100.00');\n});\n",
+      "gaps": [
+        "g8"
+      ]
+    },
+    {
+      "title": "Checkout API rejects a missing card number",
+      "priority": "high",
+      "kind": "api",
+      "file": "checkout.spec.js",
+      "new_file": false,
+      "why": "The page stops an empty card before calling the API, so the server-side check never runs.",
+      "code": "test('checkout API rejects a missing card number', async ({ request }) => {\n  const res = await request.post('/api/checkout', { data: { total: 100 } });\n  expect(res.status()).toBe(400);\n  expect(await res.json()).toEqual({ error: 'Card number required' });\n});\n",
+      "gaps": [
+        "g2"
+      ]
+    },
+    {
+      "title": "Network failure during payment shows a retry message",
+      "priority": "medium",
+      "kind": "browser",
+      "file": "checkout.spec.js",
+      "new_file": false,
+      "why": "Aborts /api/checkout with page.route so the page's error branch runs.",
+      "code": "test('network failure during payment shows a retry message', async ({ page }) => {\n  await page.route('**/api/checkout', (route) => route.abort());\n  await page.goto('/');\n  await page.fill('#card', '4242 4242 4242 4242');\n  await page.click('#pay');\n  await expect(page.locator('#message')).toHaveText('Network error, try again');\n});\n",
+      "gaps": [
+        "g9"
+      ]
+    },
+    {
+      "title": "Refund for an unknown order returns 404",
+      "priority": "low",
+      "kind": "api",
+      "file": "refunds.spec.js",
+      "new_file": false,
+      "why": "One request with an order id that was never created.",
+      "code": "test('refund for an unknown order returns 404', async ({ request }) => {\n  const res = await request.post('/api/refunds', { data: { orderId: 999999 } });\n  expect(res.status()).toBe(404);\n  expect(await res.json()).toEqual({ error: 'Unknown order' });\n});\n",
+      "gaps": [
+        "g3"
+      ]
+    },
+    {
+      "title": "Malformed JSON body returns 400",
+      "priority": "low",
+      "kind": "api",
+      "file": "api.spec.js",
+      "new_file": true,
+      "why": "Posts a body that isn't JSON, so the server's error handler runs.",
+      "code": "const { test, expect } = require('@playwright/test');\n\ntest('malformed JSON body returns 400', async ({ request }) => {\n  const res = await request.post('/api/checkout', {\n    headers: { 'content-type': 'application/json' },\n    data: Buffer.from('{not json'),\n  });\n  expect(res.status()).toBe(400);\n  expect(await res.json()).toEqual({ error: 'invalid request' });\n});\n",
+      "gaps": [
+        "g6"
+      ]
+    },
+    {
+      "title": "Refund the same order twice in parallel",
+      "priority": "low",
+      "kind": "api",
+      "file": "refunds.spec.js",
+      "new_file": false,
+      "why": "Two refunds racing for one order.",
+      "code": "test('refund the same order twice in parallel', async ({ request }) => {});\n",
+      "gaps": [
+        "g12"
+      ]
+    }
+  ]
+}

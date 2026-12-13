@@ -1,0 +1,8 @@
+/target
+**/node_modules/
+.relicstratum/
+.relicstratum-*/
+**/test-results/
+**/playwright-report/
+*.snap.new
+/THIRD_PARTY_LICENSES.html

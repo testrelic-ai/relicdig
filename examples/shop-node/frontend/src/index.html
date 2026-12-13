@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Copyright (C) 2026 TestRelic AI and RelicStratum contributors -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shop</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main>
+    <h1>Checkout</h1>
+    <p>Total: <strong id="total">$100.00</strong></p>
+    <form id="coupon-form">
+      <label>Coupon <input id="coupon" autocomplete="off"></label>
+      <button id="apply" type="submit">Apply</button>
+    </form>
+    <form id="pay-form">
+      <label>Card number <input id="card" inputmode="numeric" autocomplete="off"></label>
+      <button id="pay" type="submit">Pay</button>
+    </form>
+    <p id="message" role="status"></p>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,73 @@
+---
+source: crates/rs-report/src/cobertura.rs
+expression: "render(&fixture::results(), Some(Path::new(\"/repo\")), 1_765_643_532)"
+---
+<?xml version="1.0" ?>
+<!DOCTYPE coverage SYSTEM "http://cobertura.sourceforge.net/xml/coverage-04.dtd">
+<coverage line-rate="0.6667" branch-rate="0.0000" lines-covered="8" lines-valid="12" branches-covered="0" branches-valid="1" complexity="0" version="relicstratum 0.1.0" timestamp="1765643532">
+  <sources>
+    <source>/repo</source>
+  </sources>
+  <packages>
+    <package name="backend.api" line-rate="0.6000" branch-rate="1" complexity="0">
+      <classes>
+        <class name="src.server" filename="src/server.js" line-rate="0.6000" branch-rate="1" complexity="0">
+          <methods>
+            <method name="checkout()" signature="" line-rate="1.0000" branch-rate="1">
+              <lines>
+                <line number="1" hits="1" branch="false"/>
+                <line number="2" hits="1" branch="false"/>
+                <line number="3" hits="1" branch="false"/>
+              </lines>
+            </method>
+            <method name="refund()" signature="" line-rate="0.0000" branch-rate="1">
+              <lines>
+                <line number="6" hits="0" branch="false"/>
+                <line number="7" hits="0" branch="false"/>
+              </lines>
+            </method>
+          </methods>
+          <lines>
+            <line number="1" hits="1" branch="false"/>
+            <line number="2" hits="1" branch="false"/>
+            <line number="3" hits="1" branch="false"/>
+            <line number="6" hits="0" branch="false"/>
+            <line number="7" hits="0" branch="false"/>
+          </lines>
+        </class>
+      </classes>
+    </package>
+    <package name="frontend.local" line-rate="0.7143" branch-rate="0.0000" complexity="0">
+      <classes>
+        <class name="src.app" filename="src/app.js" line-rate="0.7143" branch-rate="0.0000" complexity="0">
+          <methods>
+            <method name="render()" signature="" line-rate="1.0000" branch-rate="1">
+              <lines>
+                <line number="1" hits="2" branch="false"/>
+                <line number="2" hits="2" branch="false"/>
+              </lines>
+            </method>
+            <method name="form.addEventListener &apos;submit&apos; callback" signature="" line-rate="0.6000" branch-rate="0.0000">
+              <lines>
+                <line number="5" hits="1" branch="false"/>
+                <line number="6" hits="1" branch="false"/>
+                <line number="7" hits="1" branch="false"/>
+                <line number="8" hits="0" branch="true" condition-coverage="0% (0/1)"/>
+                <line number="9" hits="0" branch="false"/>
+              </lines>
+            </method>
+          </methods>
+          <lines>
+            <line number="1" hits="2" branch="false"/>
+            <line number="2" hits="2" branch="false"/>
+            <line number="5" hits="1" branch="false"/>
+            <line number="6" hits="1" branch="false"/>
+            <line number="7" hits="1" branch="false"/>
+            <line number="8" hits="0" branch="true" condition-coverage="0% (0/1)"/>
+            <line number="9" hits="0" branch="false"/>
+          </lines>
+        </class>
+      </classes>
+    </package>
+  </packages>
+</coverage>

@@ -1,0 +1,45 @@
+# cargo-deny policy: advisories, licenses, bans, sources.
+# Allowed licenses are the ones the build spec lists; Apache-2.0 is compatible with GPL-3.0.
+
+[graph]
+all-features = false
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "Unicode-3.0",
+  "MPL-2.0",
+]
+confidence-threshold = 0.93
+# Our own workspace crates are GPL-3.0-or-later and unpublished.
+private = { ignore = true }
+# Mozilla's root certificate list, pulled in by reqwest's rustls-platform-verifier
+# (used by `relicstratum suggest`): a permissive data license, scoped to that crate.
+exceptions = [
+  { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+  # TLS goes through rustls; no OpenSSL anywhere in the graph.
+  { name = "openssl-sys" },
+  { name = "openssl" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

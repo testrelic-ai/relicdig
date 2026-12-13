@@ -1,0 +1,57 @@
+[package]
+name = "relicstratum"
+description = "Per-test frontend and backend coverage for end-to-end suites"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["coverage", "e2e", "playwright", "testing"]
+categories = ["command-line-utilities", "development-tools::testing"]
+# Internal crates are not published; see docs/decisions/0004-distribution.md.
+publish = false
+
+[[bin]]
+name = "relicstratum"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+clap_complete.workspace = true
+hex.workspace = true
+regex.workspace = true
+rs-collect.workspace = true
+rs-config.workspace = true
+rs-correlate.workspace = true
+rs-gateway.workspace = true
+rs-git.workspace = true
+rs-model.workspace = true
+rs-publish.workspace = true
+rs-report.workspace = true
+rs-runner.workspace = true
+rs-scan.workspace = true
+rs-suggest.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+which.workspace = true
+
+[dev-dependencies]
+assert_cmd.workspace = true
+rs-suggest = { workspace = true, features = ["mock"] }
+predicates.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true

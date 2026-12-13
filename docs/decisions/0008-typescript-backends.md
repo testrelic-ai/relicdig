@@ -1,0 +1,9 @@
+# 0008 — TypeScript backends through inline source maps
+
+**Context.** A Node backend written in TypeScript usually runs through a loader (`tsx`, `ts-node`, swc or esbuild hooks). V8 then compiles the loader's output, not the `.ts` file the scanner read, so the byte-for-byte check in the correlator failed with "the code the backend ran differs from the file on disk". Node's own type stripping keeps positions, but it rejects common TypeScript (constructor parameter properties, namespaces, enums), and real servers use those.
+
+**Decision.** When the script V8 ran is not the file on disk, the correlator reads the script's inline source map (`//# sourceMappingURL=data:...`), checks that it describes this file (its `sourcesContent`, when present, must equal the file on disk) and maps each probe the block and line rules use (a block's first byte, a line's first code byte) from the `.ts` file to the generated script; the usual per-byte painting of V8's ranges then answers for the original file. Mappings are taken from the nearest mapping on the same original line. Only inline maps are read: a map file would be something the run did not record. The source map v3 decoder (base64 VLQ) is a hundred lines in `rs-correlate`, so no dependency was added.
+
+A backend opts in with its loader, for example `entry: src/index.ts` and `env: { NODE_OPTIONS: "--import tsx" }`. `ready_timeout_s` covers servers that run migrations before they listen.
+
+**Consequences.** Blocks and lines are reported on the TypeScript source exactly as for JavaScript. First used on a production TypeScript server run through tsx (700+ files): no source mismatches. A map that describes another version of the file is reported as a source mismatch, as before. Frontend bundles still need milestone M4 (source maps for served bundles).

@@ -1,0 +1,94 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/relicstratum"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+authors = ["TestRelic AI and RelicStratum contributors"]
+repository = "https://github.com/testrelic-ai/relicstratum"
+homepage = "https://github.com/testrelic-ai/relicstratum"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "allow"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+
+[workspace.dependencies]
+# internal crates
+rs-model = { path = "crates/rs-model" }
+rs-config = { path = "crates/rs-config" }
+rs-git = { path = "crates/rs-git" }
+rs-scan = { path = "crates/rs-scan" }
+rs-gateway = { path = "crates/rs-gateway" }
+rs-collect = { path = "crates/rs-collect" }
+rs-runner = { path = "crates/rs-runner" }
+rs-correlate = { path = "crates/rs-correlate" }
+rs-report = { path = "crates/rs-report" }
+rs-publish = { path = "crates/rs-publish" }
+rs-suggest = { path = "crates/rs-suggest" }
+
+# third-party
+anyhow = "1.0.105"
+async-trait = "0.1.92"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json", "query"] }
+bytes = "1.12.2"
+clap = { version = "4.6.10", features = ["derive", "env", "wrap_help"] }
+clap_complete = "4.6.12"
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+globset = "0.4.22"
+hex = "0.4.3"
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["http1", "client", "server"] }
+hyper-util = { version = "0.1.22", features = ["client-legacy", "http1", "tokio"] }
+ignore = "0.4.35"
+process-wrap = { version = "11.1.0", features = ["tokio1", "job-object", "process-group", "kill-on-drop"] }
+quick-xml = "0.42.0"
+rayon = "1.12.0"
+regex = "1.13.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+schemars = "1.2.3"
+secrecy = "0.10.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde-saphyr = "3.0.0"
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+serde_path_to_error = "0.1"
+sha2 = "0.11.3"
+sourcemap = "9.3.2"
+thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["formatting", "macros"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "time", "process", "io-util", "fs", "signal", "sync"] }
+tokio-tungstenite = "0.30.0"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+tree-sitter = "0.27.2"
+tree-sitter-javascript = "0.25.0"
+tree-sitter-python = "0.25.0"
+tree-sitter-typescript = "0.23.2"
+url = "2.5.9"
+uuid = { version = "1.29.3", features = ["v4"] }
+which = "8.0.7"
+
+# testing
+assert_cmd = "2.2.2"
+insta = { version = "1.49.0", features = ["json", "yaml"] }
+predicates = "3.1.4"
+tempfile = "3.27.0"
+wiremock = "0.6.5"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# cargo-dist builds with this profile
+[profile.dist]
+inherits = "release"

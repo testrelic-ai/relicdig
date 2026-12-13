@@ -1,0 +1,15 @@
+# Crash-handling check for RelicStratum's own end-to-end tests (milestone M2):
+# the backend kills itself on its first request, once per marker file.
+#   SHOP_CRASH_MARKER=/tmp/marker relicstratum -c relicstratum.crash.yaml run --filter coupon
+version: 1
+project: shop-node-crash
+frontend: { root: frontend/src }
+backend:
+  name: api
+  root: backend/src
+  runtime: node
+  entry: backend/src/server.js
+  routes: [/api]
+  env: { SHOP_CRASH_ONCE: "${SHOP_CRASH_MARKER}" }
+e2e: { root: tests }
+report: { out: .relicstratum-crash }

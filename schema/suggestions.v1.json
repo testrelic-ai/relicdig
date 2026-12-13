@@ -1,0 +1,69 @@
+{
+  "type": "object",
+  "properties": {
+    "suggestions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "What the test checks, as its test title."
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "browser",
+              "api"
+            ]
+          },
+          "file": {
+            "type": "string",
+            "description": "Where the test belongs, relative to the test folder."
+          },
+          "new_file": {
+            "type": "boolean"
+          },
+          "why": {
+            "type": "string",
+            "description": "Why no current test reaches the gaps, and how this one does."
+          },
+          "code": {
+            "type": "string",
+            "description": "The test code, ready to paste."
+          },
+          "gaps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of every gap the test reaches, e.g. g1."
+          }
+        },
+        "required": [
+          "title",
+          "priority",
+          "kind",
+          "file",
+          "new_file",
+          "why",
+          "code",
+          "gaps"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "suggestions"
+  ],
+  "additionalProperties": false
+}

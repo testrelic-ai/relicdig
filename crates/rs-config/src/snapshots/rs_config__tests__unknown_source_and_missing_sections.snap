@@ -1,0 +1,9 @@
+---
+source: crates/rs-config/src/tests.rs
+expression: "problems(dir.path(), \"relicstratum.json\", text)"
+---
+relicstratum.json has 2 problems:
+  relicstratum.json:3  frontend.source: unknown source `wbe`
+      fix: add it under `sources:` or remove `source` to use the config folder
+  relicstratum.json  the config needs an `e2e` section
+      fix: add `e2e: { root: tests }`

@@ -1,0 +1,14 @@
+# Suggested-tests check for RelicStratum's own end-to-end tests: the same
+# project, with an `ai` block that points at a local mock provider.
+#   RS_MOCK_AI_URL=http://127.0.0.1:PORT/v1 relicstratum -c relicstratum.suggest.yaml run --suggest
+# crates/relicstratum/tests/examples.rs starts the mock and sets RS_MOCK_AI_URL.
+version: 1
+project: shop-node
+frontend: { root: frontend/src }
+backend:  { name: api, root: backend/src, runtime: node, entry: backend/src/server.js, routes: [/api] }
+e2e:      { root: tests }
+report:   { out: .relicstratum-suggest }
+ai:
+  provider: openai-compatible
+  base_url: ${RS_MOCK_AI_URL}
+  model: mock-model

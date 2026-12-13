@@ -1,0 +1,23 @@
+---
+source: crates/rs-report/src/markdown.rs
+expression: "render(&fixture::results(), Some(\"https://ci.example/report\"))"
+---
+<!-- relicstratum:summary -->
+### RelicStratum · shop
+
+**2 tests · 1 passed · 1 failed · frontend 2/3 blocks · backend 1/2 blocks**
+
+#### Failed tests
+
+| Test | Status | Points to | Error |
+| --- | --- | --- | --- |
+| checkout › declined &lt;card&gt; &amp; "error" | failed | frontend | Error: expected "Card declined" |
+
+#### Code no E2E test reaches (2 blocks)
+
+- `src/app.js:8` catch (frontend)
+- `src/server.js:6` refund() (backend)
+
+[Full report](https://ci.example/report)
+
+<sub>run 20261213T163212Z-a41f09 · RelicStratum 0.1.0</sub>

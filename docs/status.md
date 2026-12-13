@@ -1,0 +1,44 @@
+# Build status by milestone
+
+The v1 build plan has ten milestones in strict order (see the build spec). This page records where the build is and how each finished milestone's acceptance checks were met.
+
+| Milestone | State |
+| --- | --- |
+| M0 Workspace and licensing | Done locally; CI workflows written, not yet run on GitHub |
+| M1 Config and scan | Done |
+| M2 Prototype parity | Done |
+| M3 Reports | Done, with one check left to CI (below) |
+| M4 Real frontends (proxy mode, source maps, CSP, HMR) | Not started |
+| M5 Python and TypeScript backends | Not started (the Node bootloader for `start:` commands exists, untested) |
+| M6 Cloud Git | Not started (`rs-git` holds the interface only) |
+| M7 Scale (workers, Docker, fixture mode, `--repeat`) | Not started |
+| M8 CI and PRs (`publish`, `impact`) | Not started |
+| M9 Release (`doctor`, cargo-dist, docs) | Not started |
+
+## How the acceptance checks were met
+
+**M0.** `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo deny check` pass; `relicstratum about` and `--version` print the GPL notice, warranty disclaimer and source URL. Every Rust file starts with the SPDX header; `agents/` and `assets/report/` carry MIT headers and their own `LICENSE-MIT`. CI (`.github/workflows/ci.yml`, `dco.yml`) runs fmt, clippy, tests on Linux, macOS and Windows, cargo-deny, an SPDX header check and the DCO check; it has not run yet because the repository is not on GitHub.
+
+**M1.** Config snapshot tests (three formats load to identical models; every validation error with line and fix; env expansion; TXT edge cases) and scanner snapshot tests (JS, JSX, TS, TSX, Python; stable IDs survive lines inserted above) pass. `relicstratum scan` on `examples/shop-node` lists 10 frontend blocks, 19 backend blocks and 5 tests (also a CLI test).
+
+**M2.** `relicstratum run` on `examples/shop-node` reproduces the spec's per-test table exactly (see docs/decisions/0005); the receipt sent 50 ms after the response is attributed to "guest pays with card"; with `relicstratum.crash.yaml` the backend dies on the first request, that test is `infra_error` with the backend's log tail and the request that killed it (status 0), the backend restarts, the next test passes, and the run exits 5. Both are automated in `crates/relicstratum/tests/examples.rs` (`RELICSTRATUM_E2E=1`) against `tests/golden/shop-node.json`.
+
+**M3.** The HTML report opens from `file://` in headless Chromium with no console errors and no network requests, and every view, deep link and keyboard shortcut works (`tests/report/check.cjs`). `cobertura.xml` validates against the published `coverage-04.dtd` (checked with lxml). **Left to CI:** running `genhtml` on `lcov.info`; it was not run locally. The LCOV writer's record grammar is unit-tested, and the CI `e2e` job runs `genhtml` and `xmllint --dtdvalid` on Ubuntu.
+
+## Added outside the milestone plan (2026-12-13)
+
+**Primer report redesign.** The HTML report was rebuilt from the approved mockups (GitHub Primer look, light and dark themes, the RelicStratum 7.4 logo, "Built and maintained by TestRelic AI." in the footer): an Overview with run telemetry, a paginated Tests table, Test detail, a full-width Coverage view with code search (`Ctrl F`, match case, whole word, regex, lines run or missed, this file or all files), Gaps with the suggested test per gap, and Suggested tests. `results.json` gained optional run fields for it (`runner`, `frontend_mode`, `backends`, `max_settle_ms`, `telemetry`). `tests/report/check.cjs` walks every view in both themes with no console errors or network requests; the 2,000-test × 3,000-file synthetic report still opens in about 1.0 s.
+
+**AI-suggested tests.** `relicstratum suggest` and `run --suggest` ask a model chosen in the `ai` block (Ostra, Claude, OpenAI, Ollama, OpenRouter, any OpenAI-compatible router) for missing tests; see [docs/decisions/0007](decisions/0007-ai-suggested-tests.md). Verified with local mock providers in both wire formats (unit tests in `rs-suggest`, CLI tests, and the `shop_node_suggests_the_missing_tests` end-to-end run). As a one-off check, the seven suggested tests in `tests/golden/suggest-answer.json` were added to a copy of shop-node and run: frontend 10/10 and backend 19/19 blocks, matching the report's estimate. **Not yet verified against a live provider**: no provider key was available on the build machine.
+
+**TypeScript backends.** Node backends that run TypeScript through a loader (`NODE_OPTIONS=--import tsx`) are measured on their `.ts` files through the loader's inline source maps ([decision 0008](decisions/0008-typescript-backends.md)); `backend[].ready_timeout_s` lets slow-starting servers finish their migrations. First real use: a dogfood run on the API suite of one of TestRelic's own TypeScript services (100 tests, 27 server files measured).
+
+## Known limits of this build
+
+- Only local sources; Git sources, `auth`, `publish` and `impact` report the milestone that delivers them.
+- Frontend serve mode only (static files); dev servers need proxy mode (M4).
+- Node backends only; one worker; spawn mode only.
+- The `boot.cjs` path for Node `start:` commands is written but not yet covered by an end-to-end test (M5).
+- Report size budget: a synthetic 2,000-test × 3,000-file report (25 MB `data.js`) opened in 1.1 s in headless Chromium on a 32-thread desktop, with every view working; it has not been measured on a typical laptop.
+- Scan budget (10,000 files, 100,000 blocks, release build, `RAYON_NUM_THREADS=4`): **warm 0.59 s** (budget 1 s, met); **cold 5.9 s** (budget 5 s, not met). On 32 threads, cold is 4.3 s. Most of the cold time is writing one cache file per source file on Windows; a single packed cache per scan is the planned fix.
+- On this Windows machine the antivirus holds a freshly built, unsigned `relicstratum.exe` for up to ~27 s before `main` runs (measured with `-vv` trace timestamps against the launch time). That is outside RelicStratum; signed release binaries (M9) should avoid it.
