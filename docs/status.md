@@ -4,7 +4,7 @@ The v1 build plan has ten milestones in strict order (see the build spec). This 
 
 | Milestone | State |
 | --- | --- |
-| M0 Workspace and licensing | Done locally; CI workflows written, not yet run on GitHub |
+| M0 Workspace and licensing | Done; CI runs on GitHub (Linux, macOS, Windows) |
 | M1 Config and scan | Done |
 | M2 Prototype parity | Done |
 | M3 Reports | Done |

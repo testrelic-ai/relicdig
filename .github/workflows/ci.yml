@@ -84,7 +84,8 @@ jobs:
         shell: bash
         run: |
           sudo apt-get install -y lcov libxml2-utils
-          genhtml "$RUN/lcov.info" --branch-coverage --function-coverage -o "$RUNNER_TEMP/genhtml"
+          # lcov.info paths are relative to the project root, where genhtml reads the sources
+          (cd examples/shop-node && genhtml "$RUN/lcov.info" --branch-coverage --function-coverage -o "$RUNNER_TEMP/genhtml")
           xmllint --noout --dtdvalid crates/rs-report/tests/coverage-04.dtd "$RUN/cobertura.xml"
 
   deny:
