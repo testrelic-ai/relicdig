@@ -130,7 +130,7 @@ With an `ai` block in the config, `relicstratum suggest` (or `relicstratum run -
 
 ```yaml
 ai:
-  provider: ostra              # ostra | anthropic | openai | ollama | openrouter | openai-compatible
+  provider: testrelic          # testrelic | anthropic | openai | ollama | openrouter | openai-compatible
   model: ostra-pro             # required for openai, ollama, openrouter, openai-compatible
   api_key_env: OSTRA_API_KEY   # the key is read from this variable, never from this file
   send: snippets               # or outline: names and line ranges, no code
@@ -140,7 +140,7 @@ ai:
 $ relicstratum suggest
 [1/3] Loading run 20261213T220007Z-48a19d
 [2/3] Asking model
-      ostra · ostra-pro · 9 gaps, 2 test files, 2 routes (7.0 KB)
+      testrelic · ostra-pro · 9 gaps, 2 test files, 2 routes (7.0 KB)
       8 back in 51.3 s · kept 8
       would reach 9 of 9 gaps · 2,212 in / 4,366 out tokens
 [3/3] Writing report

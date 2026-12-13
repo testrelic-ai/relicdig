@@ -115,8 +115,8 @@ thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 | `include` / `exclude` | globs | | Applied to the frontend and backend roots |
 | `report.out` / `.formats` | path / list | `.relicstratum` / all | |
 | `thresholds.frontend_blocks` / `.backend_blocks` | percent | none | Used with `--fail-on threshold` |
-| `ai.provider` | `ostra` \| `anthropic` \| `openai` \| `ollama` \| `openrouter` \| `openai-compatible` | none | The model `relicstratum suggest` asks for missing tests ([below](#ai-suggested-tests)) |
-| `ai.model` | string | per provider | `ostra-pro` for `ostra`, `claude-opus-5-5` for `anthropic`; required for the rest |
+| `ai.provider` | `testrelic` \| `anthropic` \| `openai` \| `ollama` \| `openrouter` \| `openai-compatible` | none | The model `relicstratum suggest` asks for missing tests ([below](#ai-suggested-tests)) |
+| `ai.model` | string | per provider | `ostra-pro` for `testrelic`, `claude-opus-5-5` for `anthropic`; required for the rest |
 | `ai.api_key_env` | env var name | per provider | Variable the key is read from; never the key itself |
 | `ai.base_url` | URL | per provider | API root; required for `openai-compatible` |
 | `ai.send` | `snippets` \| `outline` | `snippets` | `outline` sends block names and line ranges only, no code |
@@ -130,7 +130,7 @@ An `ai` block lets `relicstratum suggest` (or `relicstratum run --suggest`) ask 
 
 ```yaml
 ai:
-  provider: ostra              # one of the six below
+  provider: testrelic          # one of the six below
   model: ostra-pro             # required for openai, ollama, openrouter, openai-compatible
   api_key_env: OSTRA_API_KEY   # the key is read from this variable, never from this file
   # base_url: https://…        # override; required for openai-compatible
@@ -141,7 +141,7 @@ ai:
 
 | Provider | `provider:` | Wire format | Base URL (default) | Key from | Model |
 | --- | --- | --- | --- | --- | --- |
-| Ostra (TestRelic) | `ostra` | Chat Completions | `https://ostra.testrelic.ai/api/v1` | `OSTRA_API_KEY` | `ostra-pro` (default) |
+| Ostra by TestRelic AI | `testrelic` (the earlier name `ostra` still loads) | Chat Completions | `https://ostra.testrelic.ai/api/v1` | `OSTRA_API_KEY` | `ostra-pro` (default) |
 | Claude (Anthropic) | `anthropic` | Messages | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` | `claude-opus-5-5` (default) |
 | OpenAI | `openai` | Chat Completions | `https://api.openai.com/v1` | `OPENAI_API_KEY` | required |
 | Ollama (local) | `ollama` | Chat Completions | `http://localhost:11434/v1` | none | required: a model you have pulled |

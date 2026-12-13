@@ -297,19 +297,33 @@ fn starter_configs_load() {
 }
 
 #[test]
+fn ostra_is_still_accepted_as_the_testrelic_provider() {
+    let dir = project();
+    let yaml = format!("{SHORT_YAML}ai:\n  provider: ostra\n");
+    let txt = format!("{SHORT_TXT}ai.provider = ostra\n");
+    for (name, text) in [("relicstratum.yaml", yaml), ("relicstratum.txt", txt)] {
+        let ai = load_text(dir.path(), name, &text).unwrap().ai.unwrap();
+        assert_eq!(ai.provider, AiProvider::Testrelic, "{name}");
+        assert_eq!(ai.model, "ostra-pro", "{name}");
+    }
+    assert_eq!(AiProvider::parse("ostra"), Some(AiProvider::Testrelic));
+    assert_eq!(AiProvider::parse("testrelic"), Some(AiProvider::Testrelic));
+}
+
+#[test]
 fn ai_block_loads_the_same_in_every_format_with_defaults() {
     let dir = project();
-    let yaml = format!("{SHORT_YAML}ai:\n  provider: ostra\n  send: outline\n  timeout: 2m\n");
+    let yaml = format!("{SHORT_YAML}ai:\n  provider: testrelic\n  send: outline\n  timeout: 2m\n");
     let json = SHORT_JSON.trim_end().trim_end_matches('}').to_string()
-        + ",\n  \"ai\": { \"provider\": \"ostra\", \"send\": \"outline\", \"timeout\": \"2m\" }\n}\n";
-    let txt = format!("{SHORT_TXT}ai.provider = ostra\nai.send = outline\nai.timeout = 2m\n");
+        + ",\n  \"ai\": { \"provider\": \"testrelic\", \"send\": \"outline\", \"timeout\": \"2m\" }\n}\n";
+    let txt = format!("{SHORT_TXT}ai.provider = testrelic\nai.send = outline\nai.timeout = 2m\n");
     let y = load_text(dir.path(), "relicstratum.yaml", &yaml).unwrap();
     let j = load_text(dir.path(), "relicstratum.json", &json).unwrap();
     let t = load_text(dir.path(), "relicstratum.txt", &txt).unwrap();
     assert_eq!(comparable(y.clone()), comparable(j));
     assert_eq!(comparable(y.clone()), comparable(t));
     let ai = y.ai.unwrap();
-    assert_eq!(ai.provider, AiProvider::Ostra);
+    assert_eq!(ai.provider, AiProvider::Testrelic);
     assert_eq!(ai.model, "ostra-pro");
     assert_eq!(ai.base_url, "https://ostra.testrelic.ai/api/v1");
     assert_eq!(ai.api_key_env.as_deref(), Some("OSTRA_API_KEY"));
