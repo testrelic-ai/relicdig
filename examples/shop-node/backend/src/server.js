@@ -43,7 +43,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '127.0.0.1');
+server.listen(PORT, process.env.HOST || '127.0.0.1');
 
 // Crash drill for RelicDig's own tests (relicdig.crash.yaml): with
 // SHOP_CRASH_ONCE set to a file path, the first request kills the process,
