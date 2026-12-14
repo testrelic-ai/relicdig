@@ -13,7 +13,7 @@ The v1 build plan has ten milestones in strict order (see the build spec). This 
 | M6 Cloud Git | Not started (`rd-git` holds the interface only) |
 | M7 Scale (workers, Docker, fixture mode, `--repeat`) | Not started |
 | M8 CI and PRs (`publish`, `impact`) | Not started |
-| M9 Release (`doctor`, cargo-dist, docs) | Started: cargo-dist release pipeline and one-line installers (v0.1.0 as RelicStratum; v0.2.0 renamed RelicDig, with the `trdig` alias); `doctor`, code signing and package managers remain |
+| M9 Release (`doctor`, cargo-dist, docs) | Started: cargo-dist release pipeline and one-line installers (v0.1.0 as RelicStratum; v0.2.0 renamed RelicDig, with the `trdig` alias; v0.3.0 adds C# and .NET); `doctor`, code signing and package managers remain |
 
 ## How the acceptance checks were met
 

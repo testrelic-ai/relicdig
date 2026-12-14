@@ -327,6 +327,7 @@ Yes. RelicDig is free and open source under **GPL-3.0-or-later**. The code it pl
 - [Install](docs/install.md)
 - [Configuration](docs/configuration.md)
 - [Commands](docs/commands.md)
+- [Changelog](CHANGELOG.md)
 - [Build status by milestone](docs/status.md)
 - [Design decisions](docs/decisions/)
 - [`results.json` schema](schema/results.v1.json)
