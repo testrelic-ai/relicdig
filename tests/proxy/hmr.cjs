@@ -28,7 +28,7 @@ async function waitFor(check, ms, what) {
 
 (async () => {
   const original = fs.readFileSync(file, 'utf8');
-  if (!original.includes('<h1>Checkout</h1>')) throw new Error(`${file} has no <h1>Checkout</h1>`);
+  if (!original.includes('<h1>Checkout</h1>;')) throw new Error(`${file} has no <h1>Checkout</h1>;`);
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
@@ -44,11 +44,19 @@ async function waitFor(check, ms, what) {
     await page.evaluate(() => {
       window.__relicdigMarker = 42;
     });
-    fs.writeFileSync(file, original.replace('<h1>Checkout</h1>', '<h1>Checkout (hot)</h1>'));
+    // Edit the file, and edit it again every few seconds until the update
+    // lands: a file watcher that is still starting up can miss the first write.
+    const hot = () => page.evaluate(() => document.querySelector('h1')?.textContent === 'Checkout (hot)');
     try {
-      await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Checkout (hot)', null, {
-        timeout: 20000,
-      });
+      for (let i = 0; ; i++) {
+        fs.writeFileSync(file, original.replace('<h1>Checkout</h1>;', `<h1>Checkout (hot)</h1>; // edit ${i}`));
+        const until = Date.now() + 4000;
+        while (Date.now() < until && !(await hot())) await new Promise((r) => setTimeout(r, 100));
+        if (await hot()) break;
+        if (i === 7) {
+          throw new Error(`the page never showed the edit; console:\n${logs.slice(-20).join('\n')}`);
+        }
+      }
       const marker = await page.evaluate(() => window.__relicdigMarker);
       if (marker !== 42 || navigations !== 1) {
         throw new Error(`the page reloaded instead of updating in place (navigations ${navigations})`);
