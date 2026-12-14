@@ -484,3 +484,88 @@ async fn proxy_passes_upgrades_through() {
         .unwrap();
     assert_eq!(&got, b"ping");
 }
+
+// ---- fixture mode -----------------------------------------------------------
+
+#[tokio::test]
+async fn fixture_calls_wait_for_the_run() {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+    let nonce = new_trace_id();
+    let mut cfg = GatewayConfig::new(nonce.clone());
+    cfg.fixture = Some(tx);
+    let gw = Gateway::start(cfg).await.unwrap();
+    let run = tokio::spawn(async move {
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            let req: FixtureRequest = rx.recv().await.unwrap();
+            // The fixture must still be waiting while the run works.
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            seen.push(req.call.clone());
+            req.reply.send(Ok(())).unwrap();
+        }
+        seen
+    });
+    let started = std::time::Instant::now();
+    let (status, _) = request(
+        &gw,
+        "POST",
+        &format!("/__relicdig/{nonce}/test-begin"),
+        Bytes::from(
+            r#"{"project":"chromium","file":"a.spec.js","title":"a › b","line":3}"#.as_bytes(),
+        ),
+    )
+    .await;
+    assert_eq!(status, 204);
+    assert!(started.elapsed() >= std::time::Duration::from_millis(50));
+    let (status, _) = request(
+        &gw,
+        "POST",
+        &format!("/__relicdig/{nonce}/test-end"),
+        Bytes::from_static(br#"{"status":"failed","error":"boom"}"#),
+    )
+    .await;
+    assert_eq!(status, 204);
+    let seen = run.await.unwrap();
+    assert_eq!(
+        seen[0],
+        FixtureCall::Begin(TestBegin {
+            project: "chromium".into(),
+            file: "a.spec.js".into(),
+            title: "a › b".into(),
+            line: 3,
+            repeat: 0,
+        })
+    );
+    assert_eq!(
+        seen[1],
+        FixtureCall::End(TestEnd {
+            status: "failed".into(),
+            error: Some("boom".into()),
+        })
+    );
+    let (status, _) = request(
+        &gw,
+        "POST",
+        "/__relicdig/wrong/test-end",
+        Bytes::from_static(b"{\"status\":\"passed\"}"),
+    )
+    .await;
+    assert_eq!(status, 404);
+}
+
+#[tokio::test]
+async fn fixture_calls_outside_fixture_mode_are_refused() {
+    let nonce = new_trace_id();
+    let gw = Gateway::start(GatewayConfig::new(nonce.clone()))
+        .await
+        .unwrap();
+    let url = format!("/__relicdig/{nonce}/test-begin");
+    let (status, body) = request(
+        &gw,
+        "POST",
+        &url,
+        Bytes::from_static(br#"{"project":"p","file":"f","title":"t"}"#),
+    )
+    .await;
+    assert_eq!(status, 409, "{body}");
+}

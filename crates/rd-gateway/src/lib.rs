@@ -33,7 +33,7 @@ use axum::routing::{any, post};
 use bytes::Bytes;
 use rd_model::RequestRecord;
 use rd_scan::ScannedFile;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 /// Private prefix for gateway endpoints; the nonce follows it.
 pub const PRIVATE_PREFIX: &str = "/__relicdig";
@@ -183,6 +183,45 @@ pub struct GatewayConfig {
     pub serve: Option<ServeConfig>,
     pub proxy: Option<ProxyConfig>,
     pub backends: Vec<BackendRoute>,
+    /// Fixture mode: where `test-begin` / `test-end` calls go.
+    pub fixture: Option<mpsc::Sender<FixtureRequest>>,
+}
+
+/// `POST /__relicdig/<nonce>/test-begin` from the `@relicdig/playwright` fixture.
+#[derive(Debug, Clone, serde::Deserialize, PartialEq, Eq)]
+pub struct TestBegin {
+    pub project: String,
+    /// Relative to the project's `testDir`, `/`-separated.
+    pub file: String,
+    /// Describe titles and the test title, joined by ` › `.
+    pub title: String,
+    #[serde(default)]
+    pub line: u32,
+    /// Playwright's repeat index (`--repeat-each`).
+    #[serde(default)]
+    pub repeat: u32,
+}
+
+/// `POST /__relicdig/<nonce>/test-end`.
+#[derive(Debug, Clone, serde::Deserialize, PartialEq, Eq)]
+pub struct TestEnd {
+    /// Playwright's `testInfo.status`: passed, failed, timedOut, skipped, interrupted.
+    pub status: String,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FixtureCall {
+    Begin(TestBegin),
+    End(TestEnd),
+}
+
+/// A fixture call; the fixture waits until `reply` is sent.
+#[derive(Debug)]
+pub struct FixtureRequest {
+    pub call: FixtureCall,
+    pub reply: oneshot::Sender<Result<(), String>>,
 }
 
 impl GatewayConfig {
@@ -194,6 +233,7 @@ impl GatewayConfig {
             serve: None,
             proxy: None,
             backends: Vec::new(),
+            fixture: None,
         }
     }
 }
@@ -368,6 +408,8 @@ impl Gateway {
         });
         let app = Router::new()
             .route("/__relicdig/{nonce}/hits", post(hits))
+            .route("/__relicdig/{nonce}/test-begin", post(test_begin))
+            .route("/__relicdig/{nonce}/test-end", post(test_end))
             .route("/__relicdig/{nonce}/{*rest}", any(private_unknown))
             .fallback(handle)
             .with_state(inner.clone());
@@ -542,6 +584,52 @@ async fn hits(
             .fetch_add(ids.len() as u64, Ordering::SeqCst);
     }
     StatusCode::NO_CONTENT.into_response()
+}
+
+async fn test_begin(
+    State(inner): State<Arc<Inner>>,
+    AxPath(nonce): AxPath<String>,
+    body: Bytes,
+) -> Response {
+    match serde_json::from_slice::<TestBegin>(&body) {
+        Ok(b) => fixture_call(&inner, &nonce, FixtureCall::Begin(b)).await,
+        Err(e) => (StatusCode::BAD_REQUEST, format!("bad test-begin body: {e}")).into_response(),
+    }
+}
+
+async fn test_end(
+    State(inner): State<Arc<Inner>>,
+    AxPath(nonce): AxPath<String>,
+    body: Bytes,
+) -> Response {
+    match serde_json::from_slice::<TestEnd>(&body) {
+        Ok(e) => fixture_call(&inner, &nonce, FixtureCall::End(e)).await,
+        Err(e) => (StatusCode::BAD_REQUEST, format!("bad test-end body: {e}")).into_response(),
+    }
+}
+
+/// Hand a fixture call to the run and wait until it has reset or read the
+/// backends; the fixture blocks on this response.
+async fn fixture_call(inner: &Inner, nonce: &str, call: FixtureCall) -> Response {
+    if nonce != inner.cfg.nonce {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Some(tx) = inner.cfg.fixture.as_ref() else {
+        return (
+            StatusCode::CONFLICT,
+            "RelicDig is not running in fixture mode (run.mode: fixture)",
+        )
+            .into_response();
+    };
+    let (reply, wait) = oneshot::channel();
+    if tx.send(FixtureRequest { call, reply }).await.is_err() {
+        return (StatusCode::SERVICE_UNAVAILABLE, "the run has ended").into_response();
+    }
+    match wait.await {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(m)) => (StatusCode::INTERNAL_SERVER_ERROR, m).into_response(),
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "the run has ended").into_response(),
+    }
 }
 
 async fn private_unknown() -> Response {
