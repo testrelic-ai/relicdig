@@ -148,7 +148,7 @@ $ relicdig suggest
 8 suggested tests for run 20261213T220007Z-48a19d
 ```
 
-| Provider | `provider` | Default model | Key variable |
+| AI Model | `provider` | Default model | Key variable |
 | --- | --- | --- | --- |
 | [Ostra](https://testrelic.ai) | `testrelic` | `ostra-pro` | `OSTRA_API_KEY` |
 | Claude (Anthropic) | `anthropic` | `claude-opus-5-5` | `ANTHROPIC_API_KEY` |
