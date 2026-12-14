@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write as _;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -21,7 +22,7 @@ use rd_model::{
     BackendInfo, FileCoverage, Results, RunInfo, RunnerInfo, Telemetry, TestResult, TestStatus,
     Tier, Tool, Warning,
 };
-use rd_runner::{DotnetTest, Outcome, Playwright, Runner, TestCase};
+use rd_runner::{DotnetTest, Outcome, Playwright, Runner, RunnerError, TestCase};
 use serde_json::json;
 use time::format_description::well_known::Rfc3339;
 
@@ -29,7 +30,7 @@ use crate::cli::{FailOn, Global, RunArgs, RunModeArg};
 use crate::exit::{Code, fail, not_yet};
 use crate::output::{Out, Style};
 use crate::project::{Project, ProjectScan};
-use crate::stack::{self, Stack};
+use crate::stack::{self, DEV_SERVER, Stack};
 use crate::store::{self, Header, RunStore};
 use crate::{embedded, logging};
 
@@ -309,14 +310,14 @@ async fn run_one(
         status = TestStatus::InfraError;
         let mut msg = String::new();
         for name in &crashed {
-            let log = stack
-                .backends
-                .iter()
-                .find(|b| &b.name == name)
-                .map(|b| b.ctx.log_path.clone())
-                .unwrap_or_default();
+            let log = stack.log_of(name);
+            let what = if name == DEV_SERVER {
+                "the frontend dev server".to_string()
+            } else {
+                format!("backend `{name}`")
+            };
             msg.push_str(&format!(
-                "backend `{name}` exited during the test; last lines of its log:\n{}\n",
+                "{what} exited during the test; last lines of its log:\n{}\n",
                 rd_collect::log_tail(&log, 50)
             ));
         }
@@ -542,8 +543,92 @@ async fn build_dotnet(
     Ok(apps)
 }
 
-#[allow(clippy::too_many_lines)]
+/// `serve`'s one "test": everything done in the browser until Enter or Ctrl+C.
+struct Manual;
+
+fn manual_case() -> TestCase {
+    TestCase {
+        id: rd_model::test_id("manual", "", "manual session"),
+        project: "manual".into(),
+        file: String::new(),
+        line: 0,
+        column: 0,
+        title: "manual session".into(),
+    }
+}
+
+#[async_trait::async_trait]
+impl Runner for Manual {
+    fn name(&self) -> &'static str {
+        "manual"
+    }
+
+    fn version(&self) -> Option<String> {
+        None
+    }
+
+    async fn list(&self, _log: &std::path::Path) -> Result<Vec<TestCase>, RunnerError> {
+        Ok(vec![manual_case()])
+    }
+
+    async fn run_one(
+        &self,
+        _test: &TestCase,
+        _base_url: &str,
+        _timeout: Duration,
+        _log: &std::path::Path,
+    ) -> Result<Outcome, RunnerError> {
+        use tokio::io::AsyncBufReadExt as _;
+        let started = Instant::now();
+        let enter = async {
+            let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+            // A closed stdin (CI, `< /dev/null`) never stops the session; Ctrl+C does.
+            if let Ok(Some(_)) = lines.next_line().await {
+                return;
+            }
+            std::future::pending::<()>().await;
+        };
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = enter => {}
+        }
+        Ok(Outcome {
+            status: TestStatus::Passed,
+            duration_ms: started.elapsed().as_millis() as u64,
+            error: None,
+        })
+    }
+}
+
+/// `relicdig serve`: one stack, no runner; everything done in the browser
+/// until Enter or Ctrl+C is recorded as one "manual session".
+pub async fn serve(global: &Global, out: &Out) -> Result<Code> {
+    let args = RunArgs {
+        filter: None,
+        workers: Some(1),
+        mode: None,
+        refs: Vec::new(),
+        open: false,
+        fail_on: vec![FailOn::Tests],
+        min_frontend_blocks: None,
+        min_backend_blocks: None,
+        settle_ms: None,
+        keep_raw: false,
+        no_report: false,
+        redact_source: false,
+        repeat: None,
+        yes: false,
+        suggest: false,
+    };
+    run_mode(global, &args, out, true).await
+}
+
 pub async fn run(global: &Global, args: &RunArgs, out: &Out) -> Result<Code> {
+    run_mode(global, args, out, false).await
+}
+
+#[allow(clippy::too_many_lines)]
+async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> Result<Code> {
     let t0 = Instant::now();
     let started_at = now_rfc3339();
     let stages = if args.suggest { 6 } else { 5 };
@@ -591,7 +676,11 @@ pub async fn run(global: &Global, args: &RunArgs, out: &Out) -> Result<Code> {
                 finished_at: None,
                 wall_ms: 0,
                 workers: project.cfg.run.workers,
-                mode: project.cfg.run.mode.as_str().into(),
+                mode: if manual {
+                    "manual".into()
+                } else {
+                    project.cfg.run.mode.as_str().into()
+                },
                 config_sha256: project.cfg.sha256.clone(),
                 interrupted: false,
                 runner: None,
@@ -624,7 +713,7 @@ pub async fn run(global: &Global, args: &RunArgs, out: &Out) -> Result<Code> {
 
     out.stage(3, stages, "Starting stack");
     let e2e_root = project.e2e_root()?;
-    if let Some(install) = &project.cfg.e2e.install {
+    if let Some(install) = project.cfg.e2e.install.as_ref().filter(|_| !manual) {
         out.line(&format!("      installing test dependencies: {install}"));
         let log = store.logs().join("install.log");
         let mut p = rd_collect::proc::Proc::spawn(
@@ -650,7 +739,31 @@ pub async fn run(global: &Global, args: &RunArgs, out: &Out) -> Result<Code> {
     let agents = embedded::agents_dir()?;
     let dotnet = build_dotnet(&project, &scan, &texts, &store, &agents, out).await?;
     let nonce = uuid::Uuid::new_v4().simple().to_string();
-    let mut stack = Stack::start(&project, 0, &store.logs(), &agents, &nonce, &dotnet).await?;
+    let originals = Arc::new(rd_gateway::Originals::new(
+        scan.frontend
+            .iter()
+            .filter_map(|f| {
+                let (abs, text) = texts.by_id.get(&f.id)?;
+                Some((abs.clone(), f.clone(), text.clone()))
+            })
+            .collect(),
+    ));
+    let mut stack = Stack::start(
+        &project,
+        0,
+        &store.logs(),
+        &agents,
+        &nonce,
+        &dotnet,
+        &originals,
+    )
+    .await?;
+    if let Some(d) = &stack.dev_server {
+        out.line(&format!(
+            "      frontend dev server (log {})",
+            d.log_path.display()
+        ));
+    }
     for b in &stack.backends {
         out.line(&format!(
             "      backend {} ({}) on 127.0.0.1:{}",
@@ -666,6 +779,7 @@ pub async fn run(global: &Global, args: &RunArgs, out: &Out) -> Result<Code> {
     );
 
     let runner: Box<dyn Runner> = match project.cfg.e2e.runner {
+        _ if manual => Box::new(Manual),
         rd_config::RunnerKind::Dotnet => Box::new(DotnetTest::new(
             e2e_root,
             project.cfg.e2e.project.clone(),
@@ -683,7 +797,11 @@ pub async fn run(global: &Global, args: &RunArgs, out: &Out) -> Result<Code> {
         }),
     };
 
-    out.stage(4, stages, "Running tests");
+    out.stage(
+        4,
+        stages,
+        if manual { "Recording" } else { "Running tests" },
+    );
     let listed = match runner.list(&store.logs().join("runner-list.log")).await {
         Ok(t) => t,
         Err(e) => {
@@ -741,8 +859,21 @@ pub async fn run(global: &Global, args: &RunArgs, out: &Out) -> Result<Code> {
     let mut worker_stopped: Option<String> = None;
     let mut crashes = 0u32;
     let startup_ms = t0.elapsed().as_millis() as u64;
-    let ctrl_c = tokio::signal::ctrl_c();
+    // In `serve`, Ctrl+C ends the session normally rather than interrupting.
+    let ctrl_c = async {
+        if manual {
+            std::future::pending::<()>().await;
+        }
+        let _ = tokio::signal::ctrl_c().await;
+    };
     tokio::pin!(ctrl_c);
+    if manual {
+        out.line(&format!(
+            "      open {} in a browser; everything you do is recorded",
+            stack.gateway.url()
+        ));
+        out.line("      press Enter (or Ctrl+C) to stop and write the report");
+    }
 
     for test in &tests {
         if let Some(reason) = &worker_stopped {
@@ -790,19 +921,18 @@ pub async fn run(global: &Global, args: &RunArgs, out: &Out) -> Result<Code> {
 
         crashes += run.crashed.len() as u32;
         for name in &run.crashed {
-            let Some(b) = stack.backends.iter_mut().find(|b| &b.name == name) else {
-                continue;
+            let what = if name == DEV_SERVER {
+                "the frontend dev server".to_string()
+            } else {
+                format!("backend `{name}`")
             };
-            b.crashes += 1;
-            if b.crashes >= 2 {
-                worker_stopped = Some(format!(
-                    "backend `{name}` crashed twice; this worker stopped"
-                ));
+            if stack.note_crash(name) >= 2 {
+                worker_stopped = Some(format!("{what} crashed twice; this worker stopped"));
                 break;
             }
-            out.warn(&format!("backend `{name}` crashed; restarting it once"));
+            out.warn(&format!("{what} crashed; restarting it once"));
             if let Err(e) = stack.restart(name).await {
-                worker_stopped = Some(format!("backend `{name}` could not be restarted: {e}"));
+                worker_stopped = Some(format!("{what} could not be restarted: {e:#}"));
                 break;
             }
         }
@@ -828,7 +958,7 @@ pub async fn run(global: &Global, args: &RunArgs, out: &Out) -> Result<Code> {
         );
     }
     for w in gw_warnings {
-        warnings.insert(("not_instrumented".into(), w.clone()), w);
+        warnings.insert((w.code, w.file), w.message);
     }
     header.results.warnings = warnings
         .into_iter()

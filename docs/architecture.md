@@ -19,7 +19,7 @@ flowchart LR
         CFG["rd-config<br/>load + validate relicdig.yaml"]
         SCAN["rd-scan<br/>tree-sitter: blocks + line rules"]
         RUN["rd-runner<br/>Playwright or dotnet test, one test at a time"]
-        GW["rd-gateway<br/>serves + instruments the frontend<br/>proxies backend routes, adds traceparent"]
+        GW["rd-gateway<br/>serves or fronts the frontend, instruments it<br/>proxies backend routes, adds traceparent"]
         COL["rd-collect<br/>Node: V8 precise coverage<br/>.NET: probes built into the app<br/>Python: coverage.py agent"]
         COR["rd-correlate<br/>per-test blocks and lines"]
         MODEL["rd-model<br/>results.json (schema v1)"]
@@ -77,7 +77,7 @@ The settle window is what attributes work that finishes after the response (a re
 | `relicdig` | The CLI (`init`, `scan`, `run`, `report`, `suggest`, `about`, …), run orchestration, the run folder, exit codes, human and NDJSON output, log redaction. |
 | `rd-config` | Loads `relicdig.yaml` / `.yml` / `.json` / `.txt` into one validated model; every problem is reported at once with file, line and a fix; `${ENV}` expansion. |
 | `rd-scan` | Parses JavaScript, TypeScript, JSX, TSX, Python and C# with tree-sitter into **blocks** (functions, methods, callbacks, branches) with stable IDs, and classifies every line (code, neutral, header). Cached by content hash. Also finds the tests in C# test files (NUnit, xUnit, MSTest). |
-| `rd-gateway` | One HTTP server per stack: serves the frontend and injects block counters into the JavaScript it serves, forwards backend routes (whole path segments) with a W3C `traceparent` per test, and keeps per-test windows of browser hits and requests. |
+| `rd-gateway` | One HTTP server per stack: serves the frontend's files (serve mode) or fronts its dev server (proxy mode, mapping bundler output back through source maps, passing HMR sockets through) and injects block counters into the JavaScript it serves, forwards backend routes (whole path segments) with a W3C `traceparent` per test, and keeps per-test windows of browser hits and requests. |
 | `rd-collect` | Node: starts each backend under `--inspect-brk`, switches on V8 precise coverage (call counts, block coverage) over the Chrome DevTools Protocol before user code runs, resets and reads it around each test. .NET: builds the app with a probe call at the start of every block, starts it, and resets and reads the probe around each test. Python: starts the app's own start command with the agent on `PYTHONPATH`, and resets and reads coverage.py through it. Detects crashes for all three. |
 | `rd-runner` | Test runner adapters. Playwright: lists tests from the JSON reporter, runs exactly one test per process against the gateway, parses outcomes and errors. `dotnet test`: builds the test project once, runs one C# test per process with a `--filter`, and reads its outcome from a TRX report. |
 | `rd-correlate` | Turns raw signals into per-test file coverage: paints V8 ranges per byte (UTF-16 aware), maps transpiled scripts (TypeScript via `tsx`) back to the source through inline source maps, applies the line rules; for Python, turns coverage.py's executed and executable lines into blocks and lines. |
@@ -100,7 +100,7 @@ Agents that run inside your processes are small, MIT-licensed and embedded in th
 
 **Backend (Python).** RelicDig puts its agent first on `PYTHONPATH`, so the app's Python runs it at start-up through `sitecustomize`. The agent starts coverage.py on the backend root and, in the process that imports the app's code, listens on `127.0.0.1` for RelicDig's reset and read requests. It reports, per file, the lines that ran and the file's statements. A block is hit when a line inside it (outside its nested blocks) ran. A `def` line runs when the definition does, not when the function is called, so it follows its block, as on the other tiers ([decision 0012](decisions/0012-python-backends.md)).
 
-**Frontend (gateway).** The gateway rewrites the JavaScript it serves so that each block increments a counter (`__rd(file, block)`), and the browser prelude posts hits to the gateway, which files them under the open test window.
+**Frontend (gateway).** The gateway rewrites the JavaScript it serves so that each block increments a counter (`__rd(file, block)`), and the browser prelude posts hits to the gateway, which files them under the open test window. In proxy mode the counters go into the dev server's output, and each one counts for the source block its source map points at ([decision 0011](decisions/0011-proxy-mode.md)).
 
 **Per test, per file.** The result is, for every test and every file it touched: the blocks it reached, the lines it hit and the lines it missed. The union over all tests drives the Coverage and Gaps views.
 
