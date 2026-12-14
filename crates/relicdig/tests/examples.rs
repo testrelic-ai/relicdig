@@ -629,7 +629,20 @@ fn assert_golden(name: &str, actual: &Value, how: &str) {
 fn same_as_golden(example: &str, golden: &str, extra: &[&str], how: &str) -> Value {
     let tmp = tempfile::tempdir().unwrap();
     let (code, results) = run(example, extra, &[], tmp.path());
-    assert_eq!(code, 1, "{how}: one test fails on purpose");
+    let summary: Vec<String> = results["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| format!("{} [{}] {}", t["title"], t["status"], t["error"]))
+        .collect();
+    assert_eq!(
+        code,
+        1,
+        "{how}: one test fails on purpose; tests:\n{}\nwarnings: {}\ntelemetry: {}",
+        summary.join("\n"),
+        results["warnings"],
+        results["run"]["telemetry"]
+    );
     assert_golden(golden, &normalise(&results), how);
     results
 }
