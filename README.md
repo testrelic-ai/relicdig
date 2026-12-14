@@ -310,7 +310,7 @@ Contributions are accepted under the Developer Certificate of Origin; see [CONTR
 
 <div align="center">
 
-**Developed and maintained by TestRelic AI**
+**Developed and maintained by**
 
 <a href="https://testrelic.ai" title="TestRelic AI">
   <picture>
