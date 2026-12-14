@@ -51,4 +51,4 @@ Release CI runs only for a pushed version tag; pull requests and merges to `main
    ```
 
 3. The tag starts the Release workflow, which builds every platform and creates the GitHub release. Do not create the release on GitHub's web page: the workflow then finds it already there and stops without uploading any files.
-4. When Release succeeds, two workflows follow it: `install-check` installs the new version through the short links on every platform and checks that it reports that version, and `pages` deploys the website from the tag. A prerelease tag (`vX.Y.Z-rc.1`) skips both.
+4. When Release succeeds, two workflows follow it: `install-check` installs the new version through the short links on every platform and checks that it reports that version, and `pages` deploys the website from `main` once it has checked that `main`'s site files are the release's. A prerelease tag (`vX.Y.Z-rc.1`) skips both.
