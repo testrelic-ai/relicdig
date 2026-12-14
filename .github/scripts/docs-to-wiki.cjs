@@ -26,14 +26,14 @@ const docsDir = path.join(root, 'docs');
 
 // The main docs, in reading order, with their page names and one line for Home.
 const MAIN = [
-  ['install.md', 'Install', 'The one-line installers, release archives, uninstalling, building from source and what your project needs.'],
+  ['install.md', 'Install', 'The one-line installers, release archives, uninstalling, building from source, other channels, and what your project needs for each runtime, Docker and Git sources.'],
   ['configuration.md', 'Configuration', 'relicdig.yaml in its short and full form, every field, AI-suggested tests and validation.'],
   ['commands.md', 'Commands', 'Every command and its options, the exit codes, the run folder and the HTML report.'],
   ['ci.md', 'CI-and-pull-requests', 'Gating a build, the pull request comment from relicdig publish, test selection with relicdig impact, and CI examples for GitHub, GitLab, Bitbucket and Azure.'],
   ['providers.md', 'Git-providers', 'Code from GitHub, GitLab, Bitbucket and Azure DevOps: logins, CI tokens, self-hosted servers, the clone cache and the OAuth apps.'],
-  ['security.md', 'Security', 'The security controls RelicDig keeps by default, the M9 review against the v1 checklist, and what to know before exposing a run.'],
-  ['architecture.md', 'Architecture', 'How a run works: crates, diagrams, data contracts and the security model.'],
-  ['status.md', 'Build-status', 'What works today, milestone by milestone.'],
+  ['security.md', 'Security', 'The security controls RelicDig keeps by default, each with its code and tests, and what to know before exposing a run.'],
+  ['architecture.md', 'Architecture', 'How a run works: crates, diagrams, data contracts, test selection and pull request comments, and the security model.'],
+  ['status.md', 'Build-status', 'Where the v1 build stands: how each milestone was checked, what waits on the maintainers, and known limits.'],
 ];
 
 const rel = (p) => path.relative(root, p).split(path.sep).join('/');

@@ -25,19 +25,20 @@ Tokens never appear in the config, the logs, a process's arguments or `.git/conf
 ## Quick start
 
 ```sh
-relicdig auth login github          # device flow: open the link, enter the code
+echo "$GITHUB_PAT" | relicdig auth login github --with-token   # a token with the scopes below
 relicdig repos list github          # what this login can read
 relicdig init --from-git            # pick a repository for each role
 relicdig sources sync               # fetch every Git source and print the commits
 relicdig run                        # asks once before running code from the repositories
 ```
 
-Without an interactive login, give the token to `--with-token` on stdin, or set `RELICDIG_<PROVIDER>_TOKEN`:
+In CI, skip the login: set `RELICDIG_<PROVIDER>_TOKEN`, or let RelicDig use the CI system's own token (see below):
 
 ```sh
-echo "$GITHUB_PAT" | relicdig auth login github --with-token
 export RELICDIG_GITLAB_TOKEN=glpat-…      # CI: no login at all
 ```
+
+**Interactive login without `--client-id` is not available yet.** Without `--with-token`, `relicdig auth login github`, `gitlab` or `azure` uses an OAuth device flow (open a link, enter a code) with TestRelic's OAuth apps. Those apps are not registered yet, so no release has their client IDs, and the command stops with exit code 2 and tells you to use `--with-token`, `RELICDIG_<PROVIDER>_TOKEN`, or `--client-id` with an OAuth app you registered yourself. See [The OAuth apps TestRelic registers](#the-oauth-apps-testrelic-registers).
 
 `relicdig run --ref web=feature/x` checks out another ref of one source for a single run.
 
@@ -84,32 +85,32 @@ With a credential, the ref is resolved through the provider's API; without one (
 
 `RELICDIG_GIT` points RelicDig at another `git` executable. Every `git` call gets its credential as `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n=http.<origin>/.extraHeader` / `GIT_CONFIG_VALUE_n=Authorization: …` environment variables, so it is never in argv, a URL or a config file. Every call also sets `GIT_TERMINAL_PROMPT=0`, clears the credential helpers (no credential manager pop-ups) and points `core.hooksPath` at an empty folder, so no hook from a repository ever runs.
 
-**Running code from a repository.** `install`, `start`, `entry` and the test command run code from the configured repositories. The first interactive `relicdig run` that would execute them lists them and asks once; the answer is remembered per repository and set of commands (in `approvals.json` in the cache folder), and asked again when the commands change. A run that is not interactive (CI) needs `--yes`, or it stops with exit code 2 before anything runs.
+**Running code from a repository.** The tests' `install` and test command, a backend's `start` or `entry`, and a dev server's `proxy.start` run code from the configured repositories. The first interactive `relicdig run` (or `relicdig serve`, or `relicdig doctor --start`) that would execute them lists them and asks once (`serve` and `doctor --start` list only the stack's commands, since they never install or run the suite); the answer is remembered per repository and set of commands (in `approvals.json` in the cache folder), and asked again when the commands change; a later run that executes only some of the approved commands (`serve` or `doctor --start` after `run`) asks nothing. A run that is not interactive (CI) needs `--yes`, or it stops with exit code 2 before anything runs (`doctor --start` reports the stack check as failed instead).
 
 ## GitHub
 
 | | |
 | --- | --- |
-| **Interactive login** | OAuth device flow with TestRelic's GitHub App (when this build has its client ID; see [below](#the-oauth-apps-testrelic-registers)). The app must be installed on the organisations or repositories you want to read. Its user tokens expire after 8 hours and are refreshed automatically |
-| **Token login** | `echo "$TOKEN" \| relicdig auth login github --with-token` with a fine-grained personal access token: **Contents: read**, **Metadata: read**, and **Pull requests: read and write** for comments (M8). A classic token needs `repo` |
+| **Interactive login** | Not available yet: it is an OAuth device flow with TestRelic's GitHub App, which is not registered yet (see [below](#the-oauth-apps-testrelic-registers)). Until then, use a token, or `--client-id` with a GitHub App of your own. Once it exists, the app must be installed on the organisations or repositories you want to read; its user tokens expire after 8 hours and are refreshed automatically |
+| **Token login** | `echo "$TOKEN" \| relicdig auth login github --with-token` with a fine-grained personal access token: **Contents: read**, **Metadata: read**, and **Pull requests: read and write** for `publish` comments. A classic token needs `repo` |
 | **CI** | `GITHUB_TOKEN` in GitHub Actions reads the workflow's own repository; give the job `permissions: { contents: read, pull-requests: write }`. For other private repositories set `RELICDIG_GITHUB_TOKEN` to a fine-grained token |
 | **Self-hosted** | GitHub Enterprise Server: `host: github.acme.io`. The API is `https://HOST/api/v3`. Logging in needs a GitHub App registered on that server: `relicdig auth login github --host github.acme.io --client-id <its client ID>` |
 | **Git over HTTPS** | `Authorization: Basic base64(x-access-token:<token>)` |
 | **Ref resolution** | `GET /repos/{owner}/{repo}/commits/{ref}` with `Accept: application/vnd.github.sha` (branch, tag or SHA) |
-| **Comment API** (M8) | `POST /repos/{owner}/{repo}/issues/{n}/comments`, then `PATCH /repos/{owner}/{repo}/issues/comments/{id}` on later runs |
+| **Comment API** | `POST /repos/{owner}/{repo}/issues/{n}/comments`, then `PATCH /repos/{owner}/{repo}/issues/comments/{id}` on later runs |
 
 ## GitLab
 
 | | |
 | --- | --- |
-| **Interactive login** | OAuth device authorization grant (GitLab 17.3 and later; generally available in 17.9). On an older instance, or one with the device grant switched off, RelicDig falls back to authorization code with PKCE: it prints a link to open in a browser on the same machine and listens on `http://127.0.0.1:38765/callback`. Tokens expire after 2 hours and are refreshed automatically |
+| **Interactive login** | OAuth device authorization grant (GitLab 17.3 and later; generally available in 17.9). On an older instance, or one with the device grant switched off, RelicDig falls back to authorization code with PKCE: it prints a link to open in a browser on the same machine and listens on `http://127.0.0.1:38765/callback`. Tokens expire after 2 hours and are refreshed automatically. On gitlab.com this needs TestRelic's application, which is not registered yet (see [below](#the-oauth-apps-testrelic-registers)): until then, use a token, or `--client-id` with an application of your own |
 | **Scopes** | `api` (merge request notes, repository lists) and `read_repository` (clone) |
 | **Token login** | `echo "$TOKEN" \| relicdig auth login gitlab --with-token` with a personal, project or group access token with `api` and `read_repository` (`read_api` instead of `api` is enough until you post comments) |
 | **CI** | `CI_JOB_TOKEN` clones the projects that allow this project's job token (the target project's **CI/CD job token allowlist**), but cannot call the API: RelicDig then resolves refs from the mirror. To resolve through the API or post notes, set `RELICDIG_GITLAB_TOKEN` to a project or group access token |
 | **Self-hosted** | `host: gitlab.acme.io`. The API is `https://HOST/api/v4`. Logging in needs an application registered on that instance: `relicdig auth login gitlab --host gitlab.acme.io --client-id <its application ID>` |
 | **Git over HTTPS** | `Authorization: Basic base64(oauth2:<token>)`; with `CI_JOB_TOKEN`, `gitlab-ci-token:<token>` |
 | **Ref resolution** | `GET /projects/:id/repository/commits/:ref` (the project ID is the URL-encoded path) |
-| **Comment API** (M8) | `POST /projects/:id/merge_requests/:iid/notes`, then `PUT /projects/:id/merge_requests/:iid/notes/:note_id` |
+| **Comment API** | `POST /projects/:id/merge_requests/:iid/notes`, then `PUT /projects/:id/merge_requests/:iid/notes/:note_id` |
 
 ## Bitbucket Cloud
 
@@ -119,30 +120,30 @@ With a credential, the ref is resolved through the provider's API; without one (
 | **Scopes** | `read:user:bitbucket`, `read:workspace:bitbucket`, `read:repository:bitbucket`, and `read:pullrequest:bitbucket` (which covers commenting) |
 | **Access tokens** | A repository, project or workspace access token works too: pipe it alone on one line. It is sent as `Bearer` |
 | **CI** | `RELICDIG_BITBUCKET_TOKEN`, plus `RELICDIG_BITBUCKET_EMAIL` for an API token |
-| **Self-hosted** | Bitbucket Data Center arrives in v1.x |
+| **Self-hosted** | Not supported yet: a `host` other than `bitbucket.org` is refused. Bitbucket Data Center is planned for v1.x |
 | **REST auth** | An API token with its email: `Basic base64(email:token)`; an API token alone, or an access token: `Bearer <token>` |
 | **Git over HTTPS** | API token: `Basic base64(x-bitbucket-api-token-auth:<token>)`; access token: `Basic base64(x-token-auth:<token>)`. Atlassian's [Using API tokens](https://support.atlassian.com/bitbucket-cloud/docs/using-api-tokens/) page documents both static user names (checked 2026-12-14) |
 | **Repository lists** | `GET /2.0/user/workspaces`, then `GET /2.0/repositories/{workspace}?role=member` for each (the cross-workspace `GET /2.0/repositories` was retired in 2026) |
 | **Ref resolution** | `GET /2.0/repositories/{workspace}/{repo}/refs/branches/{name}`, then `…/refs/tags/{name}`; a SHA through `…/commit/{sha}` |
-| **Comment API** (M8) | `POST /2.0/repositories/{workspace}/{repo}/pullrequests/{id}/comments`, then `PUT …/comments/{comment_id}` |
+| **Comment API** | `POST /2.0/repositories/{workspace}/{repo}/pullrequests/{id}/comments`, then `PUT …/comments/{comment_id}` |
 
 ## Azure DevOps
 
 | | |
 | --- | --- |
-| **Interactive login** | Microsoft Entra ID device code flow (`https://login.microsoftonline.com/organizations`) with TestRelic's multi-tenant Entra app, for work and school accounts. Azure DevOps OAuth is not used: it takes no new apps and is being retired. Tokens expire after about an hour and are refreshed automatically |
+| **Interactive login** | Microsoft Entra ID device code flow (`https://login.microsoftonline.com/organizations`) with TestRelic's multi-tenant Entra app, for work and school accounts. Azure DevOps OAuth is not used: it takes no new apps and is being retired. Tokens expire after about an hour and are refreshed automatically. The Entra app is not registered yet (see [below](#the-oauth-apps-testrelic-registers)): until then, use a personal access token, or `--client-id` with an Entra app of your own |
 | **Personal Microsoft accounts** | Entra does not serve personal accounts for Azure DevOps: use a personal access token |
 | **Token login** | `echo "$PAT" \| relicdig auth login azure --with-token` with a PAT with **Code: read** (or **Code: read & write** to post pull request comments) and **User Profile: read**, created for **All accessible organizations** (the login check reads your profile). A PAT for one organization works as `RELICDIG_AZURE_TOKEN` |
 | **CI** | `SYSTEM_ACCESSTOKEN` in Azure Pipelines (map it with `env: { SYSTEM_ACCESSTOKEN: $(System.AccessToken) }`). The build service account needs **Read** on the other repositories, and **Contribute to pull requests** for comments |
 | **Repositories** | `repo: org/project/repo` |
-| **Self-hosted** | Azure DevOps Server arrives in v1.x |
+| **Self-hosted** | Not supported yet: a `host` other than `dev.azure.com` is refused. Azure DevOps Server is planned for v1.x |
 | **Auth (REST and Git)** | Entra and pipeline tokens: `Authorization: Bearer <token>`. PATs: `Basic base64(:<PAT>)` (an empty user name). A token in `RELICDIG_AZURE_TOKEN` that is a JWT is sent as `Bearer`, anything else as a PAT |
 | **Ref resolution** | `GET …/_apis/git/repositories/{repo}/refs?filter=heads/{name}` (then `tags/`, peeled), or `…/commits/{sha}` |
-| **Comment API** (M8) | `POST …/pullRequests/{id}/threads` (a closed thread, so it never blocks completion), then `PATCH …/threads/{threadId}/comments/{commentId}` to update the thread's first comment |
+| **Comment API** | `POST …/pullRequests/{id}/threads` (a closed thread, so it never blocks completion), then `PATCH …/threads/{threadId}/comments/{commentId}` to update the thread's first comment |
 
 ## The OAuth apps TestRelic registers
 
-Interactive login needs a public OAuth client (no secret) per provider. Their client IDs are compiled into release builds from the build environment, and `--client-id` overrides them. **They are not registered yet**: until they are, `relicdig auth login github|gitlab|azure` explains how to use `--with-token`, `RELICDIG_<PROVIDER>_TOKEN` or `--client-id` instead.
+Interactive login needs a public OAuth client (no secret) per provider. A build gets their client IDs from the build variables below, at compile time, and `--client-id` overrides them. **They are not registered yet, and no release has them compiled in.** Until they are, `relicdig auth login github`, `gitlab` or `azure` without `--with-token` and `--client-id` stops with exit code 2 and says what to do instead: pipe a token into `--with-token`, set `RELICDIG_<PROVIDER>_TOKEN`, or pass `--client-id` with an OAuth app you registered yourself. Bitbucket needs no app.
 
 | Provider | Register | Settings | Build variable |
 | --- | --- | --- | --- |
@@ -150,7 +151,7 @@ Interactive login needs a public OAuth client (no secret) per provider. Their cl
 | GitLab | An **application** on gitlab.com | **Confidential: off** (a public client); scopes `api` and `read_repository`; redirect URI `http://127.0.0.1:38765/callback` (used only by the PKCE fallback) | `RELICDIG_GITLAB_CLIENT_ID` |
 | Azure DevOps | A **multi-tenant Microsoft Entra app** ("Accounts in any organizational directory") | **Allow public client flows: yes** (device code); API permission **Azure DevOps → user_impersonation** (delegated); no secret | `RELICDIG_AZURE_CLIENT_ID` |
 
-To compile them in, set the three variables (client IDs are not secrets) in the environment of `cargo build`. For releases, add a step to `.github/build-setup.yml` that copies them from repository variables into `$GITHUB_ENV`, and regenerate `release.yml` with `dist generate`. Self-hosted GitHub Enterprise Server and GitLab need an app of their own on that server; pass its ID with `--client-id`.
+To compile them in, set the three variables (client IDs are not secrets) in the environment of `cargo build`. For releases, add a step to `.github/build-setup.yml` that copies them from repository variables into `$GITHUB_ENV` (it has no such step yet), and regenerate `release.yml` with `dist generate`. Self-hosted GitHub Enterprise Server and GitLab need an app of their own on that server; pass its ID with `--client-id`.
 
 ## Testing against a local server or GitHub Enterprise Server
 
@@ -158,7 +159,7 @@ To compile them in, set the three variables (client IDs are not secrets) in the 
 
 ## Live tests
 
-`crates/rd-git/tests/live.rs` runs one smoke test per provider (who am I, resolve a ref of a private repository, create and then update a pull request comment) when `RELICDIG_LIVE_TESTS=1`. The nightly workflow `.github/workflows/live.yml` runs them, and a second job runs shop-node end to end from three private repositories (frontend on GitHub, backend on GitLab, tests on Azure DevOps). Every part skips itself with a notice while its settings are missing. To switch them on, a maintainer creates:
+`crates/rd-git/tests/live.rs` runs one smoke test per provider (who am I, resolve a ref of a private repository, create and then update a pull request comment) when `RELICDIG_LIVE_TESTS=1`. The nightly workflow `.github/workflows/live.yml` runs them, and a second job runs shop-node end to end from three private repositories (frontend on GitHub, backend on GitLab, tests on Azure DevOps). Every part skips itself with a notice while its settings are missing, and none are set up yet: so far only the pull request comment runs live, on GitHub (this repository's own CI publishes its shop-node run on pull requests from its own branches). Git sources on all four providers, and comments on GitLab, Bitbucket and Azure DevOps, are tested against mock servers (`crates/rd-git/tests/providers.rs`) and a local Git server. To switch the live tests on, a maintainer creates:
 
 | Kind | Name | Value |
 | --- | --- | --- |

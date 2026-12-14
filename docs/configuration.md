@@ -58,7 +58,7 @@ backend:
 e2e: { root: tests/Shop.E2E, runner: dotnet }     # Playwright for .NET on NUnit, MSTest or xUnit
 ```
 
-The machine that runs `relicdig run` needs the .NET SDK (8 or later). RelicDig sets `ASPNETCORE_URLS` to the backend's port unless `env` sets it. The C# tests read their base URL from `E2E_BASE_URL`, for example in an NUnit `PageTest`:
+The machine that runs `relicdig run` needs the .NET SDK (8 or later). RelicDig sets `ASPNETCORE_URLS` to the backend's port unless `env` sets `ASPNETCORE_URLS` or `URLS`. The C# tests read their base URL from `E2E_BASE_URL`, for example in an NUnit `PageTest`:
 
 ```csharp
 public override BrowserNewContextOptions ContextOptions() => new()
@@ -125,34 +125,37 @@ thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 | `frontend.source` / `.root` | name / path | config folder / required | Codebase and folder whose code is reported |
 | `frontend.mode` | `serve` \| `proxy` | `serve` | Serve static files, or front a dev server |
 | `frontend.serve.dir`, `.index` | path, string | `root`, `index.html` | Folder served in serve mode |
-| `frontend.proxy.start` / `.upstream` / `.ready` | command / URL / path | — / required / `/` | Dev server start command (optional if it is already running), its `http://` URL, and the path polled until it answers 2xx. `${PORT}` in either is a free port per stack |
+| `frontend.proxy.start` / `.upstream` / `.ready` | command / URL / path | — / required / `/` | Dev server start command (optional if it is already running), its plain `http://` URL (`https://` upstreams are refused), and the path polled until it answers 2xx. `${PORT}` in either is a free port per stack |
 | `frontend.proxy.ready_timeout_s` | int | 120 | Longest wait for the dev server to answer `ready` |
 | `frontend.sourcemaps` | bool | true | Map generated JS back to `root` |
 | `frontend.keep_devtools_maps` | bool | false | Proxy mode: keep a rewritten source map on instrumented scripts for the browser's devtools (slower); by default the stale map comment is dropped |
 | `backend` | object or list | | One entry per backend process |
-| `backend[].name` | string | `backend` | Used in logs and reports |
+| `backend[].name` | string | `backend` (`backend0`, `backend1`, … when there are several) | Used in logs and reports; must be unique |
+| `backend[].source` / `.root` | name / path | config folder / required | Codebase and folder whose code is reported; only files under `root` are measured |
 | `backend[].runtime` | `node` \| `dotnet` \| `python` | required | Python: see [Python backends](#python-backends) |
 | `backend[].entry` | path | | Node: started as `node --inspect-brk=... <entry>` (relative to the source). A TypeScript entry works with a loader, e.g. `env: { NODE_OPTIONS: "--import tsx" }`: coverage maps back to the `.ts` files through the loader's inline source maps. .NET (required): the app's `.csproj`, built with probes into `.relicdig/dotnet/<name>/` and started as `dotnet <app>.dll` from the project's folder |
-| `backend[].ready_timeout_s` | int | 30 | Longest wait for the backend's inspector (Node) or agent (Python) and its port (raise it for servers that migrate a database at start-up) |
+| `backend[].ready_timeout_s` | int | 30 | Longest wait for the backend's inspector (Node) or agent (Python) and its port (raise it for servers that migrate a database at start-up); kept between 1 and 1800 |
 | `backend[].start` | command | | Any start command, run by the shell from the source's folder; Node uses the bootloader. Required for Python ([below](#python-backends)). Not for .NET, which RelicDig builds and starts itself |
-| `backend[].port` | int | allocated | Exposed as `${PORT}` |
-| `backend[].routes` | list | `[/api]` | Path prefixes forwarded to this backend, matched on whole segments (`/api` never matches `/api.js`) |
-| `backend[].env` | map | | Extra env vars; `${RD_WORKER}` is the worker index |
+| `backend[].port` | int | allocated | Exposed as `${PORT}` and the `PORT` variable. Refused next to `docker`, and with more than one worker |
+| `backend[].routes` | list | `[/api]` | Path prefixes forwarded to this backend, matched on whole segments (`/api` never matches `/api.js`); each starts with `/`, none overlaps another or uses `/__relicdig/` |
+| `backend[].env` | map | | Extra env vars; `${RD_WORKER}` is the worker index and `${PORT}` the backend's port |
 | `backend[].docker` / `frontend.docker` | `{ service, port }` | | Run that role in a Docker Compose service instead of a local process; backends also take `path_map` ([Docker](#docker)) |
 | `docker.compose` / `.cli` / `.keep` / `.build` | list / enum / bool / bool | `compose.yaml` or `docker-compose.yml` / `docker` / false / true | Your Compose files, `docker` or `podman`, keep containers after the run, build images first ([Docker](#docker)) |
-| `e2e.runner` / `.command` / `.install` | enum / command / command | `playwright` / `npx playwright test` / none | `runner: dotnet` runs C# tests with `dotnet test`, one at a time, and takes no `command` |
+| `e2e.source` / `.root` | name / path | config folder / required | Codebase and folder of the tests; `install` and the runner run from `root`, which is never scanned as app code |
+| `e2e.runner` / `.command` / `.install` | enum / command / command | `playwright` / `npx playwright test` / none | `runner: dotnet` runs C# tests with `dotnet test`, one at a time, and takes no `command`. `install` runs once before the stack starts (not in `serve`) |
 | `e2e.project` | string | first project | Playwright project to run. With `runner: dotnet`, the test project's `.csproj` (relative to `root`); by default the only one in `root` |
 | `e2e.base_url_env` | string | `E2E_BASE_URL` | Env var the suite reads its base URL from |
-| `run.workers` / `.mode` / `.settle_ms` / `.max_settle_ms` / `.test_timeout_s` | | 1 / spawn / 300 / 5000 / 120 | Stacks side by side ([parallel stacks](#parallel-stacks-fixture-mode-and-repeats)); `spawn` (one runner process per test, zero changes) or `fixture` (one per stack, needs `@relicdig/playwright`); settle timing; per-test timeout |
+| `e2e.docker` | `{ service }` | | Accepted in the file, but `relicdig run` refuses it: Playwright in a container is not supported yet ([Docker](#docker)) |
+| `run.workers` / `.mode` / `.settle_ms` / `.max_settle_ms` / `.test_timeout_s` | int / enum / ms / ms / s | 1 / spawn / 300 / 5000 / 120 | Stacks side by side ([parallel stacks](#parallel-stacks-fixture-mode-and-repeats)); `spawn` (one runner process per test, zero changes) or `fixture` (one per stack, needs `@relicdig/playwright` and `runner: playwright`); settle timing (`settle_ms` no larger than `max_settle_ms`); per-test timeout. `workers` and `test_timeout_s` are at least 1 |
 | `include` / `exclude` | globs | | Applied to the frontend and backend roots |
-| `report.out` / `.formats` | path / list | `.relicdig` / all | |
-| `thresholds.frontend_blocks` / `.backend_blocks` | percent | none | Used with `--fail-on threshold` |
+| `report.out` / `.formats` | path / list | `.relicdig` / all | Output folder, relative to the config file (`--run-dir` overrides it); formats from `html`, `json`, `lcov`, `cobertura`, `markdown` |
+| `thresholds.frontend_blocks` / `.backend_blocks` | percent | none | From 0 to 100. Used with `--fail-on threshold`; `--min-frontend-blocks` and `--min-backend-blocks` override them |
 | `ai.provider` | `testrelic` \| `anthropic` \| `openai` \| `ollama` \| `openrouter` \| `openai-compatible` | none | The model `relicdig suggest` asks for missing tests ([below](#ai-suggested-tests)) |
 | `ai.model` | string | per provider | `ostra-pro` for `testrelic`, `claude-opus-5-5` for `anthropic`; required for the rest |
 | `ai.api_key_env` | env var name | per provider | Variable the key is read from; never the key itself |
 | `ai.base_url` | URL | per provider | API root; required for `openai-compatible` |
 | `ai.send` | `snippets` \| `outline` | `snippets` | `outline` sends block names and line ranges only, no code |
-| `ai.max_suggestions` / `ai.timeout` | int / duration | 10 / `120s` | Most suggestions kept; longest wait for the model to answer or send the next part |
+| `ai.max_suggestions` / `ai.timeout` | int / duration | 10 / `120s` | Most suggestions kept (1 to 50); longest wait for the model to answer or send the next part (1 s to 1 h, written as `120`, `120s`, `2m` or `1m30s`) |
 
 Defaults always exclude `node_modules`, `dist`, `build`, `.next`, `coverage`, `*.min.js`, `*.d.ts`, test files (`*.spec.*`, `*.test.*`, `__tests__`), C# in `bin/` and `obj/`, generated C# (`*.Designer.cs`, `*.g.cs`), `.gitignore`d files and the e2e root.
 
@@ -185,19 +188,19 @@ frontend:
 **`--workers N`** (or `run.workers`) starts N independent stacks side by side, each with its own gateway, backends, dev server and ports, and runs tests on all of them. Each stack still runs one test at a time, so every test's coverage is exactly the code it caused. Tests are dealt longest first, from the durations of the previous run in `.relicdig/history.json` (tests with no history first, alphabetically).
 
 - Shared state is yours to split: `${RD_WORKER}` (0, 1, …) is set in every backend's `env` and the dev server's environment, for example `env: { DATABASE_URL: "postgres://localhost/shop_${RD_WORKER}" }`.
-- A fixed `backend[].port` cannot be shared, so it is refused with more than one worker; use `${PORT}`.
+- A fixed `backend[].port` cannot be shared, so it is refused with more than one worker; use `${PORT}`. For the same reason `frontend.proxy.start` must contain `${PORT}` (and `upstream` with it): each worker starts its own dev server.
 - Dev servers that keep caches in the project need one per worker. Vite: add `--bypass-lock` to the start command and ``cacheDir: process.env.RD_WORKER ? `node_modules/.vite-w${process.env.RD_WORKER}` : undefined`` to `vite.config` (as [`examples/shop-vite`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-vite) does).
-- If a stack's backend crashes twice, that worker stops and the others take its remaining tests.
+- A backend or dev server that crashes is restarted once. If it crashes a second time, that worker stops: in spawn mode the other workers take its remaining tests (with no worker left, they are reported as `infra_error`); in fixture mode, where tests are dealt to stacks in advance, its remaining tests are reported as `infra_error` (not run).
 
-**Fixture mode** (`--mode fixture` or `run.mode: fixture`) runs each stack's tests in one Playwright process instead of one per test, which saves Playwright's start-up (about 1.5–2 s) on every test. It needs one change to the suite: import `test` (and `expect`) from the MIT [`@relicdig/playwright`](https://github.com/testrelic-ai/relicdig/tree/main/agents/playwright) package instead of `@playwright/test`. Before and after each test its fixture waits while RelicDig resets and reads the backends, through the gateway. Outside fixture mode the fixture does nothing. [`examples/shop-node`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-node) has the same suite in `tests-fixture/` and `relicdig.fixture.yaml`.
+**Fixture mode** (`--mode fixture` or `run.mode: fixture`) runs each stack's tests in one Playwright process instead of one per test, which saves Playwright's start-up (about 1.5–2.5 s) on every test. It needs one change to the suite: import `test` (and `expect`) from the MIT [`@relicdig/playwright`](https://github.com/testrelic-ai/relicdig/tree/main/agents/playwright) package instead of `@playwright/test`. Before and after each test its fixture waits while RelicDig resets and reads the backends, through the gateway. Outside fixture mode the fixture does nothing. [`examples/shop-node`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-node) has the same suite in `tests-fixture/` and `relicdig.fixture.yaml`.
 
 ```js
 const { test, expect } = require('@relicdig/playwright');
 ```
 
-Until the package is on npm, install it from a clone of RelicDig: `npm install --install-links --save-dev path/to/relicdig/agents/playwright` (`--install-links` copies it, so it finds your `@playwright/test`).
+The package is not on npm yet. Until it is, install it from a clone of RelicDig: `npm install --install-links --save-dev path/to/relicdig/agents/playwright` (`--install-links` copies it, so it finds your `@playwright/test`).
 
-**`--repeat N`** runs every test N times. The report shows one result per test: its coverage is the union of the runs, its status the first failure if any (`repeat_statuses` has each run's), and `nondeterministic` lists the blocks that some runs hit and others did not. In fixture mode the repeats run through Playwright's `--repeat-each`.
+**`--repeat N`** runs every test N times. `results.json` keeps one result per test: its coverage is the union of the runs, its status the first failure if any (`repeat_statuses` has each run's), and `nondeterministic` lists the blocks that some runs hit and others did not (runs that ended in `infra_error` are left out of that comparison). The terminal says how many blocks differed. In fixture mode the repeats run through Playwright's `--repeat-each`.
 
 `results.json` records each test's `worker`, and `run.telemetry.overhead_ms` RelicDig's own time per test (reset, read, correlate, write; with Playwright's start-up in spawn mode).
 
@@ -268,7 +271,7 @@ A role has either `docker` or `entry`/`start` (`proxy.start`/`proxy.upstream` fo
 - mounts RelicDig's agents read-only at `/relicdig` and sets the agents' environment: for Node `NODE_OPTIONS=--require /relicdig/node/boot.cjs` (added to a `NODE_OPTIONS` your files or the backend's `env` set) and the inspector on `0.0.0.0:9229`; for Python `/relicdig/python` first on `PYTHONPATH`, the agent on `0.0.0.0:9339` and a random token, which is passed to Compose as a variable and never written to the file;
 - sets `RD_WORKER`, `PORT` (unless your files set it) and the backend's `env`. `${RD_WORKER}` works in your Compose files too.
 
-Services that no role names, such as `postgres` or `redis`, start as dependencies: each worker gets its own copy. RelicDig waits for Compose's healthchecks (`--wait`), attaches the collectors through the published ports, and waits until the app answers HTTP. Every service's log goes to `runs/<id>/logs/` (`backend-<name>-w<N>.log`, `frontend-w<N>.log`, `docker-<service>-w<N>.log`, plus `docker-up-w<N>.log` and `docker-build.log`). Images that your files build without naming them are tagged `rd-<project>-<hash>-<service>` and reused by later runs.
+Services that no role names, such as `postgres` or `redis`, start as dependencies: each worker gets its own copy. RelicDig waits for Compose's healthchecks (`--wait`), attaches the collectors through the published ports, and waits until the app answers HTTP. Every service's log goes to `runs/<id>/logs/` (`backend-<name>-w<N>.log`, `frontend-w<N>.log`, `docker-<service>-w<N>.log`, plus `docker-up-w<N>.log`, `docker-down-w<N>.log` and `docker-build.log`). Images that your files build without naming them are tagged `rd-<project>-<hash>-<service>` and reused by later runs.
 
 - **Listen on 0.0.0.0** inside the container (not `127.0.0.1`), or Docker cannot forward the app's port.
 - **Where the code lives.** V8 and coverage.py report paths inside the container (`/app/src/routes.js`). `path_map` rewrites the longest matching container folder to a repo folder before correlation. Without it, RelicDig reads the service's bind mounts, then its `working_dir` or the image's `WORKDIR`, which it maps to the build context (or to the backend's source folder for an image it does not build).
@@ -278,7 +281,8 @@ Services that no role names, such as `postgres` or `redis`, start as dependencie
 - **Order of backends.** The collectors attach in the order of `backend`. A backend whose container waits for another backend's healthcheck (`depends_on: { condition: service_healthy }`) must come after it.
 - **A local engine.** RelicDig connects to ports published on this machine's `127.0.0.1`, so remote engines (`DOCKER_HOST=ssh://…`, `tcp://` to another host) are refused. Docker Desktop, Docker Engine and Podman machines work.
 - **Safety.** RelicDig never runs containers privileged, never mounts the Docker socket into them and never edits your Compose files. Images with a read-only root file system work: the agents only read from `/relicdig`.
-- **Playwright runs on this machine** and reaches the containers through their loopback ports. Playwright in a container (`e2e.docker`) and .NET backends in Docker are not supported yet.
+- **Playwright runs on this machine** and reaches the containers through their loopback ports. Playwright in a container (`e2e.docker`) and .NET backends in Docker are not supported yet: `relicdig run` refuses them before anything starts, with exit code 2.
+- **One service per role.** Two roles that name the same Compose service are refused.
 
 [`examples/shop-node`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-node) and [`examples/shop-python`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-python) each have a `compose.yaml` (the backend plus a Postgres dependency) and a `relicdig.docker.yaml`: `relicdig -c relicdig.docker.yaml run`.
 
@@ -314,7 +318,7 @@ Claude requests use the Messages API with adaptive thinking, `effort: high`, str
 
 ## Environment variables in values
 
-`${VAR}` is replaced from the environment; `${VAR:-default}` supplies a default; `$${` writes a literal `${`. An unset variable without a default is an error. `${PORT}` and `${RD_WORKER}` are filled in per stack at run time.
+`${VAR}` is replaced from the environment; `${VAR:-default}` supplies a default; `$${` writes a literal `${`. An unset variable without a default is an error; an empty one counts as unset. `${PORT}` and `${RD_WORKER}` are filled in per stack at run time.
 
 ## Validation
 
@@ -330,4 +334,4 @@ relicdig.yaml has 3 problems:
       fix: put it in an environment variable and write `${MY_TOKEN}` here
 ```
 
-Checks include: every role points at an existing source and root; exactly one of `entry`/`start` per Node backend and `start` for Python, or `docker` instead; routes don't overlap or use `/__relicdig/`; proxy mode has `upstream` (or `docker`); serve mode has an index file; a frontend in Docker uses proxy mode; `path_map` keys are absolute container paths; no typed-in tokens (`ghp_`, `glpat-`, JWTs, long base64); every `${VAR}` is set. At run time, the Compose files must exist and name every service the config uses.
+Checks include: `version` is 1; there is an `e2e` section and a `frontend` or `backend`; every role points at an existing source and root; a source has `path` or `git`, not both, and a `repo` of the right shape; exactly one of `entry`/`start` per Node backend, `start` for Python, an `entry` `.csproj` and no `start` for .NET, or `docker` instead; runtimes other than `node`, `python` and `dotnet`, and runners other than `playwright` and `dotnet`, are refused; backend names are unique; routes start with `/`, don't overlap and don't use `/__relicdig/`; proxy mode has `upstream` (or `docker`); serve mode has an index file; a frontend in Docker uses proxy mode; `port` and `docker` are never set together; `path_map` keys are absolute container paths; values in `run`, `thresholds` and `ai` are in range and well formed (an `api_key_env` that looks like a key is refused); no typed-in tokens (`ghp_`, `glpat-`, JWTs, long base64); every `${VAR}` is set. At run time, the Compose files must exist and name every service the config uses, fixture mode needs `runner: playwright`, and with more than one worker a backend has no fixed `port` and `proxy.start` contains `${PORT}`.

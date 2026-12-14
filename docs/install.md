@@ -48,7 +48,7 @@ To install a specific version, use that release's installer, for example `https:
 
 ## Release archives
 
-Each [release](https://github.com/testrelic-ai/relicdig/releases) is built by `cargo-dist` and carries, for every platform above, an archive with the executable, `LICENSE`, `README.md` and `THIRD_PARTY_LICENSES.html`, plus SHA-256 checksums (`sha256.sum`), the source archive and the two installers. To install by hand, unpack the archive for your platform and put the executable on your `PATH`.
+Each [release](https://github.com/testrelic-ai/relicdig/releases) is built by `cargo-dist` and carries, for every platform above, an archive with the executable, `LICENSE`, `README.md`, `CHANGELOG.md` and `THIRD_PARTY_LICENSES.html`, plus SHA-256 checksums (`sha256.sum`, and a `.sha256` file next to each archive), the source archive and the two installers. To install by hand, unpack the archive for your platform and put the executable on your `PATH`.
 
 Every archive has a build provenance attestation; with the GitHub CLI you can check that a download was built by this repository's release workflow:
 
@@ -60,7 +60,11 @@ The executables are not code-signed yet. The installers are not affected, but an
 
 ## Uninstall
 
-Delete `~/.relicdig` (on Windows `%USERPROFILE%\.relicdig`) and remove its `bin` folder from your `PATH`; the installer added it to your shell profile on Linux and macOS and to the user `PATH` on Windows.
+If you logged in to a Git provider, start while `relicdig` is still installed: run `relicdig auth logout <provider>` (with `--host` for a self-hosted server) for each login `relicdig auth status` lists. It removes the tokens from the OS keychain and from `credentials.toml`.
+
+Then delete `~/.relicdig` (on Windows `%USERPROFILE%\.relicdig`) and remove its `bin` folder from your `PATH`. On Windows the installer added it to the user `PATH`. On Linux and macOS it added a line to your shell profiles (such as `.profile`, `.bashrc` and `.zshrc`; for fish, `~/.config/fish/conf.d/relicdig.env.fish`) that sources `env.sh` (for fish, `env.fish`) from `~/.config/relicdig` (`$XDG_CONFIG_HOME/relicdig` when that is set); remove that line.
+
+Last, delete RelicDig's config and cache folders ([where they are](providers.md#where-credentials-come-from)): they hold the list of logins, the clone cache, the approvals of remote commands and, on Linux and macOS, the installer's `env.sh` and `env.fish`. Each project's run folder, `.relicdig/` next to its config file, can go too.
 
 ## From source
 
@@ -75,17 +79,19 @@ cargo build --release -p relicdig   # target/release/relicdig
 ## Other channels
 
 - **`cargo install`** builds RelicDig from source with a Rust toolchain (see above); you get `relicdig` without the `trdig` alias.
-- **`@relicdig/playwright`**, the MIT package for [fixture mode](configuration.md#parallel-stacks-fixture-mode-and-repeats), is published to npm by each release once the maintainers' npm token is set up; until then, install it from a clone with `npm install --install-links --save-dev path/to/relicdig/agents/playwright`.
+- **`@relicdig/playwright`**, the MIT package for [fixture mode](configuration.md#parallel-stacks-fixture-mode-and-repeats), is not on npm yet: a release workflow publishes it once the maintainers' npm token is set up. Until then, install it from a clone with `npm install --install-links --save-dev path/to/relicdig/agents/playwright`.
 - **Homebrew** and **winget** packages, and signed Windows and macOS binaries, are planned; they need accounts and certificates the maintainers set up. On Windows an antivirus may scan a new unsigned `relicdig.exe` for a few seconds the first time it starts.
 
 ## What your project needs
 
 RelicDig itself needs nothing else. To run a suite it needs what the suite needs:
 
-- **Playwright suites:** Node.js and the Playwright browsers (`npx playwright install chromium`).
-- **Node backends:** Node.js 18 or later on `PATH`.
+- **Playwright suites:** Node.js 18 or later and the Playwright browsers (`npx playwright install chromium`).
+- **Fixture mode** (`--mode fixture`): the `@relicdig/playwright` package (see [Other channels](#other-channels)), which needs `@playwright/test` 1.40 or later.
+- **Node backends:** Node.js 18 or later on `PATH`. A TypeScript backend also needs a loader such as `tsx` in its project (`NODE_OPTIONS=--import tsx`; see [configuration](configuration.md)).
 - **.NET backends and C# tests:** the .NET SDK 8 or later on `PATH` (`dotnet`). For Playwright for .NET, its browsers too: `pwsh bin/Debug/<tfm>/playwright.ps1 install chromium` after building the test project.
-- **Python backends:** Python 3.8 or later with `coverage>=7.4` installed in the backend's environment (`pip install "coverage>=7.4"`).
-- **Git sources:** `git` 2.31 or later on `PATH` (see [Git providers](providers.md)).
+- **Python backends:** Python 3.8 or later with `coverage>=7.4` installed in the backend's environment (`pip install "coverage>=7.4"`). In Docker, the image needs it.
+- **Backends or a dev server in Docker Compose:** a local container engine (a remote `DOCKER_HOST` is refused) with Compose v2: 2.17 or later, or 2.24.4 or later when your Compose files publish ports or name containers. CI tests Docker Engine on Linux; Docker Desktop on macOS and Windows, and Podman (`docker.cli: podman`), are not tested yet. See [configuration](configuration.md#docker).
+- **Git sources, `impact` and `publish`:** `git` 2.31 or later on `PATH` (see [Git providers](providers.md)).
 
-`relicdig doctor` checks all of these and prints fixes; `relicdig doctor --start` also starts your stack once.
+`relicdig doctor` checks what your config needs (git, Node.js, Playwright and its Chromium, coverage.py, the .NET SDK, Docker and Compose), each Git source's credential and ref, free ports, and the settings that break per-test coverage. It prints a fix for each problem and exits with code 3 when something must be fixed. `relicdig doctor --start` also starts your stack once and stops it. Without a config it checks git and Node.js only.
