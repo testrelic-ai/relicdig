@@ -3,9 +3,11 @@ name: install-check
 # Installs the published release the way users do, with the short install
 # links, on every platform it ships for, and runs the installed binary.
 #
-# It follows the Release workflow rather than the `release: published` event:
-# that release is created with GITHUB_TOKEN, and events made with
-# GITHUB_TOKEN do not start other workflows.
+# It starts when the Release workflow finishes. Release runs only for a pushed
+# version tag (dist-workspace.toml: pr-run-mode = "skip"), so this check runs
+# only after a release is published. It follows Release rather than the
+# `release: published` event: that release is created with GITHUB_TOKEN, and
+# events made with GITHUB_TOKEN do not start other workflows.
 on:
   workflow_run:
     workflows: [Release]
@@ -18,9 +20,10 @@ permissions:
 jobs:
   unix:
     name: install (${{ matrix.os }})
-    # Only after a successful release from a tag push (Release also runs, plan
-    # only, on pull requests), or when started by hand.
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    # After a successful release from a tag push, or when started by hand. A
+    # prerelease (a tag with a suffix such as -rc.1) is skipped: the short links
+    # install the latest full release, not a prerelease.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && !contains(github.event.workflow_run.head_branch, '-'))
     strategy:
       fail-fast: false
       matrix:
@@ -31,15 +34,27 @@ jobs:
       - name: curl -fsSL https://is.gd/relicdig | sh
         run: curl -fsSL https://is.gd/relicdig | sh
       - name: run the installed binary
+        env:
+          # The release's tag, such as v0.3.0; empty when started by hand.
+          TAG: ${{ github.event.workflow_run.head_branch }}
         run: |
-          "$HOME/.relicdig/bin/relicdig" --version
+          "$HOME/.relicdig/bin/relicdig" --version > version.txt
+          cat version.txt
           "$HOME/.relicdig/bin/trdig" --version
           "$HOME/.relicdig/bin/relicdig" about --json > about.json
           grep -q THIRD_PARTY_LICENSES about.json
+          if [ -n "$TAG" ]; then
+            want="relicdig $(echo "${TAG##*/}" | sed 's/^v//')"
+            got="$(head -n 1 version.txt)"
+            if [ "$got" != "$want" ]; then
+              echo "::error::the short link installed '$got', expected '$want'"
+              exit 1
+            fi
+          fi
 
   windows:
     name: install (windows-2022)
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && !contains(github.event.workflow_run.head_branch, '-'))
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
@@ -48,8 +63,19 @@ jobs:
         run: irm https://is.gd/relicdig_ps | iex
       - name: run the installed binary
         shell: powershell
+        env:
+          TAG: ${{ github.event.workflow_run.head_branch }}
         run: |
-          & "$env:USERPROFILE\.relicdig\bin\relicdig.exe" --version
+          $out = & "$env:USERPROFILE\.relicdig\bin\relicdig.exe" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $out
+          $got = @($out)[0]
           & "$env:USERPROFILE\.relicdig\bin\trdig.exe" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($env:TAG) {
+            $want = "relicdig " + (($env:TAG -split '/')[-1] -replace '^v', '')
+            if ($got -ne $want) {
+              Write-Output "::error::the short link installed '$got', expected '$want'"
+              exit 1
+            }
+          }

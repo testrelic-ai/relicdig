@@ -1,15 +1,18 @@
 name: pages
 
+# Deploys the website after each release, so it describes what the installers
+# give. It starts when the Release workflow finishes; Release runs only for a
+# pushed version tag (dist-workspace.toml: pr-run-mode = "skip"). The site is
+# built from the release's tag. Start it by hand (Actions > pages > Run
+# workflow, on main) to publish a site-only fix between releases.
+#
+# It follows Release instead of running inside it because the github-pages
+# environment accepts deployments from main only; a workflow_run job runs on
+# main.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "site/**"
-      - "docs/images/**"
-      - "docs/assets/**"
-      - "assets/report/report.html"
-      - "llms.txt"
-      - ".github/workflows/pages.yml"
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -23,9 +26,15 @@ concurrency:
 
 jobs:
   build:
+    # After a successful release from a tag push, or when started by hand. A
+    # prerelease (a tag with a suffix such as -rc.1) does not change the site.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && !contains(github.event.workflow_run.head_branch, '-'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The released commit; main when started by hand.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - name: assemble the site
         run: bash site/build.sh "$RUNNER_TEMP/site"
       - uses: actions/configure-pages@v5

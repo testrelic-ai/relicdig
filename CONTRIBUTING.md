@@ -37,3 +37,18 @@ RELICDIG_E2E=1 cargo test -p relicdig --test examples
 Golden files change only on purpose: regenerate with `RELICDIG_BLESS=1` and review every changed line by hand. Snapshot tests use `insta`; review `.snap.new` files with `cargo insta review` (or rerun with `INSTA_UPDATE=always` and read the diff).
 
 Record any decision the build spec leaves open in `docs/decisions/NNNN-title.md` (context, decision, consequences).
+
+## Releasing (maintainers)
+
+Release CI runs only for a pushed version tag; pull requests and merges to `main` start none of it.
+
+1. Open a pull request that bumps `version` in `Cargo.toml` and adds the version's section to `CHANGELOG.md`. Its links must be absolute URLs: the section becomes the GitHub release notes. If the pull request changes `dist-workspace.toml`, run `dist plan` locally, since no CI runs it.
+2. After it is merged, tag the merge commit on `main` and push the tag:
+
+   ```sh
+   git tag -s vX.Y.Z -m "RelicDig vX.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+3. The tag starts the Release workflow, which builds every platform and creates the GitHub release. Do not create the release on GitHub's web page: the workflow then finds it already there and stops without uploading any files.
+4. When Release succeeds, two workflows follow it: `install-check` installs the new version through the short links on every platform and checks that it reports that version, and `pages` deploys the website from the tag. A prerelease tag (`vX.Y.Z-rc.1`) skips both.
