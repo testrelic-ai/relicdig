@@ -64,7 +64,7 @@ pub fn python_path(dir: &Path, existing: Option<&str>) -> String {
 }
 
 /// The error for a backend that ended before it was ready.
-fn early_exit(status: String, tail: String) -> CollectError {
+pub(crate) fn early_exit(status: String, tail: String) -> CollectError {
     if status == EXIT_NEEDS_COVERAGE || tail.contains(NEEDS_COVERAGE) {
         let line = tail
             .lines()
@@ -100,12 +100,23 @@ fn under_root(path: &Path, root: &Path, real_root: Option<&Path>) -> Option<Path
 
 /// Parse the agent's `/snapshot` answer into files under `root`.
 pub fn files_from_snapshot(body: &str, root: &Path) -> Result<Vec<LineHits>> {
+    let real_root = std::fs::canonicalize(root).ok().map(plain);
+    lines_from_snapshot(body, &|path| {
+        under_root(Path::new(path), root, real_root.as_deref())
+    })
+}
+
+/// Parse the agent's `/snapshot` answer; `locate` turns each reported path
+/// into the local file it stands for, or `None` to leave it out.
+pub fn lines_from_snapshot(
+    body: &str,
+    locate: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Result<Vec<LineHits>> {
     let map: BTreeMap<String, FileLines> = serde_json::from_str(body)
         .map_err(|e| CollectError::Protocol(format!("unexpected agent snapshot: {e}")))?;
-    let real_root = std::fs::canonicalize(root).ok().map(plain);
     let mut files = Vec::new();
     for (path, lines) in map {
-        let Some(path) = under_root(Path::new(&path), root, real_root.as_deref()) else {
+        let Some(path) = locate(&path) else {
             continue;
         };
         files.push(LineHits {
@@ -115,6 +126,55 @@ pub fn files_from_snapshot(body: &str, root: &Path) -> Result<Vec<LineHits>> {
         });
     }
     Ok(files)
+}
+
+/// One request to the agent on `127.0.0.1:<port>`: `(status, body)`.
+pub(crate) async fn agent_call(
+    port: u16,
+    token: &str,
+    method: &str,
+    path: &str,
+) -> std::io::Result<(u16, String)> {
+    let work = async {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).await?;
+        s.write_all(
+            format!(
+                "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nx-relicdig-token: {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await?;
+        // The agent answers HTTP/1.0 and closes the connection.
+        let mut buf = Vec::new();
+        s.read_to_end(&mut buf).await?;
+        let text = String::from_utf8_lossy(&buf);
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let status = head
+            .split_ascii_whitespace()
+            .nth(1)
+            .and_then(|c| c.parse::<u16>().ok())
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "not an HTTP answer")
+            })?;
+        Ok((status, body.to_string()))
+    };
+    tokio::time::timeout(AGENT_TIMEOUT, work)
+        .await
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "no answer"))?
+}
+
+/// A request to the agent that must answer 200.
+pub(crate) async fn agent_ask(port: u16, token: &str, method: &str, path: &str) -> Result<String> {
+    match agent_call(port, token, method, path).await {
+        Ok((200, body)) => Ok(body),
+        Ok((status, body)) => Err(CollectError::Protocol(format!(
+            "agent: {method} {path} answered {status}: {}",
+            body.trim()
+        ))),
+        Err(e) => Err(CollectError::Protocol(format!(
+            "agent: {method} {path}: {e}"
+        ))),
+    }
 }
 
 impl PythonCollector {
@@ -136,48 +196,12 @@ impl PythonCollector {
 
     /// One request to the agent: `(status, body)`.
     async fn call(&self, method: &str, path: &str) -> std::io::Result<(u16, String)> {
-        let port = self.agent_port;
-        let work = async {
-            let mut s = TcpStream::connect(("127.0.0.1", port)).await?;
-            s.write_all(
-                format!(
-                    "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nx-relicdig-token: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                    self.token
-                )
-                .as_bytes(),
-            )
-            .await?;
-            // The agent answers HTTP/1.0 and closes the connection.
-            let mut buf = Vec::new();
-            s.read_to_end(&mut buf).await?;
-            let text = String::from_utf8_lossy(&buf);
-            let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-            let status = head
-                .split_ascii_whitespace()
-                .nth(1)
-                .and_then(|c| c.parse::<u16>().ok())
-                .ok_or_else(|| {
-                    std::io::Error::new(std::io::ErrorKind::InvalidData, "not an HTTP answer")
-                })?;
-            Ok((status, body.to_string()))
-        };
-        tokio::time::timeout(AGENT_TIMEOUT, work)
-            .await
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "no answer"))?
+        agent_call(self.agent_port, &self.token, method, path).await
     }
 
     /// A request that must answer 200.
     async fn ask(&self, method: &str, path: &str) -> Result<String> {
-        match self.call(method, path).await {
-            Ok((200, body)) => Ok(body),
-            Ok((status, body)) => Err(CollectError::Protocol(format!(
-                "agent: {method} {path} answered {status}: {}",
-                body.trim()
-            ))),
-            Err(e) => Err(CollectError::Protocol(format!(
-                "agent: {method} {path}: {e}"
-            ))),
-        }
+        agent_ask(self.agent_port, &self.token, method, path).await
     }
 
     async fn wait_until_ready(&mut self, ctx: &StackCtx) -> Result<()> {

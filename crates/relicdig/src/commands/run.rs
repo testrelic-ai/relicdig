@@ -738,6 +738,9 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
     }
     let agents = embedded::agents_dir()?;
     let dotnet = build_dotnet(&project, &scan, &texts, &store, &agents, out).await?;
+    let docker =
+        crate::docker::DockerRun::prepare(&project, &scan, &run_id, &store.dir, &agents, out)
+            .await?;
     let nonce = uuid::Uuid::new_v4().simple().to_string();
     let originals = Arc::new(rd_gateway::Originals::new(
         scan.frontend
@@ -756,8 +759,16 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
         &nonce,
         &dotnet,
         &originals,
+        docker.as_ref(),
     )
     .await?;
+    if let Some(d) = &stack.docker {
+        out.line(&format!(
+            "      docker compose project {} (override {})",
+            d.project,
+            d.override_file.display()
+        ));
+    }
     if let Some(d) = &stack.dev_server {
         out.line(&format!(
             "      frontend dev server (log {})",
@@ -940,6 +951,9 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
     let between = stack.gateway.between_tests_hits();
     let late = stack.gateway.late_requests();
     let gw_warnings = stack.gateway.warnings();
+    if let Some(n) = stack.docker.as_ref().and_then(|d| d.keep_notice()) {
+        out.line(&format!("      {n}"));
+    }
     stack.stop().await;
 
     out.stage(5, stages, "Writing results");

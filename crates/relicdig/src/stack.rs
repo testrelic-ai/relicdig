@@ -18,7 +18,8 @@ use rd_collect::{
 use rd_config::{FrontendMode, Runtime};
 use rd_gateway::{BackendRoute, Gateway, GatewayConfig, Originals, ProxyConfig, ServeConfig};
 
-use crate::exit::{Code, fail, not_yet};
+use crate::docker::{DockerRun, DockerStack};
+use crate::exit::{Code, fail};
 use crate::project::Project;
 
 pub struct BackendInstance {
@@ -138,18 +139,13 @@ pub struct Stack {
     pub gateway: Gateway,
     pub backends: Vec<BackendInstance>,
     pub dev_server: Option<DevServer>,
+    /// This worker's Compose project, when services run in Docker.
+    pub docker: Option<DockerStack>,
 }
 
 /// Refuse features that later milestones deliver, before anything starts.
 pub fn check_supported(project: &Project) -> Result<()> {
-    let cfg = &project.cfg;
-    if cfg.docker.is_some()
-        || cfg.backends.iter().any(|b| b.docker.is_some())
-        || cfg.frontend.as_ref().is_some_and(|f| f.docker.is_some())
-    {
-        return Err(not_yet("Docker Compose stacks", "M7 (scale)"));
-    }
-    Ok(())
+    crate::docker::check_supported(project)
 }
 
 fn collect_error_code(e: &CollectError) -> Code {
@@ -160,6 +156,7 @@ fn collect_error_code(e: &CollectError) -> Code {
 }
 
 impl Stack {
+    #[allow(clippy::too_many_arguments)]
     pub async fn start(
         project: &Project,
         worker: u32,
@@ -168,17 +165,27 @@ impl Stack {
         nonce: &str,
         dotnet: &[DotnetApp],
         originals: &Arc<Originals>,
+        docker_run: Option<&DockerRun>,
     ) -> Result<Stack> {
         let cfg = &project.cfg;
+
+        // Docker: this worker's Compose project; its collectors attach below.
+        let mut docker = match docker_run {
+            Some(run) => Some(DockerStack::up(run, worker, logs).await?),
+            None => None,
+        };
 
         // Proxy mode: start the dev server first, so it warms up while the
         // backends start.
         let mut dev_server = None;
         let mut proxy = None;
+        if let Some(d) = docker.as_ref() {
+            proxy = d.frontend_proxy(project, originals)?;
+        }
         if let Some(f) = cfg
             .frontend
             .as_ref()
-            .filter(|f| f.mode == FrontendMode::Proxy)
+            .filter(|f| f.mode == FrontendMode::Proxy && f.docker.is_none())
         {
             let p = f
                 .proxy
@@ -238,12 +245,17 @@ impl Stack {
         let mut backends = Vec::new();
         let mut routes = Vec::new();
         for b in &cfg.backends {
-            let port = match b.port {
-                Some(p) => p,
-                None => rd_collect::free_port().context("no free port for the backend")?,
+            // In Docker the gateway talks to a relay in front of the published port.
+            let mut in_docker = docker.as_ref().and_then(|d| d.collector(b));
+            let port = match (&in_docker, b.port) {
+                (Some((_, relay)), _) => *relay,
+                (None, Some(p)) => p,
+                (None, None) => rd_collect::free_port().context("no free port for the backend")?,
             };
             let source_dir = project.source_dir(&b.source)?.to_path_buf();
-            let mut collector: Box<dyn Collector> = if b.runtime == Runtime::Dotnet {
+            let mut collector: Box<dyn Collector> = if let Some((c, _)) = in_docker.take() {
+                c
+            } else if b.runtime == Runtime::Dotnet {
                 let app = dotnet.iter().find(|a| a.name == b.name).ok_or_else(|| {
                     fail(Code::Usage, format!("backend `{}` was not built", b.name))
                 })?;
@@ -310,6 +322,10 @@ impl Stack {
             });
         }
 
+        if let Some(d) = docker.as_mut() {
+            d.finish().await?;
+        }
+
         let mut gcfg = GatewayConfig::new(nonce.to_string());
         if let Some((p, ready, timeout)) = proxy {
             match dev_server.as_mut() {
@@ -340,11 +356,20 @@ impl Stack {
             gateway,
             backends,
             dev_server,
+            docker,
         })
     }
 
     /// The log of a backend or of the dev server, by the name `crashed` gives.
     pub fn log_of(&self, name: &str) -> PathBuf {
+        if let Some(log) = self
+            .docker
+            .as_ref()
+            .filter(|_| name == DEV_SERVER)
+            .and_then(DockerStack::frontend_log)
+        {
+            return log;
+        }
         if name == DEV_SERVER {
             return self
                 .dev_server
@@ -361,6 +386,13 @@ impl Stack {
 
     /// Count a crash; returns how many this process has had.
     pub fn note_crash(&mut self, name: &str) -> u32 {
+        if let Some(d) = self
+            .docker
+            .as_mut()
+            .filter(|d| name == DEV_SERVER && d.has_frontend())
+        {
+            return d.note_frontend_crash();
+        }
         if name == DEV_SERVER {
             return self.dev_server.as_mut().map_or(0, |d| {
                 d.crashes += 1;
@@ -413,11 +445,21 @@ impl Stack {
                 out.push(DEV_SERVER.to_string());
             }
         }
+        if self.docker.as_ref().is_some_and(|d| !d.frontend_alive()) {
+            out.push(DEV_SERVER.to_string());
+        }
         out
     }
 
     /// Restart one backend (or the dev server) on the same port.
     pub async fn restart(&mut self, name: &str) -> anyhow::Result<()> {
+        if let Some(d) = self
+            .docker
+            .as_mut()
+            .filter(|d| name == DEV_SERVER && d.has_frontend())
+        {
+            return d.restart_frontend().await;
+        }
         if name == DEV_SERVER {
             if let Some(d) = self.dev_server.as_mut() {
                 d.stop().await;
@@ -438,6 +480,9 @@ impl Stack {
             let _ = b.collector.stop().await;
         }
         if let Some(d) = self.dev_server.as_mut() {
+            d.stop().await;
+        }
+        if let Some(d) = self.docker.take() {
             d.stop().await;
         }
         self.gateway.shutdown().await;
