@@ -40,7 +40,8 @@ jobs:
       - run: cargo test --workspace --all-targets
       - name: about prints the GPL notice
         shell: bash
-        run: cargo run -q -p relicdig -- about | grep -q "GPL-3.0-or-later"
+        # Written to a file first: `grep -q` closes the pipe at the first match.
+        run: cargo run -q -p relicdig -- about > about.txt && grep -q "GPL-3.0-or-later" about.txt
 
   e2e:
     name: examples end to end (${{ matrix.os }})
