@@ -166,6 +166,8 @@ pub(crate) async fn proxy(inner: &Inner, cfg: &ProxyConfig, req: Request<Body>) 
     let Ok(upstream_req) = builder.body(Full::new(body)) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
+    let started = std::time::Instant::now();
+    tracing::debug!(path = %pq, "dev server request");
     let resp = match inner.client.request(upstream_req).await {
         Ok(r) => r,
         Err(e) => {
@@ -187,6 +189,7 @@ pub(crate) async fn proxy(inner: &Inner, cfg: &ProxyConfig, req: Request<Body>) 
     };
     strip_hop_by_hop(&mut rparts.headers);
     rparts.headers.remove(header::CONTENT_LENGTH);
+    tracing::debug!(path = %pq, status = rparts.status.as_u16(), bytes = bytes.len(), ms = started.elapsed().as_millis() as u64, "dev server response");
 
     let ctype = rparts
         .headers
