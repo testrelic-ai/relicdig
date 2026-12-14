@@ -71,7 +71,7 @@ A C# backend can be tested by a JavaScript or TypeScript Playwright suite too, a
 
 ## Full form
 
-Named sources, each a local path or a Git repository (Git sources arrive in milestone M6), plus the roles that point at them:
+Named sources, each a local path or a Git repository on GitHub, GitLab, Bitbucket Cloud or Azure DevOps, plus the roles that point at them. A Git source is fetched into `.relicdig/work/<source>@<sha12>` before anything is scanned or run; logins, CI tokens and self-hosted servers are covered in [Git providers](providers.md).
 
 ```yaml
 version: 1
@@ -121,7 +121,7 @@ thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 | `version` | int | 1 | Config schema version; other versions are rejected |
 | `project` | string | folder name | Shown in reports and PR comments |
 | `sources.<name>.path` | path | | Local folder, relative to the config file |
-| `sources.<name>.git` | object | | `provider` (github, gitlab, bitbucket, azure), `host` (self-hosted GitHub/GitLab only), `repo` (`owner/name`; Azure `org/project/repo`), `ref`, `path` (monorepo subfolder), `submodules` |
+| `sources.<name>.git` | object | | `provider` (github, gitlab, bitbucket, azure), `host` (self-hosted GitHub Enterprise Server or GitLab only), `repo` (`owner/name`; GitLab subgroups `group/sub/name`; Azure `org/project/repo`), `ref` (branch, tag or SHA; default: the default branch; `run --ref SOURCE=REF` overrides it), `path` (monorepo subfolder: the source's folder, checked out sparsely with the roots the roles name), `submodules` (default false) |
 | `frontend.source` / `.root` | name / path | config folder / required | Codebase and folder whose code is reported |
 | `frontend.mode` | `serve` \| `proxy` | `serve` | Serve static files, or front a dev server |
 | `frontend.serve.dir`, `.index` | path, string | `root`, `index.html` | Folder served in serve mode |
@@ -200,4 +200,4 @@ relicdig.yaml has 3 problems:
       fix: put it in an environment variable and write `${MY_TOKEN}` here
 ```
 
-Checks include: every role points at an existing source and root; exactly one of `entry`/`start` per Node backend and `start` for Python; routes don't overlap or use `/__relicdig/`; proxy mode has `upstream`; serve mode has an index file; no typed-in tokens (`ghp_`, `glpat-`, JWTs, long base64); every `${VAR}` is set.
+Checks include: every role points at an existing source and root; exactly one of `entry`/`start` per Node backend and `start` for Python; routes don't overlap or use `/__relicdig/`; proxy mode has `upstream`; serve mode has an index file; no typed-in tokens (`ghp_`, `glpat-`, JWTs, long base64); every `${VAR}` is set; Git sources name a repository in the provider's shape, and `host` only for GitHub and GitLab. Roots, entries and index files inside a Git source are checked once it is fetched, against the commit that was checked out.

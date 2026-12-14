@@ -84,7 +84,8 @@ The settle window is what attributes work that finishes after the response (a re
 | `rd-model` | The data contracts: `results.json` (schema v1) and `suggestions.json`, with JSON Schemas generated from the types. |
 | `rd-report` | Writes the offline HTML report, LCOV (one `TN:` section per test plus a merged section), Cobertura and a Markdown summary. |
 | `rd-suggest` | AI-suggested tests: numbers the gaps, builds the prompt, calls the provider (OpenAI Chat Completions or Anthropic Messages, streamed), checks the answer. |
-| `rd-git`, `rd-publish` | Interfaces for cloud Git sources and PR comments (milestones M6 and M8). |
+| `rd-git` | Git sources: clients for GitHub (and Enterprise Server), GitLab (and self-managed), Bitbucket Cloud and Azure DevOps (login, refresh, repository lists, ref resolution, PR comments); credentials from the environment, the CI, the OS keychain or an opt-in 0600 file; one partial bare mirror per repository and one worktree per source and commit, through the system `git`. See [Git providers](providers.md). |
+| `rd-publish` | Interface for PR comments (milestone M8). |
 
 Agents that run inside your processes are small, MIT-licensed and embedded in the binary: the browser prelude (`agents/browser/prelude.js`), the Node bootloader (`agents/node/boot.cjs`), and for .NET the probe (`agents/dotnet/RelicDigProbe.cs`) and the build hook that compiles it into your app (`agents/dotnet/RelicDig.targets`).
 
@@ -153,7 +154,8 @@ Details: [decision 0007](decisions/0007-ai-suggested-tests.md) and [configuratio
 
 ## Security and privacy model
 
-- **No network by default.** `run` talks only to processes on `127.0.0.1`. The only outbound call RelicDig ever makes is the model call of `suggest` / `run --suggest`, to the provider you configured.
+- **No network by default.** `run` talks only to processes on `127.0.0.1`. The only outbound calls RelicDig makes are to the Git provider of a Git source (to resolve its ref and fetch it) and the model call of `suggest` / `run --suggest`, to the provider you configured.
+- **Git tokens** come from the environment, the CI, the OS keychain or (opt-in) a 0600 file. They are held as secrets, registered with the log redactor, and reach `git` only as `GIT_CONFIG_*` environment variables, never in argv, URLs or `.git/config`; no repository hook runs, and running a remote repository's commands needs a one-time approval or `--yes`. See [Git providers](providers.md) and [decision 0013](decisions/0013-cloud-git.md).
 - **Keys** are read from the environment variable named in `ai.api_key_env`, sent only in a request header, and never written to the config, results, report, prompt file or logs (logs redact tokens).
 - **What a model sees** is saved verbatim as `suggestions/prompt.md` and shown in the report; `send: outline` sends names and line ranges only; `--dry-run` sends nothing.
 - **The report** makes no network requests and needs no server; `--redact-source` leaves source code out of it.
