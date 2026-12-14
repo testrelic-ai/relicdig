@@ -310,12 +310,13 @@ Contributions are accepted under the Developer Certificate of Origin; see [CONTR
 
 <div align="center">
 
-<a href="https://testrelic.ai">
+**Developed and maintained by TestRelic AI**
+
+<a href="https://testrelic.ai" title="TestRelic AI">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/testrelic-mark-dark.svg">
-    <img src="docs/assets/testrelic-mark.svg" alt="TestRelic AI logo" width="44" height="55">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/testrelic-logo-dark.svg">
+    <img src="docs/assets/testrelic-logo.svg" alt="TestRelic AI" height="36">
   </picture>
 </a>
 
-**Developed and maintained by [TestRelic AI](https://testrelic.ai)**
 </div>
