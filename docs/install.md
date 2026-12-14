@@ -44,7 +44,7 @@ The installer picks the archive for your platform, puts `relicdig` in `~/.relicd
 | `RELICDIG_INSTALL_DIR` | Install into this folder instead |
 | `RELICDIG_NO_MODIFY_PATH=1` | Leave `PATH` and shell profiles alone |
 
-To install a specific version, use that release's installer, for example `https://github.com/testrelic-ai/relicdig/releases/download/v0.2.0/relicdig-installer.sh`. Releases before v0.2.0 were published under the earlier name RelicStratum.
+To install a specific version, use that release's installer, for example `https://github.com/testrelic-ai/relicdig/releases/download/v0.3.0/relicdig-installer.sh`. Releases before v0.2.0 were published under the earlier name RelicStratum.
 
 ## Release archives
 
