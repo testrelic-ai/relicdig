@@ -23,7 +23,31 @@ fn cell(s: &str) -> String {
 }
 
 /// Render the summary. `report_url` links the full report when set.
+/// What a pull request changes, for the comment `publish` posts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Change {
+    /// Code lines the change adds or alters under the frontend and backend roots.
+    pub lines_changed: usize,
+    /// Of those, the lines a test ran.
+    pub lines_covered: usize,
+    /// Changed blocks no test reaches: (label, link).
+    pub uncovered: Vec<(String, Option<String>)>,
+    /// Titles of the tests that ran changed code.
+    pub tests: Vec<String>,
+    /// Said instead of the counts when the diff could not be read.
+    pub note: Option<String>,
+}
+
 pub fn render(results: &Results, report_url: Option<&str>) -> String {
+    render_comment(results, report_url, None)
+}
+
+/// The summary, with a pull request's change sections when given.
+pub fn render_comment(
+    results: &Results,
+    report_url: Option<&str>,
+    change: Option<&Change>,
+) -> String {
     let mut o = String::new();
     o.push_str(MARKER);
     o.push('\n');
@@ -31,6 +55,56 @@ pub fn render(results: &Results, report_url: Option<&str>) -> String {
     o.push('\n');
     let _ = writeln!(o, "**{}**", one_line(results));
     o.push('\n');
+    if let Some(c) = change {
+        o.push_str("#### Changed code covered by E2E\n\n");
+        match &c.note {
+            Some(note) => {
+                let _ = writeln!(o, "{}\n", cell(note));
+            }
+            None if c.lines_changed == 0 => {
+                o.push_str("This change touches no measured frontend or backend code.\n\n");
+            }
+            None => {
+                let pct = c.lines_covered as f64 * 100.0 / c.lines_changed as f64;
+                let _ = writeln!(
+                    o,
+                    "{} of {} changed lines ran in a test ({pct:.0}%).\n",
+                    c.lines_covered, c.lines_changed
+                );
+            }
+        }
+        if !c.uncovered.is_empty() {
+            let _ = writeln!(o, "Changed code no test reaches ({}):\n", c.uncovered.len());
+            for (label, link) in c.uncovered.iter().take(10) {
+                match link {
+                    Some(l) => {
+                        let _ = writeln!(o, "- [`{}`]({l})", label.replace('`', "'"));
+                    }
+                    None => {
+                        let _ = writeln!(o, "- `{}`", label.replace('`', "'"));
+                    }
+                }
+            }
+            if c.uncovered.len() > 10 {
+                let _ = writeln!(o, "- … and {} more", c.uncovered.len() - 10);
+            }
+            o.push('\n');
+        }
+        if !c.tests.is_empty() {
+            let _ = writeln!(
+                o,
+                "#### Tests that exercise this change ({})\n",
+                c.tests.len()
+            );
+            for t in c.tests.iter().take(15) {
+                let _ = writeln!(o, "- {}", cell(t));
+            }
+            if c.tests.len() > 15 {
+                let _ = writeln!(o, "- … and {} more", c.tests.len() - 15);
+            }
+            o.push('\n');
+        }
+    }
 
     let failed: Vec<_> = results
         .tests
@@ -63,7 +137,8 @@ pub fn render(results: &Results, report_url: Option<&str>) -> String {
 
     let g = gaps(results);
     let total: usize = g.iter().map(|(_, bs)| bs.len()).sum();
-    if total > 0 {
+    // A pull request's comment lists the changed code no test reaches instead.
+    if total > 0 && change.is_none() {
         let _ = writeln!(o, "#### Code no E2E test reaches ({total} blocks)\n");
         for (f, block) in g
             .iter()
@@ -126,6 +201,21 @@ mod tests {
             &fixture::results(),
             Some("https://ci.example/report")
         ));
+    }
+
+    #[test]
+    fn pull_request_comment() {
+        let change = Change {
+            lines_changed: 12,
+            lines_covered: 9,
+            uncovered: vec![(
+                "src/a.js:30 refund()".into(),
+                Some("https://github.com/acme/web/blob/abc/src/a.js#L30".into()),
+            )],
+            tests: vec!["checkout › guest pays with card".into()],
+            note: None,
+        };
+        insta::assert_snapshot!(render_comment(&fixture::results(), None, Some(&change)));
     }
 
     #[test]
