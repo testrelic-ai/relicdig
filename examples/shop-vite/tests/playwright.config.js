@@ -7,7 +7,9 @@ const baseURL = process.env.E2E_BASE_URL || 'http://127.0.0.1:8080';
 
 module.exports = defineConfig({
   testDir: '.',
-  timeout: 30_000,
+  // A cold `vite dev` can take a while to serve the first page, more so with
+  // `relicdig run --workers 4` on a small CI runner.
+  timeout: 90_000,
   expect: { timeout: 2_000 },
   reporter: 'list',
   use: { baseURL, headless: true, serviceWorkers: 'block' },
