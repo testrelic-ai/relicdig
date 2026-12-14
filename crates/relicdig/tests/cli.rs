@@ -133,12 +133,16 @@ fn init_writes_a_config_that_scans() {
 }
 
 #[test]
-fn later_milestones_are_reported_not_faked() {
-    bin()
-        .arg("publish")
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("milestone M8"));
+fn publish_and_impact_need_a_config() {
+    let tmp = tempfile::tempdir().unwrap();
+    for cmd in [vec!["publish", "--dry-run"], vec!["impact", "--base", "HEAD"]] {
+        bin()
+            .current_dir(tmp.path())
+            .args(&cmd)
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains("relicdig.yaml"));
+    }
 }
 
 // ---- relicdig suggest (against a stored run and a mock provider) ----
