@@ -906,7 +906,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
     h += '<section><h2>This test reached</h2>' + reachRow('Frontend', t.fe, feTotal) + reachRow('Backend', t.be, beTotal) + '</section>';
     h += '<section><h2>Timing</h2><div class="row" style="justify-content:space-between"><span>Test</span><span class="num">' + ms(t.duration_ms) + '</span></div><div class="row" style="justify-content:space-between"><span>Settle window</span><span class="num">' + ms(t.settled_ms) + (t.settle_capped ? ' <span class="c-infra">(cap)</span>' : '') + '</span></div></section>';
     if (t.trace_id) h += '<section><h2>Trace ID</h2><code style="font-size:11px;word-break:break-all">' + esc(t.trace_id) + '</code><p>Sent as traceparent on every backend request, so backend logs link to this test.</p></section>';
-    h += '<section><h2>Run this test alone</h2><code style="display:block;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--canvas-subtle);font-size:12px;overflow-wrap:anywhere">relicdig run --filter "' + esc(st.last.replace(/"/g, '\\"')) + '"</code></section>';
+    h += '<section><h2>Run this test alone</h2><code style="display:block;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--canvas-subtle);font-size:12px;overflow-wrap:anywhere">relicdig run --filter "' + esc(st.last.replace(/[\\"$`]/g, '\\$&')) + '"</code></section>';
     h += '</aside></div>';
     app.innerHTML = h;
     if (t.error) {
