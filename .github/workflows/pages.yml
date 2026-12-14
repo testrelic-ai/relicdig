@@ -2,9 +2,10 @@ name: pages
 
 # Deploys the website after each release, so it describes what the installers
 # give. It starts when the Release workflow finishes; Release runs only for a
-# pushed version tag (dist-workspace.toml: pr-run-mode = "skip"). The site is
-# built from the latest full release's tag. Start it by hand (Actions > pages >
-# Run workflow, on main) to publish a site-only fix between releases.
+# pushed version tag (dist-workspace.toml: pr-run-mode = "skip"). It builds
+# main after checking that main's site files are the latest release's. Start it
+# by hand (Actions > pages > Run workflow, on main) to publish a site-only fix
+# between releases.
 #
 # It follows Release instead of running inside it because the github-pages
 # environment accepts deployments from main only; a workflow_run job runs on
@@ -31,25 +32,29 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && !contains(github.event.workflow_run.head_branch, '-'))
     runs-on: ubuntu-latest
     steps:
-      # After a release: the latest full release's tag, which is what the
-      # install links give, looked up from GitHub rather than taken from the
-      # triggering run. By hand: the branch it was started on (main).
-      - name: pick the commit to build
-        id: pick
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          if [ "$EVENT" = workflow_run ]; then
-            tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
-            echo "building the latest release, $tag"
-            echo "ref=refs/tags/$tag" >> "$GITHUB_OUTPUT"
-          else
-            echo "ref=$GITHUB_REF" >> "$GITHUB_OUTPUT"
-          fi
+      # main, never a commit named by the triggering run (CodeQL:
+      # actions/untrusted-checkout). Full history, for the check below.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ steps.pick.outputs.ref }}
+          fetch-depth: 0
+      # After a release, main's site files must be the latest full release's
+      # (what the install links give), so the site never describes unreleased
+      # work. They differ only if site changes were merged while the release
+      # was building: then this fails, and the site updates with the next
+      # release or when this workflow is started by hand.
+      - name: check main's site files match the latest release
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          files="site/build.sh site/public site/demo docs/images docs/assets assets/report/report.html llms.txt"
+          if ! git diff --quiet "$tag" HEAD -- $files; then
+            git diff --stat "$tag" HEAD -- $files
+            echo "::error::main has site changes made after $tag, so the site was not deployed. It updates with the next release, or start this workflow by hand to publish main's site now."
+            exit 1
+          fi
+          echo "main's site files match $tag"
       - name: assemble the site
         run: bash site/build.sh "$RUNNER_TEMP/site"
       - uses: actions/configure-pages@v5
