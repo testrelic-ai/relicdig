@@ -3,8 +3,8 @@ name: pages
 # Deploys the website after each release, so it describes what the installers
 # give. It starts when the Release workflow finishes; Release runs only for a
 # pushed version tag (dist-workspace.toml: pr-run-mode = "skip"). The site is
-# built from the release's tag. Start it by hand (Actions > pages > Run
-# workflow, on main) to publish a site-only fix between releases.
+# built from the latest full release's tag. Start it by hand (Actions > pages >
+# Run workflow, on main) to publish a site-only fix between releases.
 #
 # It follows Release instead of running inside it because the github-pages
 # environment accepts deployments from main only; a workflow_run job runs on
@@ -31,10 +31,25 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && !contains(github.event.workflow_run.head_branch, '-'))
     runs-on: ubuntu-latest
     steps:
+      # After a release: the latest full release's tag, which is what the
+      # install links give, looked up from GitHub rather than taken from the
+      # triggering run. By hand: the branch it was started on (main).
+      - name: pick the commit to build
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = workflow_run ]; then
+            tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+            echo "building the latest release, $tag"
+            echo "ref=refs/tags/$tag" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=$GITHUB_REF" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
         with:
-          # The released commit; main when started by hand.
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ steps.pick.outputs.ref }}
       - name: assemble the site
         run: bash site/build.sh "$RUNNER_TEMP/site"
       - uses: actions/configure-pages@v5
