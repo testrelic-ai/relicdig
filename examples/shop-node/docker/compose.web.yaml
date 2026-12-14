@@ -1,0 +1,8 @@
+# Used only by relicdig.docker-web.yaml: the static frontend served by nginx
+# in a container, which the gateway fronts in proxy mode. Paths are relative
+# to the first Compose file's folder.
+services:
+  web:
+    image: nginx:stable-alpine
+    volumes:
+      - ./frontend/src:/usr/share/nginx/html:ro

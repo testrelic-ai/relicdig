@@ -531,3 +531,46 @@ e2e: { root: tests, runner: dotnet, command: dotnet test --no-build, project: te
 ";
     insta::assert_snapshot!(problems(dir.path(), "relicdig.yaml", text));
 }
+
+#[test]
+fn docker_roles_load_with_defaults() {
+    let dir = project();
+    let text = "version: 1
+frontend: { root: frontend/src, mode: proxy, docker: { service: web, port: 5173 }, proxy: { ready: /health } }
+backend:
+  - { name: api, root: backend/src, runtime: node, routes: [/api], docker: { service: api, port: 4000, path_map: { /app: . } } }
+  - { name: py, root: backend/src, runtime: python, routes: [/py], docker: { service: py, port: 8000 } }
+docker: { compose: [docker-compose.yml, docker-compose.test.yml] }
+e2e: { root: tests }
+";
+    let c = load_text(dir.path(), "relicdig.yaml", text).unwrap();
+    let d = c.docker.unwrap();
+    assert_eq!(d.compose, ["docker-compose.yml", "docker-compose.test.yml"]);
+    assert_eq!(d.cli, DockerCli::Docker);
+    assert!(!d.keep && d.build);
+    let f = c.frontend.unwrap();
+    assert_eq!(f.docker.unwrap().port, 5173);
+    assert_eq!(f.proxy.unwrap().ready, "/health");
+    let api = c.backends[0].docker.as_ref().unwrap();
+    assert_eq!((api.service.as_str(), api.port), ("api", 4000));
+    assert_eq!(api.path_map.get("/app").map(String::as_str), Some("."));
+    assert!(c.backends[1].docker.as_ref().unwrap().path_map.is_empty());
+}
+
+#[test]
+fn docker_errors_name_the_fix() {
+    let dir = project();
+    let text = "version: 1
+frontend: { root: frontend/src, docker: { service: web, port: 5173 }, proxy: { upstream: http://127.0.0.1:5173 } }
+backend:
+  - name: api
+    root: backend/src
+    runtime: node
+    port: 4000
+    entry: backend/src/server.js
+    routes: [/api]
+    docker: { service: api, port: 4000, path_map: { app: . } }
+e2e: { root: tests }
+";
+    insta::assert_snapshot!(problems(dir.path(), "relicdig.yaml", text));
+}

@@ -1,0 +1,17 @@
+# Crash-handling check for RelicDig's own Docker tests: the backend container
+# kills itself on its first request; the marker file inside the container
+# survives the restart, so it crashes once.
+#   relicdig -c relicdig.docker-crash.yaml run --filter coupon
+version: 1
+project: shop-node-crash
+frontend: { root: frontend/src }
+backend:
+  name: api
+  root: backend/src
+  runtime: node
+  routes: [/api]
+  env: { SHOP_CRASH_ONCE: /tmp/relicdig-crash.marker }
+  docker: { service: api, port: 4000 }
+docker: { compose: [compose.yaml] }
+e2e: { root: tests }
+report: { out: .relicdig-docker-crash }

@@ -1,0 +1,5 @@
+# Used only by relicdig.docker-nocov.yaml: the same image without coverage.py.
+services:
+  api:
+    build:
+      target: without-coverage

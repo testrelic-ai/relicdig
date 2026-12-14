@@ -1,0 +1,111 @@
+{
+  "name": "rd-20261214t101112z-a1b2c3",
+  "networks": {
+    "default": {
+      "name": "rd-20261214t101112z-a1b2c3_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "api": {
+      "build": {
+        "context": "/home/runner/work/relicdig/relicdig/examples/shop-node/backend",
+        "dockerfile": "Dockerfile"
+      },
+      "command": null,
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy",
+          "required": true
+        }
+      },
+      "entrypoint": null,
+      "environment": {
+        "DATABASE_URL": "postgres://shop:shop@db:5432/shop",
+        "NODE_OPTIONS": "--enable-source-maps",
+        "PASSED_THROUGH": null
+      },
+      "networks": {
+        "default": null
+      }
+    },
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_DB": "shop",
+        "POSTGRES_PASSWORD": "shop",
+        "POSTGRES_USER": "shop"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "pg_isready -U shop -d shop"
+        ],
+        "timeout": "3s",
+        "interval": "1s",
+        "retries": 30
+      },
+      "image": "postgres:16-alpine",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 5432,
+          "published": "5432",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "web": {
+      "command": [
+        "npx",
+        "vite",
+        "--host",
+        "0.0.0.0"
+      ],
+      "container_name": "shop-web",
+      "deploy": {
+        "replicas": 2
+      },
+      "entrypoint": null,
+      "image": "node:22",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "host_ip": "0.0.0.0",
+          "target": 5173,
+          "published": "5173",
+          "protocol": "tcp"
+        }
+      ],
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/home/runner/work/relicdig/relicdig/examples/shop-vite",
+          "target": "/srv/web",
+          "bind": {
+            "create_host_path": true
+          }
+        },
+        {
+          "type": "volume",
+          "target": "/srv/web/node_modules",
+          "volume": {}
+        }
+      ],
+      "working_dir": "/srv/web"
+    },
+    "worker": {
+      "command": null,
+      "entrypoint": null,
+      "image": "busybox",
+      "network_mode": "host"
+    }
+  }
+}
