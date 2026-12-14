@@ -42,11 +42,13 @@ function walk(dir) {
 }
 
 // GitHub's heading anchors: lower case, punctuation dropped, spaces to hyphens.
+// The result is only compared with link anchors; it never reaches HTML. Inline
+// HTML in a heading is not supported: its anchor would not match, and --check
+// would say so.
 const slug = (heading) =>
   heading
     .trim()
     .toLowerCase()
-    .replace(/<[^>]+>/g, '')
     .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, '')
     .replace(/ /g, '-');
 
