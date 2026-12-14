@@ -80,6 +80,6 @@ RelicDig itself needs nothing else. To run a suite it needs what the suite needs
 - **Node backends:** Node.js 18 or later on `PATH`.
 - **.NET backends and C# tests:** the .NET SDK 8 or later on `PATH` (`dotnet`). For Playwright for .NET, its browsers too: `pwsh bin/Debug/<tfm>/playwright.ps1 install chromium` after building the test project.
 - **Python backends:** Python 3.8 or later with `coverage>=7.4` installed in the backend's environment (`pip install "coverage>=7.4"`).
-- **Git sources (M6):** `git` 2.30 or later.
+- **Git sources:** `git` 2.31 or later on `PATH` (see [Git providers](providers.md)).
 
 `relicdig doctor` (M9) checks all of these and prints fixes.

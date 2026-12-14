@@ -243,6 +243,7 @@ Around every test:
 | `rd-model` | `results.json` and `suggestions.json` types and schemas. |
 | `rd-report` | HTML, LCOV, Cobertura and Markdown. |
 | `rd-suggest` | AI-suggested tests: prompt, providers, answer checks. |
+| `rd-git` | GitHub, GitLab, Bitbucket and Azure DevOps clients, credentials (keychain), the clone cache and worktrees. |
 
 The full architecture covers the system and sequence diagrams, how raw V8 ranges become per-test lines, the data contracts and the security model: **[docs/architecture.md](docs/architecture.md)**.
 
@@ -256,7 +257,7 @@ RelicDig v1 is being built in [ten milestones](docs/status.md). M0 to M3 are don
 | Backend | Node.js: JavaScript and TypeScript through `tsx`. .NET: C#, such as ASP.NET Core. Python, such as FastAPI, through coverage.py | |
 | Frontend | Static frontends served by RelicDig (`serve` mode); dev and preview servers such as Vite, Next.js and webpack (`proxy` mode), mapped back to your `.ts`/`.tsx` files through source maps, with HMR | |
 | Reports | HTML, `results.json`, LCOV, Cobertura, Markdown, AI-suggested tests | `impact` and PR comments (M8) |
-| Sources | Local folders | Cloud Git (M6) |
+| Sources | Local folders; Git repositories on GitHub (and Enterprise Server), GitLab (and self-managed), Bitbucket Cloud and Azure DevOps, fetched by ref into worktrees | Bitbucket Data Center, Azure DevOps Server (v1.x) |
 | Scale | Spawn mode, one worker | Workers, Docker, `--repeat` (M7) |
 | Platforms | Windows, macOS, Linux (CI runs on all three) | |
 | Install | One-line installers and prebuilt executables for Linux, macOS and Windows; or from source with `cargo install` | Code signing, Homebrew and winget (M9) |
@@ -315,7 +316,7 @@ Yes. Set `runtime: dotnet` and `entry: path/to/App.csproj` for the backend, and 
 
 ### Does RelicDig send my code anywhere?
 
-Not by default: a run only talks to processes on `127.0.0.1`. The one outbound call it can make is the optional model call for suggested tests, to the provider you configured. The prompt is saved for you to read, `send: outline` sends no code, and `--dry-run` sends nothing. API keys are read from an environment variable and never written to disk.
+No: a run only talks to processes on `127.0.0.1`. The outbound calls it can make are fetching your Git sources from your own Git provider, and the optional model call for suggested tests, to the provider you configured. The prompt is saved for you to read, `send: outline` sends no code, and `--dry-run` sends nothing. API keys are read from an environment variable and never written to disk.
 
 ### Which AI models can suggest missing tests? Can I use a local model?
 
@@ -324,6 +325,10 @@ Ostra, Claude, OpenAI, Ollama, OpenRouter, or any OpenAI-compatible router or ga
 ### How does it attribute background work that finishes after the response?
 
 Each test ends with a settle window. RelicDig waits until no request is in flight and nothing has happened for `settle_ms` (capped by `max_settle_ms`), so a receipt sent 50 ms after the response is credited to the test that caused it. The report's telemetry shows the settle time per run and any late requests.
+
+### Can the code come from GitHub, GitLab, Bitbucket or Azure DevOps?
+
+Yes. Each of the frontend, backend and tests can be a local folder or a Git repository at a branch, tag or commit, on GitHub (and GitHub Enterprise Server), GitLab (and self-managed GitLab), Bitbucket Cloud or Azure DevOps. Log in once with `relicdig auth login github` (the token goes to your OS keychain), or give CI its token in `RELICDIG_GITHUB_TOKEN`; GitHub Actions' `GITHUB_TOKEN` and Azure Pipelines' `SYSTEM_ACCESSTOKEN` work as they are. RelicDig keeps one partial clone per repository, checks out each commit as a worktree, records the commit in `results.json`, and never writes a token into a log, a command line or `.git/config`. See [Git providers](docs/providers.md).
 
 ### Does it work in CI?
 
@@ -341,6 +346,7 @@ The guides live in [`docs/`](docs/) and are also published to the **[wiki](https
 - [Install](docs/install.md)
 - [Configuration](docs/configuration.md)
 - [Commands](docs/commands.md)
+- [Git providers](docs/providers.md)
 - [Changelog](CHANGELOG.md)
 - [Build status by milestone](docs/status.md)
 - [Design decisions](docs/decisions/)

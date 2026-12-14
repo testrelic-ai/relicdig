@@ -251,6 +251,7 @@ fn identity_map(js: &str, source: &str) -> String {
 
 struct ProxyFixture {
     gw: Gateway,
+    nonce: String,
     originals: Arc<Originals>,
     _dir: tempfile::TempDir,
 }
@@ -333,7 +334,9 @@ async fn proxy_fixture(keep_maps: bool) -> ProxyFixture {
     tokio::spawn(async move {
         axum::serve(listener, upstream).await.unwrap();
     });
-    let mut cfg = GatewayConfig::new("n0nce".into());
+    // Random, like a real run's.
+    let nonce = new_trace_id();
+    let mut cfg = GatewayConfig::new(nonce.clone());
     cfg.proxy = Some(ProxyConfig {
         upstream: format!("http://{addr}"),
         source: "web".into(),
@@ -346,6 +349,7 @@ async fn proxy_fixture(keep_maps: bool) -> ProxyFixture {
     let gw = Gateway::start(cfg).await.unwrap();
     ProxyFixture {
         gw,
+        nonce,
         originals,
         _dir: dir,
     }
@@ -388,7 +392,7 @@ async fn proxy_html_gets_the_prelude_and_room_in_the_csp() {
         html.contains("<head><script>/* RelicDig prelude (MIT) */"),
         "{html}"
     );
-    let hash = csp::script_hash(&instrument::prelude("n0nce"));
+    let hash = csp::script_hash(&instrument::prelude(&f.nonce));
     let policy = headers
         .get("content-security-policy")
         .unwrap()
@@ -418,7 +422,8 @@ async fn proxy_js_counts_for_the_original_typescript_blocks() {
     assert_eq!(calls.len(), 2, "pay() and its if branch: {js}");
     f.gw.open_window("t_1");
     let body = serde_json::to_vec(&calls).unwrap();
-    request(&f.gw, "POST", "/__relicdig/n0nce/hits", Bytes::from(body)).await;
+    let url = format!("/__relicdig/{}/hits", f.nonce);
+    request(&f.gw, "POST", &url, Bytes::from(body)).await;
     let w = f.gw.close_window();
     let orig = f.originals.by_suffix("src/app.ts").unwrap();
     let want: BTreeSet<String> = orig.file.blocks.iter().map(|b| b.id.clone()).collect();

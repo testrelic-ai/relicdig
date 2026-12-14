@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Nightly checks against the real Git providers (M6). Every part skips itself,
+# with a notice, when its secrets or variables are not set, so this workflow
+# stays green on forks and before the test accounts exist. What to set up is
+# listed in docs/providers.md under "Live tests".
+name: live
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  providers:
+    name: provider smoke tests
+    runs-on: ubuntu-latest
+    env:
+      RELICDIG_LIVE_TESTS: "1"
+      RELICDIG_LIVE_GITHUB_TOKEN: ${{ secrets.RELICDIG_LIVE_GITHUB_TOKEN }}
+      RELICDIG_LIVE_GITHUB_REPO: ${{ vars.RELICDIG_LIVE_GITHUB_REPO }}
+      RELICDIG_LIVE_GITHUB_REF: ${{ vars.RELICDIG_LIVE_GITHUB_REF }}
+      RELICDIG_LIVE_GITHUB_PR: ${{ vars.RELICDIG_LIVE_GITHUB_PR }}
+      RELICDIG_LIVE_GITLAB_TOKEN: ${{ secrets.RELICDIG_LIVE_GITLAB_TOKEN }}
+      RELICDIG_LIVE_GITLAB_REPO: ${{ vars.RELICDIG_LIVE_GITLAB_REPO }}
+      RELICDIG_LIVE_GITLAB_REF: ${{ vars.RELICDIG_LIVE_GITLAB_REF }}
+      RELICDIG_LIVE_GITLAB_PR: ${{ vars.RELICDIG_LIVE_GITLAB_PR }}
+      RELICDIG_LIVE_GITLAB_HOST: ${{ vars.RELICDIG_LIVE_GITLAB_HOST }}
+      RELICDIG_LIVE_BITBUCKET_TOKEN: ${{ secrets.RELICDIG_LIVE_BITBUCKET_TOKEN }}
+      RELICDIG_LIVE_BITBUCKET_EMAIL: ${{ secrets.RELICDIG_LIVE_BITBUCKET_EMAIL }}
+      RELICDIG_LIVE_BITBUCKET_REPO: ${{ vars.RELICDIG_LIVE_BITBUCKET_REPO }}
+      RELICDIG_LIVE_BITBUCKET_REF: ${{ vars.RELICDIG_LIVE_BITBUCKET_REF }}
+      RELICDIG_LIVE_BITBUCKET_PR: ${{ vars.RELICDIG_LIVE_BITBUCKET_PR }}
+      RELICDIG_LIVE_AZURE_TOKEN: ${{ secrets.RELICDIG_LIVE_AZURE_TOKEN }}
+      RELICDIG_LIVE_AZURE_REPO: ${{ vars.RELICDIG_LIVE_AZURE_REPO }}
+      RELICDIG_LIVE_AZURE_REF: ${{ vars.RELICDIG_LIVE_AZURE_REF }}
+      RELICDIG_LIVE_AZURE_PR: ${{ vars.RELICDIG_LIVE_AZURE_PR }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: whoami, refs and comment upsert on each provider that is configured
+        run: cargo test -p rd-git --test live -- --nocapture --test-threads=1
+
+  end-to-end:
+    name: three private repositories end to end
+    runs-on: ubuntu-latest
+    env:
+      # shop-node split in three: frontend/ on GitHub, backend/ on GitLab,
+      # tests/ on Azure DevOps (each folder's contents at the repository root).
+      RELICDIG_GITHUB_TOKEN: ${{ secrets.RELICDIG_LIVE_GITHUB_TOKEN }}
+      RELICDIG_GITLAB_TOKEN: ${{ secrets.RELICDIG_LIVE_GITLAB_TOKEN }}
+      RELICDIG_AZURE_TOKEN: ${{ secrets.RELICDIG_LIVE_AZURE_TOKEN }}
+      WEB_REPO: ${{ vars.RELICDIG_LIVE_E2E_GITHUB_REPO }}
+      API_REPO: ${{ vars.RELICDIG_LIVE_E2E_GITLAB_REPO }}
+      QA_REPO: ${{ vars.RELICDIG_LIVE_E2E_AZURE_REPO }}
+      # The repositories hold code, not credentials; never print a token.
+      RELICDIG_NO_KEYRING: "1"
+    steps:
+      - name: check the secrets and variables
+        id: have
+        shell: bash
+        run: |
+          missing=""
+          for v in RELICDIG_GITHUB_TOKEN RELICDIG_GITLAB_TOKEN RELICDIG_AZURE_TOKEN WEB_REPO API_REPO QA_REPO; do
+            [ -n "${!v}" ] || missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then
+            echo "::notice::skipping the end-to-end live run; not set:$missing (see docs/providers.md, Live tests)"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.have.outputs.ok == 'true'
+        uses: actions/checkout@v4
+      - if: steps.have.outputs.ok == 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - if: steps.have.outputs.ok == 'true'
+        uses: Swatinem/rust-cache@v2
+      - if: steps.have.outputs.ok == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: config with three Git sources
+        if: steps.have.outputs.ok == 'true'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/live"
+          cat > "$RUNNER_TEMP/live/relicdig.yaml" <<EOF
+          version: 1
+          project: shop-node-live
+          sources:
+            web: { git: { provider: github, repo: "$WEB_REPO", ref: main } }
+            api: { git: { provider: gitlab, repo: "$API_REPO", ref: main } }
+            qa:  { git: { provider: azure, repo: "$QA_REPO", ref: main } }
+          frontend: { source: web, root: src }
+          backend:  { name: api, source: api, root: src, runtime: node, entry: src/server.js, routes: [/api] }
+          e2e:      { source: qa, root: ., install: npm ci }
+          EOF
+      - name: fetch the three repositories
+        if: steps.have.outputs.ok == 'true'
+        working-directory: ${{ runner.temp }}/live
+        shell: bash
+        run: |
+          cargo run -q --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -p relicdig -- -v --log-file "$RUNNER_TEMP/live/relicdig.log" sources sync
+          QA="$(node -e 'const s=require("./.relicdig/work/state.json");console.log(s.qa.dir)')"
+          (cd "$QA" && npm ci && npx playwright install --with-deps chromium)
+      - name: run the suite with --yes
+        if: steps.have.outputs.ok == 'true'
+        working-directory: ${{ runner.temp }}/live
+        shell: bash
+        run: |
+          # One test fails by design (the declined card), so exit code 1 is expected.
+          cargo run -q --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -p relicdig -- run --yes --log-file "$RUNNER_TEMP/live/relicdig.log" || test $? -eq 1
+          RUN=".relicdig/runs/$(cat .relicdig/latest 2>/dev/null || basename "$(readlink .relicdig/latest)")"
+          node -e '
+            const r = require(process.argv[1] + "/results.json");
+            if (r.tests.length !== 5) throw new Error("expected 5 tests, got " + r.tests.length);
+            for (const s of r.sources) {
+              if (s.kind !== "git" || !/^[0-9a-f]{40}$/.test(s.commit || "")) throw new Error("source without a commit: " + JSON.stringify(s));
+            }
+            console.log("ok:", r.sources.map(s => s.provider + " " + s.repo + "@" + s.commit.slice(0, 12)).join(", "));
+          ' "$PWD/$RUN"
+      - name: no token in the log, the mirrors or the worktrees
+        if: steps.have.outputs.ok == 'true'
+        shell: bash
+        run: |
+          leaked=0
+          for t in "$RELICDIG_GITHUB_TOKEN" "$RELICDIG_GITLAB_TOKEN" "$RELICDIG_AZURE_TOKEN"; do
+            if grep -rqF -- "$t" "$RUNNER_TEMP/live/relicdig.log" "$RUNNER_TEMP/live/.relicdig" "$HOME/.cache/relicdig" 2>/dev/null; then
+              leaked=1
+            fi
+          done
+          if [ "$leaked" = 1 ]; then echo "::error::a token was written to disk"; exit 1; fi
+          echo "no token found"
