@@ -483,15 +483,21 @@ async fn check_docker(r: &mut Report, cfg: &Config) {
 }
 
 /// Start one stack and stop it again.
-async fn check_start(r: &mut Report, global: &Global, out: &Out) {
+async fn check_start(r: &mut Report, global: &Global, yes: bool, out: &Out) {
+    let tmp = std::env::temp_dir().join(format!("relicdig-doctor-{}", std::process::id()));
     let attempt = async {
         let project = crate::project::Project::load(global, out, &[]).await?;
+        // Backends and the dev server may come from Git sources: the same
+        // one-time approval as `relicdig run` before any of them starts.
+        crate::approve::check(&project, yes, false, out)?;
         let scan = project.scan()?;
         let agents = crate::embedded::agents_dir()?;
-        let tmp = std::env::temp_dir().join(format!("relicdig-doctor-{}", std::process::id()));
         std::fs::create_dir_all(&tmp)?;
         let originals = Arc::new(rd_gateway::Originals::new(Vec::new()));
-        let _ = &scan;
+        // .NET backends start from their instrumented build, as in a run.
+        let dotnet =
+            crate::commands::run::build_dotnet_for_check(&project, &scan, &tmp, &agents, out)
+                .await?;
         let docker =
             crate::docker::DockerRun::prepare(&project, &scan, "doctor", &tmp, &agents, out)
                 .await?;
@@ -502,7 +508,7 @@ async fn check_start(r: &mut Report, global: &Global, out: &Out) {
             &tmp,
             &agents,
             &nonce,
-            &[],
+            &dotnet,
             &originals,
             None,
             docker.as_ref(),
@@ -510,10 +516,11 @@ async fn check_start(r: &mut Report, global: &Global, out: &Out) {
         .await?;
         let url = stack.gateway.url();
         stack.stop().await;
-        let _ = std::fs::remove_dir_all(&tmp);
         anyhow::Ok(url)
     };
-    match attempt.await {
+    let result = attempt.await;
+    let _ = std::fs::remove_dir_all(&tmp);
+    match result {
         Ok(url) => r.ok(format!(
             "the stack starts and stops cleanly (gateway {url})"
         )),
@@ -591,7 +598,7 @@ pub async fn run(global: &Global, args: &DoctorArgs, out: &Out) -> Result<Code> 
             check_sources(&mut r, cfg).await;
             check_docker(&mut r, cfg).await;
             if args.start {
-                check_start(&mut r, global, out).await;
+                check_start(&mut r, global, args.yes, out).await;
             }
         }
     }

@@ -472,6 +472,36 @@ fn remote_commands_need_approval_and_bad_refs_or_credentials_fail_cleanly() {
 }
 
 #[test]
+fn serve_and_doctor_start_ask_before_starting_remote_code() {
+    let f = fixture();
+    // serve lists only what it starts: it never installs or runs the suite.
+    let out = bin(&f, true).arg("serve").output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("--yes"), "{stderr}");
+    assert!(
+        stderr.contains("backend: node api/src/server.js"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("e2e: npx playwright test"), "{stderr}");
+    // The run folder comes before the stack in `serve`: none means nothing started.
+    assert!(!f.project.join(".relicdig/runs").exists(), "nothing ran");
+
+    // doctor --start asks the same before the stack starts, and fails the check.
+    let out = bin(&f, true).args(["doctor", "--start"]).output().unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(3), "{text}");
+    assert!(text.contains("the stack did not start"), "{text}");
+    assert!(text.contains("pass --yes"), "{text}");
+    assert!(text.contains("backend: node api/src/server.js"), "{text}");
+    assert!(!text.contains("e2e: npx playwright test"), "{text}");
+}
+
+#[test]
 fn login_with_a_token_then_status_sync_and_logout() {
     let f = fixture();
     let creds = f.root.join("config/credentials.toml");

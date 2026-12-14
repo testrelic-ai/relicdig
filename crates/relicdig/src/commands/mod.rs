@@ -51,7 +51,7 @@ pub async fn dispatch(cli: Cli, out: &Out) -> Result<Code> {
         Command::Run(args) => run::run(&cli.global, &args, out).await,
         Command::Report(args) => report::run(&cli.global, &args, out),
         Command::Suggest(args) => suggest::run(&cli.global, &args, out).await,
-        Command::Serve => run::serve(&cli.global, out).await,
+        Command::Serve(args) => run::serve(&cli.global, &args, out).await,
         Command::Impact(args) => impact::run(&cli.global, &args, out).await,
         Command::Publish(args) => publish::run(&cli.global, &args, out).await,
         Command::Auth(AuthCommand::Login {

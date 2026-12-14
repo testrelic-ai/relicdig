@@ -123,8 +123,8 @@ pub enum Command {
     Scan,
     /// Run the suite with coverage and write all reports
     Run(RunArgs),
-    /// Start one stack with no runner and record everything done in the browser until Ctrl+C
-    Serve,
+    /// Start one stack with no runner and record everything done in the browser until Enter or Ctrl+C
+    Serve(ServeArgs),
     /// Rebuild outputs from a stored run
     Report(ReportArgs),
     /// Ask a model you choose for the tests a run is missing (see `ai` in the config)
@@ -157,6 +157,13 @@ pub enum Command {
     /// Print the JSON Schema of results.json
     #[command(hide = true)]
     Schema,
+}
+
+#[derive(Args, Debug)]
+pub struct ServeArgs {
+    /// Don't ask before running commands from remote sources
+    #[arg(long, short = 'y', env = "RELICDIG_YES")]
+    pub yes: bool,
 }
 
 #[derive(Args, Debug)]
@@ -329,6 +336,9 @@ pub struct DoctorArgs {
     /// Also start the stack once (backends, dev server, gateway) and stop it
     #[arg(long, env = "RELICDIG_DOCTOR_START")]
     pub start: bool,
+    /// With --start: don't ask before running commands from remote sources (for CI)
+    #[arg(long, short = 'y', env = "RELICDIG_YES")]
+    pub yes: bool,
 }
 
 #[derive(Args, Debug)]

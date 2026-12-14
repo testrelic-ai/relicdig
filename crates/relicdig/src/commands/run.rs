@@ -993,6 +993,31 @@ async fn suggest_after_run(project: &Project, store: &RunStore, results: &Result
     }
 }
 
+/// `relicdig doctor --start`: build the .NET backends as a run does, with
+/// the build logs in `dir/logs`.
+pub(crate) async fn build_dotnet_for_check(
+    project: &Project,
+    scan: &ProjectScan,
+    dir: &std::path::Path,
+    agents: &std::path::Path,
+    out: &Out,
+) -> Result<Vec<DotnetApp>> {
+    if !project
+        .cfg
+        .backends
+        .iter()
+        .any(|b| b.runtime == rd_config::Runtime::Dotnet && b.entry.is_some())
+    {
+        return Ok(Vec::new());
+    }
+    let texts = Texts::load(project, scan)?;
+    let store = RunStore {
+        dir: dir.to_path_buf(),
+    };
+    std::fs::create_dir_all(store.logs())?;
+    build_dotnet(project, scan, &texts, &store, agents, out).await
+}
+
 /// Build the instrumented copy of every .NET backend (docs/decisions/0010).
 async fn build_dotnet(
     project: &Project,
@@ -1145,7 +1170,7 @@ impl Runner for Manual {
 
 /// `relicdig serve`: one stack, no runner; everything done in the browser
 /// until Enter or Ctrl+C is recorded as one "manual session".
-pub async fn serve(global: &Global, out: &Out) -> Result<Code> {
+pub async fn serve(global: &Global, serve: &crate::cli::ServeArgs, out: &Out) -> Result<Code> {
     let args = RunArgs {
         filter: None,
         workers: Some(1),
@@ -1160,7 +1185,7 @@ pub async fn serve(global: &Global, out: &Out) -> Result<Code> {
         no_report: false,
         redact_source: false,
         repeat: None,
-        yes: false,
+        yes: serve.yes,
         suggest: false,
         gateway_host: None,
     };
@@ -1188,7 +1213,7 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
         project.gateway_host = host;
     }
     stack::check_supported(&project)?;
-    crate::approve::check(&project, args.yes, out)?;
+    crate::approve::check(&project, args.yes, !manual, out)?;
     out.line(&format!(
         "      {} ({}), project {}",
         project.cfg.file.display(),

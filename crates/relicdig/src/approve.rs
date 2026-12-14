@@ -32,8 +32,22 @@ struct Approval {
     /// `<provider>:<host>:<repo>`
     repo: String,
     commands_sha256: String,
+    /// The commands approved, so a later listing with only some of them
+    /// (`serve` after `run`) needs no new answer. Older files lack it.
+    #[serde(default)]
+    commands: Vec<String>,
     #[serde(default)]
     at: String,
+}
+
+/// Whether the user already approved every command `r` lists.
+fn approved(known: &Approvals, r: &RemoteCommands) -> bool {
+    let h = r.sha256();
+    known.approved.iter().any(|a| {
+        a.repo == r.repo
+            && (a.commands_sha256 == h
+                || (!a.commands.is_empty() && r.commands.iter().all(|c| a.commands.contains(c))))
+    })
 }
 
 /// What a run would execute from one remote repository.
@@ -53,8 +67,10 @@ fn repo_key(r: &Resolved) -> String {
     format!("{}:{}:{}", r.provider, r.host, r.repo)
 }
 
-/// The commands a run executes from each Git source, by repository.
-pub fn remote_commands(project: &Project) -> Vec<RemoteCommands> {
+/// The commands a run executes from each Git source, by repository. With
+/// `tests` false (`relicdig serve`, `relicdig doctor --start`), only the
+/// stack's commands: those never install or run the suite.
+pub fn remote_commands(project: &Project, tests: bool) -> Vec<RemoteCommands> {
     let cfg = &project.cfg;
     let mut by_repo: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut add = |source: &str, cmd: String| {
@@ -65,12 +81,14 @@ pub fn remote_commands(project: &Project) -> Vec<RemoteCommands> {
             }
         }
     };
-    if let Some(i) = &cfg.e2e.install {
-        add(&cfg.e2e.source, format!("e2e install: {i}"));
-    }
-    match cfg.e2e.runner {
-        RunnerKind::Dotnet => add(&cfg.e2e.source, "e2e: dotnet test".into()),
-        _ => add(&cfg.e2e.source, format!("e2e: {}", cfg.e2e.command)),
+    if tests {
+        if let Some(i) = &cfg.e2e.install {
+            add(&cfg.e2e.source, format!("e2e install: {i}"));
+        }
+        match cfg.e2e.runner {
+            RunnerKind::Dotnet => add(&cfg.e2e.source, "e2e: dotnet test".into()),
+            _ => add(&cfg.e2e.source, format!("e2e: {}", cfg.e2e.command)),
+        }
     }
     for b in &cfg.backends {
         let role = if b.name == "backend" {
@@ -110,24 +128,16 @@ fn read(cache: &Path) -> Approvals {
         .unwrap_or_default()
 }
 
-/// Make sure the user agreed to run the remote commands of this project.
-pub fn check(project: &Project, yes: bool, out: &Out) -> Result<()> {
-    let remote = remote_commands(project);
+/// Make sure the user agreed to run the remote commands of this project;
+/// `tests` as in [`remote_commands`].
+pub fn check(project: &Project, yes: bool, tests: bool, out: &Out) -> Result<()> {
+    let remote = remote_commands(project, tests);
     if remote.is_empty() || yes {
         return Ok(());
     }
     let cache = crate::gitsrc::store()?.dirs().cache.clone();
     let mut known = read(&cache);
-    let pending: Vec<&RemoteCommands> = remote
-        .iter()
-        .filter(|r| {
-            let h = r.sha256();
-            !known
-                .approved
-                .iter()
-                .any(|a| a.repo == r.repo && a.commands_sha256 == h)
-        })
-        .collect();
+    let pending: Vec<&RemoteCommands> = remote.iter().filter(|r| !approved(&known, r)).collect();
     if pending.is_empty() {
         return Ok(());
     }
@@ -170,6 +180,7 @@ pub fn check(project: &Project, yes: bool, out: &Out) -> Result<()> {
         known.approved.push(Approval {
             repo: r.repo.clone(),
             commands_sha256: r.sha256(),
+            commands: r.commands.clone(),
             at: at.clone(),
         });
     }
@@ -177,4 +188,72 @@ pub fn check(project: &Project, yes: bool, out: &Out) -> Result<()> {
     std::fs::write(path(&cache), serde_json::to_vec_pretty(&known)?)
         .with_context(|| format!("cannot write {}", path(&cache).display()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn listing(repo: &str, commands: &[&str]) -> RemoteCommands {
+        RemoteCommands {
+            repo: repo.into(),
+            commands: commands.iter().map(|c| c.to_string()).collect(),
+        }
+    }
+
+    fn approval(r: &RemoteCommands, with_commands: bool) -> Approval {
+        Approval {
+            repo: r.repo.clone(),
+            commands_sha256: r.sha256(),
+            commands: if with_commands {
+                r.commands.clone()
+            } else {
+                Vec::new()
+            },
+            at: String::new(),
+        }
+    }
+
+    #[test]
+    fn an_approval_covers_the_same_commands_or_fewer_in_the_same_repo() {
+        let run = listing(
+            "github:github.com:acme/shop",
+            &[
+                "e2e: npx playwright test",
+                "backend: node api/src/server.js",
+            ],
+        );
+        let serve = listing(
+            "github:github.com:acme/shop",
+            &["backend: node api/src/server.js"],
+        );
+        let known = Approvals {
+            approved: vec![approval(&run, true)],
+        };
+        assert!(approved(&known, &run));
+        assert!(approved(&known, &serve), "serve after run asks nothing");
+
+        // Approving fewer commands never covers more, a changed command or another repo.
+        let known = Approvals {
+            approved: vec![approval(&serve, true)],
+        };
+        assert!(!approved(&known, &run));
+        let changed = listing(
+            "github:github.com:acme/shop",
+            &["backend: node api/src/evil.js"],
+        );
+        assert!(!approved(&known, &changed));
+        let other = listing(
+            "github:github.com:acme/other",
+            &["backend: node api/src/server.js"],
+        );
+        assert!(!approved(&known, &other));
+
+        // An approval from an older file (hash only) still matches its exact list.
+        let known = Approvals {
+            approved: vec![approval(&run, false)],
+        };
+        assert!(approved(&known, &run));
+        assert!(!approved(&known, &serve));
+    }
 }
