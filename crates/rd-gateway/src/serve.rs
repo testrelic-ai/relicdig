@@ -153,9 +153,7 @@ pub async fn serve(inner: &Inner, req: Request<Body>) -> Response {
                 Ok(body) => return response(StatusCode::OK, ctype, body, head),
                 Err(e) => {
                     tracing::warn!(file = %rel, error = %e, "serving uninstrumented JavaScript");
-                    if let Ok(mut reg) = inner.registry.write() {
-                        reg.warnings.insert(format!("{rel}: {e}"));
-                    }
+                    inner.warn("not_instrumented", &rel, &format!("{rel}: {e}"));
                 }
             }
         }

@@ -22,6 +22,18 @@ const AGENTS: &[(&str, &str)] = &[
         "dotnet/RelicDig.targets",
         include_str!("../../../agents/dotnet/RelicDig.targets"),
     ),
+    (
+        "python/sitecustomize.py",
+        include_str!("../../../agents/python/sitecustomize.py"),
+    ),
+    (
+        "python/relicdig_agent/__init__.py",
+        include_str!("../../../agents/python/relicdig_agent/__init__.py"),
+    ),
+    (
+        "python/relicdig_agent/control.py",
+        include_str!("../../../agents/python/relicdig_agent/control.py"),
+    ),
     ("LICENSE-MIT", include_str!("../../../agents/LICENSE-MIT")),
 ];
 

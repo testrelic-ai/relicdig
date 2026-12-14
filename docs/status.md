@@ -8,8 +8,8 @@ The v1 build plan has ten milestones in strict order (see the build spec). This 
 | M1 Config and scan | Done |
 | M2 Prototype parity | Done |
 | M3 Reports | Done |
-| M4 Real frontends (proxy mode, source maps, CSP, HMR) | Not started |
-| M5 Python and TypeScript backends | Not started (the Node bootloader for `start:` commands exists, untested) |
+| M4 Real frontends (proxy mode, source maps, CSP, HMR) | Done |
+| M5 Python and TypeScript backends | Done |
 | M6 Cloud Git | Not started (`rd-git` holds the interface only) |
 | M7 Scale (workers, Docker, fixture mode, `--repeat`) | Not started |
 | M8 CI and PRs (`publish`, `impact`) | Not started |
@@ -24,6 +24,10 @@ The v1 build plan has ten milestones in strict order (see the build spec). This 
 **M2.** `relicdig run` on `examples/shop-node` reproduces the spec's per-test table exactly (see docs/decisions/0005); the receipt sent 50 ms after the response is attributed to "guest pays with card"; with `relicdig.crash.yaml` the backend dies on the first request, that test is `infra_error` with the backend's log tail and the request that killed it (status 0), the backend restarts, the next test passes, and the run exits 5. Both are automated in `crates/relicdig/tests/examples.rs` (`RELICDIG_E2E=1`) against `tests/golden/shop-node.json`.
 
 **M3.** The HTML report opens from `file://` in headless Chromium with no console errors and no network requests, and every view, deep link and keyboard shortcut works (`tests/report/check.cjs`). `cobertura.xml` validates against the published `coverage-04.dtd` (checked with lxml). On Ubuntu, the CI `e2e` job runs `genhtml` (lcov 2.x) on `lcov.info` and `xmllint --dtdvalid` on `cobertura.xml` from a fresh run. Its first run caught a real defect that lcov 1.x never flagged: a branch whose condition line ran but whose block did not was written with a single `0` outcome, which lcov 2 rejects as inconsistent. Each branch point now has two outcomes (entered, not entered) on a counted line, and a unit test checks lcov 2's line/branch consistency rules on a real run.
+
+**M4.** `examples/shop-vite` (Vite 8, React 19 and TypeScript under `vite dev`, in proxy mode) reports per-test blocks and lines on its `.tsx` and `.ts` files, checked by hand ([decision 0011](decisions/0011-proxy-mode.md)), with no warnings; its backend is TypeScript started by `npx tsx backend/src/server.ts` through the Node bootloader and matches shop-node's hand-verified numbers, so a `start:` command and backend source maps are covered end to end too. HMR still works through the gateway: `shop_vite_hot_reloads_through_the_gateway` runs `relicdig serve`, opens the app, waits for Vite's HMR socket, edits a component and checks the page updates in place without a reload, then checks the session's report. Gateway tests cover proxy instrumentation through inline and external maps, the alias to the original TypeScript blocks, CSP rewriting in headers and `<meta>` tags, gzip and br bodies, library code left alone, rewritten maps for devtools and upgrade pass-through. Expression-bodied arrows were already instrumented (decision 0003). The CI `e2e` job runs both shop-vite tests on Linux, macOS and Windows and checks the run's report, LCOV and Cobertura.
+
+**M5 (Python part).** `relicdig run` on `examples/shop-python` (the shop-node frontend and Playwright tests with a FastAPI backend under uvicorn) matches `tests/golden/shop-python.json`, which was checked line by line by hand ([decision 0012](decisions/0012-python-backends.md)): 2, 3, 4, 4 and 0 of 16 backend blocks for the five tests. The receipt sent 50 ms after the response is attributed to "guest pays with card", and with `relicdig.crash.yaml` the crashing test is `infra_error` with the log tail, the backend restarts, the next test passes and the run exits 5 (`RELICDIG_E2E_PYTHON=1`). The agent's collector tests (`crates/rd-collect/tests/python_agent.rs`) cover reset and per-request lines, the token, a reloader-style parent, a forked worker and a too-old coverage.py (exit code 3). The correlator's Python rules are snapshot-tested on recorded agent payloads; the sys.monitoring, C and Python tracers report the same lines. A CI job runs all of these on Linux, Windows and macOS with Python 3.12, and checks a Python run's LCOV with `genhtml` and its Cobertura against the DTD.
 
 ## Added outside the milestone plan (2026-12-13)
 
@@ -45,10 +49,10 @@ The v1 build plan has ten milestones in strict order (see the build spec). This 
 ## Known limits of this build
 
 - Only local sources; Git sources, `auth`, `publish` and `impact` report the milestone that delivers them.
-- Frontend serve mode only (static files); dev servers need proxy mode (M4).
-- Node and .NET backends only; one worker; spawn mode only.
+- Inline `<script>` blocks in HTML are not instrumented, and webpack's `eval` devtools cannot be (decision 0011).
+- Node, .NET and Python backends; one worker; spawn mode only.
+- Python backends run as one process (one worker, no reloader). A lambda that shares its line with other code counts as run when that line ran. gevent and eventlet apps are not tested yet.
 - .NET backends are block-precise (a line takes the status of the block that owns it, as on the frontend); VB.NET, F# and Razor files are not measured; `dotnet test` runs in VSTest mode, not the Microsoft.Testing.Platform mode.
-- The `boot.cjs` path for Node `start:` commands is written but not yet covered by an end-to-end test (M5).
 - Report size budget: a synthetic 2,000-test × 3,000-file report (25 MB `data.js`) opened in 1.1 s in headless Chromium on a 32-thread desktop, with every view working; it has not been measured on a typical laptop.
 - Scan budget (10,000 files, 100,000 blocks, release build, `RAYON_NUM_THREADS=4`): **warm 0.59 s** (budget 1 s, met); **cold 5.9 s** (budget 5 s, not met). On 32 threads, cold is 4.3 s. Most of the cold time is writing one cache file per source file on Windows; a single packed cache per scan is the planned fix.
 - On this Windows machine the antivirus holds a freshly built, unsigned `relicdig.exe` for up to ~27 s before `main` runs (measured with `-vv` trace timestamps against the launch time). That is outside RelicDig; signed release binaries (M9) should avoid it.
