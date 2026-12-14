@@ -79,7 +79,8 @@ The screenshots below are of [`examples/shop-node`](examples/shop-node) in this 
 ## Quick start
 
 ```sh
-cargo install --git https://github.com/testrelic-ai/relicstratum relicstratum
+curl -fsSL https://is.gd/relicstratum | sh     # Linux and macOS
+irm https://is.gd/relicstratum_ps | iex        # Windows (PowerShell)
 
 cd your-project
 relicstratum init          # writes relicstratum.yaml (or --format json|txt)
@@ -218,17 +219,33 @@ RelicStratum v1 is being built in [ten milestones](docs/status.md). M0 to M3 are
 | Sources | Local folders | Cloud Git (M6) |
 | Scale | Spawn mode, one worker | Workers, Docker, `--repeat` (M7) |
 | Platforms | Windows, macOS, Linux (CI runs on all three) | |
-| Install | From source with `cargo install` | Prebuilt binaries and installers (M9) |
+| Install | One-line installers and prebuilt executables for Linux, macOS and Windows; or from source with `cargo install` | Code signing, Homebrew and winget (M9) |
 
 ## Install
 
-RelicStratum is one self-contained executable written in Rust. It doesn't require Node, Python, or anything else to run; your suite still needs whatever it needs (for Playwright, Node and its browsers).
+RelicStratum is one self-contained executable written in Rust. Installing it needs no Rust, Node or Python; your suite still needs whatever it needs (for Playwright, Node and its browsers).
+
+**Linux and macOS**
+
+```sh
+curl -fsSL https://is.gd/relicstratum | sh
+```
+
+**Windows** (PowerShell)
+
+```powershell
+irm https://is.gd/relicstratum_ps | iex
+```
+
+The short links redirect to the installers of the [latest release](https://github.com/testrelic-ai/relicstratum/releases/latest): [`relicstratum-installer.sh`](https://github.com/testrelic-ai/relicstratum/releases/latest/download/relicstratum-installer.sh) and [`relicstratum-installer.ps1`](https://github.com/testrelic-ai/relicstratum/releases/latest/download/relicstratum-installer.ps1). They download the prebuilt executable for your platform into `~/.relicstratum/bin` and add it to your `PATH`. Every release also has the archives for each platform with checksums.
+
+From source, with Rust 1.85 or later:
 
 ```sh
 cargo install --git https://github.com/testrelic-ai/relicstratum relicstratum
 ```
 
-See [docs/install.md](docs/install.md) for building from a checkout.
+See [docs/install.md](docs/install.md) for install options, verifying a download and uninstalling.
 
 ## FAQ
 
@@ -239,6 +256,10 @@ Code coverage measured separately for each end-to-end test, across the browser a
 ### How is RelicStratum different from Istanbul (nyc), c8 or coverage.py?
 
 Those tools measure one process for a whole run, usually under unit tests. RelicStratum runs the end-to-end suite itself, measures the browser and the backend together, and splits the result by test. It writes standard LCOV and Cobertura too, so its output still works with the coverage tools and dashboards you already use.
+
+### How do I install RelicStratum without Rust?
+
+Run `curl -fsSL https://is.gd/relicstratum | sh` on Linux or macOS, or `irm https://is.gd/relicstratum_ps | iex` in PowerShell on Windows. The installer downloads the prebuilt executable for your platform from the latest GitHub release into `~/.relicstratum/bin` and adds it to your `PATH`. No Rust, Node or Python is needed.
 
 ### Do I need to change my app or my tests?
 

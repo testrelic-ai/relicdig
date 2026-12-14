@@ -44,6 +44,19 @@
     });
   });
 
+  // Install command: macOS and Linux or Windows, preselected from the browser.
+  // Without JavaScript both commands stay visible.
+  var picks = Array.prototype.slice.call(document.querySelectorAll('[data-os-pick]'));
+  var lines = Array.prototype.slice.call(document.querySelectorAll('[data-os-line]'));
+  function pickOS(os) {
+    picks.forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-os-pick') === os ? 'true' : 'false'); });
+    lines.forEach(function (l) { l.hidden = l.getAttribute('data-os-line') !== os; });
+  }
+  picks.forEach(function (b) {
+    b.addEventListener('click', function () { pickOS(b.getAttribute('data-os-pick')); });
+  });
+  if (picks.length) pickOS(/Windows/i.test(navigator.userAgent) ? 'win' : 'unix');
+
   // Copy buttons.
   document.querySelectorAll('[data-copy]').forEach(function (b) {
     b.addEventListener('click', function () {
