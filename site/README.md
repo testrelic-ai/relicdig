@@ -1,6 +1,6 @@
 # The RelicDig site
 
-Source of https://testrelic-ai.github.io/relicdig/, deployed by `.github/workflows/pages.yml` on every push to `main` that touches it.
+Source of https://testrelic-ai.github.io/relicdig/, deployed by `.github/workflows/pages.yml` after each release, so the site describes what the installers give: it builds `main` once it has checked that `main`'s site files are the latest release's. To publish a site-only fix between releases, start the `pages` workflow by hand on `main`.
 
 - `public/`: the landing page (`index.html`, `site.css`, `site.js`), favicon, social image and sitemap. Plain HTML, CSS and JavaScript: no build step, no framework, no third-party requests.
 - `demo/`: the live demo, a real run of `examples/shop-node` laid out like a run folder (`results.json`, `lcov.info`, `cobertura.xml`, `summary.md`, `report/data.js`). The build adds the current report template as `demo/report/index.html`.

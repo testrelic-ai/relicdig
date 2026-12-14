@@ -27,7 +27,8 @@ install-path = ["$RELICDIG_HOME/bin", "~/.relicdig/bin"]
 # The installers add `trdig` next to `relicdig` (a symlink, or a copy on Windows).
 bin-aliases = { relicdig = ["trdig"] }
 install-updater = false
-pr-run-mode = "plan"
+# Release runs only for a pushed version tag, never on pull requests.
+pr-run-mode = "skip"
 github-build-setup = "../build-setup.yml"
 
 [dist.github-custom-runners]
