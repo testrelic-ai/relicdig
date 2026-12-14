@@ -85,7 +85,7 @@ sources:
 frontend:
   source: web
   root: src
-  mode: proxy                    # serve | proxy (proxy arrives in M4)
+  mode: proxy                    # serve | proxy
   proxy:
     start: npm run dev -- --port ${PORT}
     upstream: http://127.0.0.1:${PORT}
@@ -125,8 +125,10 @@ thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 | `frontend.source` / `.root` | name / path | config folder / required | Codebase and folder whose code is reported |
 | `frontend.mode` | `serve` \| `proxy` | `serve` | Serve static files, or front a dev server |
 | `frontend.serve.dir`, `.index` | path, string | `root`, `index.html` | Folder served in serve mode |
-| `frontend.proxy.start` / `.upstream` / `.ready` | command / URL / path | | Dev server start command, its URL, health path |
+| `frontend.proxy.start` / `.upstream` / `.ready` | command / URL / path | — / required / `/` | Dev server start command (optional if it is already running), its `http://` URL, and the path polled until it answers 2xx. `${PORT}` in either is a free port per stack |
+| `frontend.proxy.ready_timeout_s` | int | 120 | Longest wait for the dev server to answer `ready` |
 | `frontend.sourcemaps` | bool | true | Map generated JS back to `root` |
+| `frontend.keep_devtools_maps` | bool | false | Proxy mode: keep a rewritten source map on instrumented scripts for the browser's devtools (slower); by default the stale map comment is dropped |
 | `backend` | object or list | | One entry per backend process |
 | `backend[].name` | string | `backend` | Used in logs and reports |
 | `backend[].runtime` | `node` \| `dotnet` \| `python` | required | `python` arrives in M5 |
@@ -151,6 +153,30 @@ thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 | `ai.max_suggestions` / `ai.timeout` | int / duration | 10 / `120s` | Most suggestions kept; longest wait for the model to answer or send the next part |
 
 Defaults always exclude `node_modules`, `dist`, `build`, `.next`, `coverage`, `*.min.js`, `*.d.ts`, test files (`*.spec.*`, `*.test.*`, `__tests__`), C# in `bin/` and `obj/`, generated C# (`*.Designer.cs`, `*.g.cs`), `.gitignore`d files and the e2e root.
+
+## Proxy mode (dev servers)
+
+With `mode: proxy` the gateway fronts your dev or preview server (Vite, Next.js, webpack dev server, `vite preview`) instead of serving files. The browser still talks only to the gateway: it forwards every request, adds the prelude to HTML pages, and puts counters into the JavaScript the dev server returns. Each counter counts for the block in your source file that the script's source map points at, so the report shows your `.tsx`/`.ts`/`.jsx` lines, not bundler output.
+
+```yaml
+frontend:
+  root: frontend/src
+  mode: proxy
+  proxy:
+    start: npx vite frontend --port ${PORT} --strictPort
+    upstream: http://127.0.0.1:${PORT}
+    ready: /
+```
+
+- **Start command.** RelicDig runs `proxy.start` from the frontend's source folder, one dev server per stack, with `${PORT}`, `RD_WORKER` and `BROWSER=none`, and waits until `ready` answers 2xx. Leave `start` out to use a server that is already running. If the dev server exits during a test, the test is `infra_error` with its log tail and the server restarts once.
+- **Source maps.** Inline maps and `sourceMappingURL` files are both read; the dev server must produce them (Vite, Next.js and webpack's `source-map`/`cheap-module-source-map` do). webpack's `eval` devtools cannot be instrumented. A script with no usable map is matched to your file by its block names, with a `no_sourcemap` warning.
+- **HMR** works through the gateway: WebSocket upgrades pass straight through. A file you edit during a run is not counted until it matches the file RelicDig scanned again (`source_mismatch` warning).
+- **Content-Security-Policy** headers and `<meta>` tags get the prelude's hash and `connect-src 'self'` when they need them.
+- **Compression** is handled: RelicDig asks for uncompressed responses and decodes gzip, deflate and br when a server compresses anyway.
+- **Service workers** can serve cached, uninstrumented scripts. Set Playwright's `serviceWorkers: 'block'`.
+- **Inline `<script>` blocks** in HTML are not instrumented; code in modules is.
+
+`relicdig serve` starts the same stack with no tests: use the app in a browser through the gateway and press Enter to write a report of everything you did. [`examples/shop-vite`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-vite) is a Vite + React + TypeScript frontend with a TypeScript backend run by `tsx`; see [decision 0011](decisions/0011-proxy-mode.md).
 
 ## AI-suggested tests
 
