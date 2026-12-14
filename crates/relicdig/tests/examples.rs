@@ -281,6 +281,109 @@ fn shop_node_suggests_the_missing_tests() {
     assert!(data.contains(r#""suggest":{"state":"ok""#));
 }
 
+/// The Python example also needs Python with `examples/shop-python/requirements.txt`
+/// installed (first `python` on PATH) and the copied Playwright suite's
+/// `npm ci`, so it runs only with `RELICDIG_E2E_PYTHON=1`.
+fn python_enabled() -> bool {
+    std::env::var_os("RELICDIG_E2E_PYTHON").is_some()
+}
+
+#[test]
+fn shop_python_matches_golden() {
+    if !python_enabled() {
+        eprintln!("skipped: set RELICDIG_E2E_PYTHON=1");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let (code, results) = run("shop-python", &[], &[], tmp.path());
+    assert_eq!(code, 1, "one test fails on purpose, so the exit code is 1");
+    assert_eq!(results["run"]["backends"][0]["runtime"], "python");
+    let n = normalise(&results);
+    let table: Vec<(String, u64, u64, usize)> = n["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["title"].as_str().unwrap().to_string(),
+                t["frontend_blocks"].as_u64().unwrap(),
+                t["backend_blocks"].as_u64().unwrap(),
+                t["requests"].as_array().unwrap().len(),
+            )
+        })
+        .collect();
+    // The same frontend and tests as shop-node; the FastAPI backend has its
+    // own blocks (16: one function per endpoint, no request router).
+    let expect = [
+        ("checkout › declined card shows error", 3, 4, 1),
+        ("checkout › empty card number blocked", 3, 0, 0),
+        ("checkout › guest pays with card", 3, 4, 1),
+        ("coupon › apply valid coupon", 4, 2, 1),
+        ("coupon › reject expired coupon", 4, 3, 1),
+    ];
+    let expect: Vec<(String, u64, u64, usize)> = expect
+        .iter()
+        .map(|(t, f, b, r)| (t.to_string(), *f, *b, *r))
+        .collect();
+    assert_eq!(table, expect);
+    // The receipt runs 50 ms after the response and must belong to "guest pays".
+    let guest = n["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == "checkout › guest pays with card")
+        .unwrap();
+    let blocks = &guest["files"]["app/checkout.py"]["blocks"];
+    assert!(
+        blocks
+            .as_array()
+            .unwrap()
+            .contains(&json!("send_receipt()")),
+        "{blocks}"
+    );
+    check_golden("shop-python", &n);
+}
+
+#[test]
+fn shop_python_survives_a_backend_crash() {
+    if !python_enabled() {
+        eprintln!("skipped: set RELICDIG_E2E_PYTHON=1");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = tmp.path().join("crash.marker");
+    let marker = marker.to_string_lossy().into_owned();
+    let (code, results) = run(
+        "shop-python",
+        &["-c", "relicdig.crash.yaml", "--filter", "coupon"],
+        &[("SHOP_CRASH_MARKER", &marker)],
+        &tmp.path().join("out"),
+    );
+    assert_eq!(code, 5, "a collector failure exits 5");
+    let tests = results["tests"].as_array().unwrap();
+    assert_eq!(tests.len(), 2);
+    assert_eq!(tests[0]["status"], "infra_error");
+    assert!(
+        tests[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("exited during the test"),
+        "{}",
+        tests[0]["error"]
+    );
+    // Killed mid-request: the gateway answers 502, or the window closes first (0).
+    let status = &tests[0]["requests"][0]["status"];
+    assert!(
+        *status == 502 || *status == 0,
+        "the request that crashed the backend is kept: {status}"
+    );
+    assert_eq!(
+        tests[1]["status"], "passed",
+        "the stack restarted and the next test ran"
+    );
+    assert_eq!(tests[1]["requests"][0]["status"], 400);
+}
+
 /// The C# example also needs the .NET SDK and Playwright for .NET's browsers,
 /// so it runs only with `RELICDIG_E2E_DOTNET=1`.
 fn dotnet_enabled() -> bool {
