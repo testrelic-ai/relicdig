@@ -72,6 +72,12 @@ cargo install --git https://github.com/testrelic-ai/relicdig relicdig
 cargo build --release -p relicdig   # target/release/relicdig
 ```
 
+## Other channels
+
+- **`cargo install`** builds RelicDig from source with a Rust toolchain (see above); you get `relicdig` without the `trdig` alias.
+- **`@relicdig/playwright`**, the MIT package for [fixture mode](configuration.md#parallel-stacks-fixture-mode-and-repeats), is published to npm by each release once the maintainers' npm token is set up; until then, install it from a clone with `npm install --install-links --save-dev path/to/relicdig/agents/playwright`.
+- **Homebrew** and **winget** packages, and signed Windows and macOS binaries, are planned; they need accounts and certificates the maintainers set up. On Windows an antivirus may scan a new unsigned `relicdig.exe` for a few seconds the first time it starts.
+
 ## What your project needs
 
 RelicDig itself needs nothing else. To run a suite it needs what the suite needs:
@@ -82,4 +88,4 @@ RelicDig itself needs nothing else. To run a suite it needs what the suite needs
 - **Python backends:** Python 3.8 or later with `coverage>=7.4` installed in the backend's environment (`pip install "coverage>=7.4"`).
 - **Git sources:** `git` 2.31 or later on `PATH` (see [Git providers](providers.md)).
 
-`relicdig doctor` (M9) checks all of these and prints fixes.
+`relicdig doctor` checks all of these and prints fixes; `relicdig doctor --start` also starts your stack once.

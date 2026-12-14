@@ -61,4 +61,14 @@ Release CI runs only for a pushed version tag; pull requests and merges to `main
    ```
 
 3. The tag starts the Release workflow, which builds every platform and creates the GitHub release. Do not create the release on GitHub's web page: the workflow then finds it already there and stops without uploading any files.
-4. When Release succeeds, two workflows follow it: `install-check` installs the new version through the short links on every platform and checks that it reports that version, and `pages` deploys the website from `main` once it has checked that `main`'s site files are the release's. A prerelease tag (`vX.Y.Z-rc.1`) skips both.
+4. When Release succeeds, three workflows follow it: `install-check` installs the new version through the short links on every platform and checks that it reports that version, `pages` deploys the website from `main` once it has checked that `main`'s site files are the release's, and `npm` publishes `agents/playwright` as `@relicdig/playwright` at the release's version (only when the `NPM_TOKEN` secret exists; a prerelease goes to the `next` tag). A prerelease tag (`vX.Y.Z-rc.1`) skips `install-check` and `pages`.
+
+### Accounts the maintainers set up once
+
+These need TestRelic's own accounts, so the build cannot do them:
+
+- **OAuth apps** for `relicdig auth login` without `--client-id`: a GitHub App with device flow, a gitlab.com application and a multi-tenant Microsoft Entra app (see [Git providers](docs/providers.md)). Their client IDs are compiled in from `RELICDIG_GITHUB_CLIENT_ID`, `RELICDIG_GITLAB_CLIENT_ID` and `RELICDIG_AZURE_CLIENT_ID` in the release build's environment (`.github/build-setup.yml`).
+- **Live provider tests**: the accounts, private repositories and secrets that `.github/workflows/live.yml` lists; each part skips until its secrets exist.
+- **npm**: an npm organisation owning the `@relicdig` scope, and an automation token in the `NPM_TOKEN` repository secret.
+- **Homebrew**: a public `testrelic-ai/homebrew-tap` repository and a `HOMEBREW_TAP_TOKEN` secret that can push to it; then add `"homebrew"` to `installers`, `tap = "testrelic-ai/homebrew-tap"` and `publish-jobs = ["homebrew"]` in `dist-workspace.toml` and run `dist generate`. Do this only once the tap and secret exist: the publish job fails the release without them.
+- **Code signing**: an Azure Artifact Signing (Windows) profile and an Apple Developer ID (macOS) with notarization credentials.

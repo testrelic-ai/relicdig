@@ -27,11 +27,11 @@ All commands print human-readable output by default and an NDJSON event stream w
 | `repos list PROVIDER [--org O] [--host H]` | ✅ | Repositories the credential can read (`--org`: organisation, group, workspace or Azure DevOps organization) |
 | `sources sync` | ✅ | Fetches every Git source at its ref into `.relicdig/work/` and prints the commits (`scan` and `run` do this too) |
 | `cache clean [--repos] [--runs --keep N]` | ✅ | `--repos` removes the cached clones; `--runs` removes all but the newest N runs (default 5) and the worktrees no kept run uses |
-| `doctor` | M9 | Checks tools, browsers, ports, credentials and config |
+| `doctor [--start]` | ✅ | Checks git, node, Playwright and its browser, Python with coverage.py and the single-process start command, the .NET SDK, ports, the config, Git sources' credentials and refs, Docker and Compose, service workers, source maps and per-worker env, and prints a fix for each problem (exit 3 when something must be fixed). `--start` also starts the stack once |
 | `about` | ✅ | License, warranty notice, source URL, third-party notices |
 | `completions SHELL` | ✅ | Shell completions (bash, zsh, fish, powershell, elvish) |
 
-Commands from later milestones exit with code 2 and say which milestone delivers them.
+`run --gateway-host IP` makes the gateway listen on another address (for a browser in a container); anything but loopback prints a warning, see [Security](security.md).
 
 Git sources, logins, CI tokens and self-hosted servers are covered in **[Git providers](providers.md)**.
 

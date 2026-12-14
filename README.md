@@ -249,7 +249,7 @@ The full architecture covers the system and sequence diagrams, how raw V8 ranges
 
 ## What works today
 
-RelicDig v1 is being built in [ten milestones](docs/status.md). M0 to M3 are done.
+RelicDig v1 was built in [ten milestones](docs/status.md); all ten are done. `relicdig doctor` checks that your machine and project have what a run needs.
 
 | Area | Works today | Planned |
 | --- | --- | --- |
@@ -260,7 +260,7 @@ RelicDig v1 is being built in [ten milestones](docs/status.md). M0 to M3 are don
 | Sources | Local folders; Git repositories on GitHub (and Enterprise Server), GitLab (and self-managed), Bitbucket Cloud and Azure DevOps, fetched by ref into worktrees | Bitbucket Data Center, Azure DevOps Server (v1.x) |
 | Scale | Parallel stacks (`--workers N`), fixture mode with `@relicdig/playwright`, `--repeat N`, backends and frontends in Docker Compose services | |
 | Platforms | Windows, macOS, Linux (CI runs on all three) | |
-| Install | One-line installers and prebuilt executables for Linux, macOS and Windows; or from source with `cargo install` | Code signing, Homebrew and winget (M9) |
+| Install | One-line installers and prebuilt executables for Linux, macOS and Windows; or from source with `cargo install` | Code signing, Homebrew and winget (they need the maintainers' accounts and certificates) |
 
 ## Install
 

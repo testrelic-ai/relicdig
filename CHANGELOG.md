@@ -2,6 +2,32 @@
 
 What changed in each RelicDig release. Until 1.0, a minor version can change the config file, commands or reports; this page says what to update.
 
+## [Unreleased]
+
+The rest of the v1 build plan (milestones M4 to M9).
+
+### Added
+
+- **Dev servers (proxy mode).** `frontend.mode: proxy` starts your dev or preview server (Vite, Next.js, webpack) and fronts it: counters go into the bundler's output and count for your `.ts`/`.tsx`/`.jsx` lines through its source maps; Content-Security-Policy, gzip/br and HMR WebSockets are handled. Example: [`examples/shop-vite`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-vite). See [decision 0011](https://github.com/testrelic-ai/relicdig/blob/main/docs/decisions/0011-proxy-mode.md).
+- **`relicdig serve`**: one stack with no tests; everything you do in the browser until Enter is recorded as one session.
+- **Python backends** (`runtime: python`): coverage.py inside the app through an MIT agent, per test. Example: [`examples/shop-python`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-python) (FastAPI). See [decision 0012](https://github.com/testrelic-ai/relicdig/blob/main/docs/decisions/0012-python-backends.md).
+- **Git sources** on GitHub (and Enterprise Server), GitLab (and self-managed), Bitbucket Cloud and Azure DevOps: `auth login|status|logout`, `repos list`, `sources sync`, `cache clean`, `init --from-git`, `run --ref`. Tokens stay in the OS keychain and out of logs, argv and `.git/config`. See [Git providers](https://github.com/testrelic-ai/relicdig/blob/main/docs/providers.md).
+- **Parallel stacks** (`--workers N`), **fixture mode** (`--mode fixture` with the new MIT [`@relicdig/playwright`](https://github.com/testrelic-ai/relicdig/tree/main/agents/playwright) package: one Playwright process per stack) and **`--repeat N`** (flags blocks that differ between runs). See [decision 0015](https://github.com/testrelic-ai/relicdig/blob/main/docs/decisions/0015-parallel-stacks-and-fixture-mode.md).
+- **Docker Compose stacks**: backends and frontends in your own Compose services, one project per worker, with path mapping and an image check. See [decision 0014](https://github.com/testrelic-ai/relicdig/blob/main/docs/decisions/0014-docker-stacks.md).
+- **`relicdig impact`**: the tests a change needs, as a Playwright `--grep` pattern, a `file:line` list or JSON, plus the report's Impact view.
+- **`relicdig publish`**: one summary comment per pull or merge request on GitHub, GitLab, Bitbucket and Azure DevOps, edited in place on later runs. See the [CI guide](https://github.com/testrelic-ai/relicdig/blob/main/docs/ci.md).
+- **`relicdig doctor`**: checks tools, browsers, ports, credentials, Docker and the settings that break per-test coverage, with a fix for each problem; `--start` starts the stack once.
+- `run --gateway-host` for a browser in a container (with a warning), and a [security page](https://github.com/testrelic-ai/relicdig/blob/main/docs/security.md) with the review of every default.
+
+### Changed
+
+- `results.json` gains optional `repeats`, `repeat_statuses`, `nondeterministic` and `run.telemetry.overhead_ms`/`workers_stopped`.
+
+### Fixed
+
+- Node backends started with a `start:` command now work on Windows: the bootloader's path in `NODE_OPTIONS` was mangled there. A `NODE_OPTIONS` from the backend's `env` (such as `--import tsx`) is kept.
+- Local backends' inspector and Python agent always listen on 127.0.0.1, whatever `RELICDIG_INSPECT_HOST` or `RELICDIG_AGENT_HOST` say in your environment.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added
@@ -32,6 +58,7 @@ What changed in each RelicDig release. Until 1.0, a minor version can change the
 
 First release, as RelicStratum: per-test coverage for Playwright tests in JavaScript or TypeScript over Node.js backends and the frontend, an HTML report, LCOV and Cobertura output, AI-suggested tests for the code no test reached, and one-line installers for macOS, Linux and Windows.
 
+[Unreleased]: https://github.com/testrelic-ai/relicdig/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/testrelic-ai/relicdig/releases/tag/v0.3.0
 [0.2.0]: https://github.com/testrelic-ai/relicdig/releases/tag/v0.2.0
 [0.1.0]: https://github.com/testrelic-ai/relicdig/releases/tag/v0.1.0
