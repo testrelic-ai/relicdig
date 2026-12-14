@@ -27,6 +27,7 @@ The rest of the v1 build plan (milestones M4 to M9).
 
 - Node backends started with a `start:` command now work on Windows: the bootloader's path in `NODE_OPTIONS` was mangled there. A `NODE_OPTIONS` from the backend's `env` (such as `--import tsx`) is kept.
 - Local backends' inspector and Python agent always listen on 127.0.0.1, whatever `RELICDIG_INSPECT_HOST` or `RELICDIG_AGENT_HOST` say in your environment.
+- Browser block hits from a test's last action could be lost when the test ended at once (the browser closed before the hits were sent); the prelude now sends them synchronously.
 
 ## [0.3.0] - 2026-12-14
 
