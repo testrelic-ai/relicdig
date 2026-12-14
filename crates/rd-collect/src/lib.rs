@@ -5,13 +5,15 @@
 //!
 //! `node` measures V8 precise coverage over the inspector protocol; `dotnet`
 //! reads block hits from a probe compiled into an instrumented build of the
-//! app; from M5, `python` wraps coverage.py. Go, JVM and Rust collectors plug
-//! in later without touching the orchestrator.
+//! app; `python` reads coverage.py's lines through an agent inside the app.
+//! Go, JVM and Rust collectors plug in later without touching the
+//! orchestrator.
 
 mod cdp;
 pub mod dotnet;
 pub mod node;
 pub mod proc;
+pub mod python;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -21,11 +23,16 @@ use serde::{Deserialize, Serialize};
 
 pub use dotnet::{BlockHits, DotnetApp, DotnetCollector};
 pub use node::{Launch, NodeCollector};
+pub use python::PythonCollector;
 
 #[derive(thiserror::Error, Debug)]
 pub enum CollectError {
     #[error("`{0}` was not found on PATH")]
     ToolMissing(String),
+    /// Something the backend's own environment must provide is missing
+    /// (coverage.py for Python backends).
+    #[error("{0}")]
+    Requirement(String),
     #[error("cannot start the backend: {0}")]
     Spawn(String),
     #[error("the backend exited before it was ready (exit {status}); last log lines:\n{tail}")]

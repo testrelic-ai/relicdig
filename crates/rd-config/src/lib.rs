@@ -166,6 +166,7 @@ pub struct Proxy {
     pub start: Option<String>,
     pub upstream: Option<String>,
     pub ready: String,
+    pub ready_timeout_s: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -911,6 +912,7 @@ fn validate(
             start: p.start.clone(),
             upstream: p.upstream.clone(),
             ready: p.ready.clone().unwrap_or_else(|| "/".into()),
+            ready_timeout_s: p.ready_timeout_s,
         });
         Frontend {
             source,

@@ -193,21 +193,93 @@ pub fn correlate_blocks(file: &ScannedFile, hits: &HashSet<&str>) -> FileCoverag
     })
 }
 
-/// Backend file measured by line (Python): executed lines are hit; module-level
-/// lines stay neutral; a block is hit when an executed line falls inside its
-/// body and outside its nested blocks.
-pub fn correlate_lines(file: &ScannedFile, executed: &[u32]) -> FileCoverage {
+/// For each block, whether its first statement sits on its header line (a
+/// one-line function, or a lambda). A byte's line is the last line whose
+/// first code byte is at or before it.
+fn one_line_blocks(file: &ScannedFile) -> Vec<bool> {
+    let starts: Vec<(usize, usize)> = file
+        .lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| l.first_code.map(|fc| (fc, i)))
+        .collect();
+    file.blocks
+        .iter()
+        .map(|b| {
+            let k = starts.partition_point(|(fc, _)| *fc <= b.probe);
+            let probe_line = k.checked_sub(1).map(|k| starts[k].1);
+            probe_line.is_some() && probe_line == (b.start_line as usize).checked_sub(1)
+        })
+        .collect()
+}
+
+/// Backend file measured by line (Python, coverage.py). `executed` are the
+/// lines that ran since the reset, `executable` the file's statements
+/// (docs/decisions/0012).
+///
+/// - A block is hit when an executed line falls inside its body and outside
+///   its nested blocks. A `def` line runs when the definition does, not when
+///   the function is called, so an executed header line counts for the
+///   enclosing block; only a one-line function or lambda, whose body shares
+///   the header line, counts as run itself.
+/// - Lines: header lines follow their block (decision 0003); executed lines
+///   are hit; executable lines that did not run are missed; module-level
+///   lines are neutral. A code line coverage.py does not report (`else:`,
+///   `finally:`, a docstring, a statement's continuation line) takes the
+///   status of the next reported line of the same block, else the previous
+///   one, else the block's.
+pub fn correlate_lines(file: &ScannedFile, executed: &[u32], executable: &[u32]) -> FileCoverage {
     let executed: HashSet<u32> = executed.iter().copied().collect();
+    let executable: HashSet<u32> = executable.iter().copied().collect();
+    let ran = |i: usize| executed.contains(&(i as u32 + 1));
+    let one_line = one_line_blocks(file);
     let mut block_hit = vec![false; file.blocks.len()];
     for (i, info) in file.lines.iter().enumerate() {
-        let line = i as u32 + 1;
-        if let (true, Some(owner)) = (executed.contains(&line), info.owner) {
-            if info.header_of != Some(owner) {
-                block_hit[owner] = true;
+        if !ran(i) || info.first_code.is_none() {
+            continue;
+        }
+        match (info.header_of, info.owner) {
+            (Some(h), _) if one_line[h] => block_hit[h] = true,
+            (Some(h), _) => {
+                if let Some(p) = file.blocks[h].parent {
+                    block_hit[p] = true;
+                }
             }
+            (None, Some(o)) => block_hit[o] = true,
+            (None, None) => {}
         }
     }
-    finish(file, &block_hit, |i| executed.contains(&(i as u32 + 1)))
+
+    // Status of every line coverage.py reported, and of header lines.
+    let mut status: Vec<Option<bool>> = file
+        .lines
+        .iter()
+        .enumerate()
+        .map(|(i, info)| match info.header_of {
+            Some(h) => Some(block_hit[h]),
+            None if ran(i) => Some(true),
+            None if executable.contains(&(i as u32 + 1)) => Some(false),
+            None => None,
+        })
+        .collect();
+    // The other code lines, per owning block: next reported line, else previous.
+    let mut by_owner: Vec<Vec<usize>> = vec![Vec::new(); file.blocks.len()];
+    for (i, info) in file.lines.iter().enumerate() {
+        if let (Some(o), Some(_)) = (info.owner, info.first_code) {
+            by_owner[o].push(i);
+        }
+    }
+    for (o, lines) in by_owner.iter().enumerate() {
+        for (k, &i) in lines.iter().enumerate() {
+            if status[i].is_some() {
+                continue;
+            }
+            let next = lines[k + 1..].iter().find_map(|&j| status[j]);
+            let prev = lines[..k].iter().rev().find_map(|&j| status[j]);
+            status[i] = Some(next.or(prev).unwrap_or(block_hit[o]));
+        }
+    }
+    finish(file, &block_hit, |i| status[i].unwrap_or(false))
 }
 
 #[cfg(test)]

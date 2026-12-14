@@ -71,7 +71,7 @@ A C# backend can be tested by a JavaScript or TypeScript Playwright suite too, a
 
 ## Full form
 
-Named sources, each a local path or a Git repository (Git sources arrive in milestone M6), plus the roles that point at them:
+Named sources, each a local path or a Git repository on GitHub, GitLab, Bitbucket Cloud or Azure DevOps, plus the roles that point at them. A Git source is fetched into `.relicdig/work/<source>@<sha12>` before anything is scanned or run; logins, CI tokens and self-hosted servers are covered in [Git providers](providers.md).
 
 ```yaml
 version: 1
@@ -85,7 +85,7 @@ sources:
 frontend:
   source: web
   root: src
-  mode: proxy                    # serve | proxy (proxy arrives in M4)
+  mode: proxy                    # serve | proxy
   proxy:
     start: npm run dev -- --port ${PORT}
     upstream: http://127.0.0.1:${PORT}
@@ -96,7 +96,7 @@ backend:
   - name: api
     source: api
     root: src
-    runtime: python              # node | dotnet | python (python arrives in M5)
+    runtime: python              # node | dotnet | python
     start: uvicorn app.main:app --port ${PORT} --workers 1
     routes: [/api, /auth]
     env: { DATABASE_URL: "${API_DB_URL}" }
@@ -121,18 +121,20 @@ thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 | `version` | int | 1 | Config schema version; other versions are rejected |
 | `project` | string | folder name | Shown in reports and PR comments |
 | `sources.<name>.path` | path | | Local folder, relative to the config file |
-| `sources.<name>.git` | object | | `provider` (github, gitlab, bitbucket, azure), `host` (self-hosted GitHub/GitLab only), `repo` (`owner/name`; Azure `org/project/repo`), `ref`, `path` (monorepo subfolder), `submodules` |
+| `sources.<name>.git` | object | | `provider` (github, gitlab, bitbucket, azure), `host` (self-hosted GitHub Enterprise Server or GitLab only), `repo` (`owner/name`; GitLab subgroups `group/sub/name`; Azure `org/project/repo`), `ref` (branch, tag or SHA; default: the default branch; `run --ref SOURCE=REF` overrides it), `path` (monorepo subfolder: the source's folder, checked out sparsely with the roots the roles name), `submodules` (default false) |
 | `frontend.source` / `.root` | name / path | config folder / required | Codebase and folder whose code is reported |
 | `frontend.mode` | `serve` \| `proxy` | `serve` | Serve static files, or front a dev server |
 | `frontend.serve.dir`, `.index` | path, string | `root`, `index.html` | Folder served in serve mode |
-| `frontend.proxy.start` / `.upstream` / `.ready` | command / URL / path | | Dev server start command, its URL, health path |
+| `frontend.proxy.start` / `.upstream` / `.ready` | command / URL / path | — / required / `/` | Dev server start command (optional if it is already running), its `http://` URL, and the path polled until it answers 2xx. `${PORT}` in either is a free port per stack |
+| `frontend.proxy.ready_timeout_s` | int | 120 | Longest wait for the dev server to answer `ready` |
 | `frontend.sourcemaps` | bool | true | Map generated JS back to `root` |
+| `frontend.keep_devtools_maps` | bool | false | Proxy mode: keep a rewritten source map on instrumented scripts for the browser's devtools (slower); by default the stale map comment is dropped |
 | `backend` | object or list | | One entry per backend process |
 | `backend[].name` | string | `backend` | Used in logs and reports |
-| `backend[].runtime` | `node` \| `dotnet` \| `python` | required | `python` arrives in M5 |
+| `backend[].runtime` | `node` \| `dotnet` \| `python` | required | Python: see [Python backends](#python-backends) |
 | `backend[].entry` | path | | Node: started as `node --inspect-brk=... <entry>` (relative to the source). A TypeScript entry works with a loader, e.g. `env: { NODE_OPTIONS: "--import tsx" }`: coverage maps back to the `.ts` files through the loader's inline source maps. .NET (required): the app's `.csproj`, built with probes into `.relicdig/dotnet/<name>/` and started as `dotnet <app>.dll` from the project's folder |
-| `backend[].ready_timeout_s` | int | 30 | Longest wait for the backend's inspector and port (raise it for servers that migrate a database at start-up) |
-| `backend[].start` | command | | Any start command; Node uses the bootloader. Not for .NET, which RelicDig builds and starts itself |
+| `backend[].ready_timeout_s` | int | 30 | Longest wait for the backend's inspector (Node) or agent (Python) and its port (raise it for servers that migrate a database at start-up) |
+| `backend[].start` | command | | Any start command, run by the shell from the source's folder; Node uses the bootloader. Required for Python ([below](#python-backends)). Not for .NET, which RelicDig builds and starts itself |
 | `backend[].port` | int | allocated | Exposed as `${PORT}` |
 | `backend[].routes` | list | `[/api]` | Path prefixes forwarded to this backend, matched on whole segments (`/api` never matches `/api.js`) |
 | `backend[].env` | map | | Extra env vars; `${RD_WORKER}` is the worker index |
@@ -151,6 +153,51 @@ thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 | `ai.max_suggestions` / `ai.timeout` | int / duration | 10 / `120s` | Most suggestions kept; longest wait for the model to answer or send the next part |
 
 Defaults always exclude `node_modules`, `dist`, `build`, `.next`, `coverage`, `*.min.js`, `*.d.ts`, test files (`*.spec.*`, `*.test.*`, `__tests__`), C# in `bin/` and `obj/`, generated C# (`*.Designer.cs`, `*.g.cs`), `.gitignore`d files and the e2e root.
+
+## Proxy mode (dev servers)
+
+With `mode: proxy` the gateway fronts your dev or preview server (Vite, Next.js, webpack dev server, `vite preview`) instead of serving files. The browser still talks only to the gateway: it forwards every request, adds the prelude to HTML pages, and puts counters into the JavaScript the dev server returns. Each counter counts for the block in your source file that the script's source map points at, so the report shows your `.tsx`/`.ts`/`.jsx` lines, not bundler output.
+
+```yaml
+frontend:
+  root: frontend/src
+  mode: proxy
+  proxy:
+    start: npx vite frontend --port ${PORT} --strictPort
+    upstream: http://127.0.0.1:${PORT}
+    ready: /
+```
+
+- **Start command.** RelicDig runs `proxy.start` from the frontend's source folder, one dev server per stack, with `${PORT}`, `RD_WORKER` and `BROWSER=none`, and waits until `ready` answers 2xx. Leave `start` out to use a server that is already running. If the dev server exits during a test, the test is `infra_error` with its log tail and the server restarts once.
+- **Source maps.** Inline maps and `sourceMappingURL` files are both read; the dev server must produce them (Vite, Next.js and webpack's `source-map`/`cheap-module-source-map` do). webpack's `eval` devtools cannot be instrumented. A script with no usable map is matched to your file by its block names, with a `no_sourcemap` warning.
+- **HMR** works through the gateway: WebSocket upgrades pass straight through. A file you edit during a run is not counted until it matches the file RelicDig scanned again (`source_mismatch` warning).
+- **Content-Security-Policy** headers and `<meta>` tags get the prelude's hash and `connect-src 'self'` when they need them.
+- **Compression** is handled: RelicDig asks for uncompressed responses and decodes gzip, deflate and br when a server compresses anyway.
+- **Service workers** can serve cached, uninstrumented scripts. Set Playwright's `serviceWorkers: 'block'`.
+- **Inline `<script>` blocks** in HTML are not instrumented; code in modules is.
+
+`relicdig serve` starts the same stack with no tests: use the app in a browser through the gateway and press Enter to write a report of everything you did. [`examples/shop-vite`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-vite) is a Vite + React + TypeScript frontend with a TypeScript backend run by `tsx`; see [decision 0011](decisions/0011-proxy-mode.md).
+
+## Python backends
+
+`runtime: python` measures a Python backend per test with coverage.py ([decision 0012](decisions/0012-python-backends.md)). The app needs no change.
+
+```yaml
+backend:
+  name: api
+  root: app                      # the app's own code: only files under it are measured
+  runtime: python
+  start: python -m uvicorn app.main:app --port ${PORT} --workers 1
+  routes: [/api]
+  # env: { RELICDIG_COVERAGE_CONCURRENCY: gevent }   # gevent or eventlet apps only
+```
+
+- **coverage.py 7.4 or later** must be installed in the Python environment the start command uses (`pip install "coverage>=7.4"`). Without it the backend stops at start-up with one line that names that Python and the `pip` command to run, and `relicdig run` exits with code 3.
+- **The start command** runs through the shell from the source's folder, with `${PORT}` filled in. The server must listen on `127.0.0.1:${PORT}`. RelicDig puts its MIT agent in front of any `PYTHONPATH` you set, so don't start Python with `-I` or `-E`, which ignore `PYTHONPATH`. Unless you set `PYTHONUNBUFFERED`, it is set to `1`, so a crash's last log lines are not lost in a buffer.
+- **One process.** RelicDig measures the process that imports code from `root`. Run one worker and no reloader: `uvicorn --workers 1` without `--reload`, `gunicorn -w 1`, `flask run --no-reload`, `manage.py runserver --noreload`. A second worker is not measured, and the requests it serves are lost from the report.
+- **Concurrency.** Threads and asyncio need nothing. gevent and eventlet apps set `RELICDIG_COVERAGE_CONCURRENCY` in the backend's `env` (comma-separated); it becomes coverage.py's `concurrency` option.
+- **Lines** come from coverage.py: a line that ran is hit, a statement that didn't run is missed, and module-level code (imports, class bodies, decorators, route registration) is neutral. A `def` line is hit when its function ran. A lambda that shares its line with other code counts as run when that line ran, because line coverage can't tell the two apart.
+- Your own coverage settings (`.coveragerc`, `setup.cfg`, `pyproject.toml`) are not read.
 
 ## AI-suggested tests
 
@@ -200,4 +247,4 @@ relicdig.yaml has 3 problems:
       fix: put it in an environment variable and write `${MY_TOKEN}` here
 ```
 
-Checks include: every role points at an existing source and root; exactly one of `entry`/`start` per Node backend and `start` for Python; routes don't overlap or use `/__relicdig/`; proxy mode has `upstream`; serve mode has an index file; no typed-in tokens (`ghp_`, `glpat-`, JWTs, long base64); every `${VAR}` is set.
+Checks include: every role points at an existing source and root; exactly one of `entry`/`start` per Node backend and `start` for Python; routes don't overlap or use `/__relicdig/`; proxy mode has `upstream`; serve mode has an index file; no typed-in tokens (`ghp_`, `glpat-`, JWTs, long base64); every `${VAR}` is set; Git sources name a repository in the provider's shape, and `host` only for GitHub and GitLab. Roots, entries and index files inside a Git source are checked once it is fetched, against the commit that was checked out.

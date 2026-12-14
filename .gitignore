@@ -14,3 +14,6 @@ _site/
 **/bin/
 **/obj/
 **/TestResults/
+# Python bytecode and the example's virtual environment (examples/shop-python)
+**/__pycache__/
+**/.venv/
