@@ -241,7 +241,7 @@ RelicDig v1 is being built in [ten milestones](docs/status.md). M0 to M3 are don
 | Area | Works today | Planned |
 | --- | --- | --- |
 | Test runner | Playwright (JavaScript, TypeScript); Playwright for .NET on NUnit, MSTest or xUnit (C#, `dotnet test`) | |
-| Backend | Node.js: JavaScript and TypeScript through `tsx`. .NET: C#, such as ASP.NET Core | Python (M5) |
+| Backend | Node.js: JavaScript and TypeScript through `tsx`. .NET: C#, such as ASP.NET Core. Python, such as FastAPI, through coverage.py | |
 | Frontend | Static frontends served by RelicDig (`serve` mode) | Dev servers in proxy mode, source maps, CSP, HMR (M4) |
 | Reports | HTML, `results.json`, LCOV, Cobertura, Markdown, AI-suggested tests | `impact` and PR comments (M8) |
 | Sources | Local folders | Cloud Git (M6) |
@@ -251,7 +251,7 @@ RelicDig v1 is being built in [ten milestones](docs/status.md). M0 to M3 are don
 
 ## Install
 
-RelicDig is one self-contained executable written in Rust. Installing it needs no Rust, Node or Python; your suite still needs whatever it needs (for Playwright, Node and its browsers; for a .NET backend or C# tests, the .NET SDK).
+RelicDig is one self-contained executable written in Rust. Installing it needs no Rust, Node or Python; your suite still needs whatever it needs (for Playwright, Node and its browsers; for a .NET backend or C# tests, the .NET SDK; for a Python backend, `coverage>=7.4` in its environment).
 
 **Linux and macOS**
 
@@ -295,7 +295,7 @@ No. RelicDig starts your backend under its coverage collector and puts a gateway
 
 ### Which languages and frameworks are supported?
 
-Today: Playwright suites in JavaScript, TypeScript or C# (Playwright for .NET on NUnit, MSTest or xUnit); Node.js backends in JavaScript or TypeScript run through `tsx`; .NET backends in C#, such as ASP.NET Core; static frontends served by RelicDig. The scanner also reads Python. Python backends and dev-server frontends are next on the [milestone plan](docs/status.md).
+Today: Playwright suites in JavaScript, TypeScript or C# (Playwright for .NET on NUnit, MSTest or xUnit); Node.js backends in JavaScript or TypeScript run through `tsx`; .NET backends in C#, such as ASP.NET Core; Python backends, such as FastAPI, measured with coverage.py; static frontends served by RelicDig. Dev-server frontends are next on the [milestone plan](docs/status.md).
 
 ### Does RelicDig support C# and ASP.NET Core?
 

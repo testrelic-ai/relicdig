@@ -96,7 +96,7 @@ backend:
   - name: api
     source: api
     root: src
-    runtime: python              # node | dotnet | python (python arrives in M5)
+    runtime: python              # node | dotnet | python
     start: uvicorn app.main:app --port ${PORT} --workers 1
     routes: [/api, /auth]
     env: { DATABASE_URL: "${API_DB_URL}" }
@@ -129,10 +129,10 @@ thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 | `frontend.sourcemaps` | bool | true | Map generated JS back to `root` |
 | `backend` | object or list | | One entry per backend process |
 | `backend[].name` | string | `backend` | Used in logs and reports |
-| `backend[].runtime` | `node` \| `dotnet` \| `python` | required | `python` arrives in M5 |
+| `backend[].runtime` | `node` \| `dotnet` \| `python` | required | Python: see [Python backends](#python-backends) |
 | `backend[].entry` | path | | Node: started as `node --inspect-brk=... <entry>` (relative to the source). A TypeScript entry works with a loader, e.g. `env: { NODE_OPTIONS: "--import tsx" }`: coverage maps back to the `.ts` files through the loader's inline source maps. .NET (required): the app's `.csproj`, built with probes into `.relicdig/dotnet/<name>/` and started as `dotnet <app>.dll` from the project's folder |
-| `backend[].ready_timeout_s` | int | 30 | Longest wait for the backend's inspector and port (raise it for servers that migrate a database at start-up) |
-| `backend[].start` | command | | Any start command; Node uses the bootloader. Not for .NET, which RelicDig builds and starts itself |
+| `backend[].ready_timeout_s` | int | 30 | Longest wait for the backend's inspector (Node) or agent (Python) and its port (raise it for servers that migrate a database at start-up) |
+| `backend[].start` | command | | Any start command, run by the shell from the source's folder; Node uses the bootloader. Required for Python ([below](#python-backends)). Not for .NET, which RelicDig builds and starts itself |
 | `backend[].port` | int | allocated | Exposed as `${PORT}` |
 | `backend[].routes` | list | `[/api]` | Path prefixes forwarded to this backend, matched on whole segments (`/api` never matches `/api.js`) |
 | `backend[].env` | map | | Extra env vars; `${RD_WORKER}` is the worker index |
@@ -151,6 +151,27 @@ thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 | `ai.max_suggestions` / `ai.timeout` | int / duration | 10 / `120s` | Most suggestions kept; longest wait for the model to answer or send the next part |
 
 Defaults always exclude `node_modules`, `dist`, `build`, `.next`, `coverage`, `*.min.js`, `*.d.ts`, test files (`*.spec.*`, `*.test.*`, `__tests__`), C# in `bin/` and `obj/`, generated C# (`*.Designer.cs`, `*.g.cs`), `.gitignore`d files and the e2e root.
+
+## Python backends
+
+`runtime: python` measures a Python backend per test with coverage.py ([decision 0012](decisions/0012-python-backends.md)). The app needs no change.
+
+```yaml
+backend:
+  name: api
+  root: app                      # the app's own code: only files under it are measured
+  runtime: python
+  start: python -m uvicorn app.main:app --port ${PORT} --workers 1
+  routes: [/api]
+  # env: { RELICDIG_COVERAGE_CONCURRENCY: gevent }   # gevent or eventlet apps only
+```
+
+- **coverage.py 7.4 or later** must be installed in the Python environment the start command uses (`pip install "coverage>=7.4"`). Without it the backend stops at start-up with one line that names that Python and the `pip` command to run, and `relicdig run` exits with code 3.
+- **The start command** runs through the shell from the source's folder, with `${PORT}` filled in. The server must listen on `127.0.0.1:${PORT}`. RelicDig puts its MIT agent in front of any `PYTHONPATH` you set, so don't start Python with `-I` or `-E`, which ignore `PYTHONPATH`. Unless you set `PYTHONUNBUFFERED`, it is set to `1`, so a crash's last log lines are not lost in a buffer.
+- **One process.** RelicDig measures the process that imports code from `root`. Run one worker and no reloader: `uvicorn --workers 1` without `--reload`, `gunicorn -w 1`, `flask run --no-reload`, `manage.py runserver --noreload`. A second worker is not measured, and the requests it serves are lost from the report.
+- **Concurrency.** Threads and asyncio need nothing. gevent and eventlet apps set `RELICDIG_COVERAGE_CONCURRENCY` in the backend's `env` (comma-separated); it becomes coverage.py's `concurrency` option.
+- **Lines** come from coverage.py: a line that ran is hit, a statement that didn't run is missed, and module-level code (imports, class bodies, decorators, route registration) is neutral. A `def` line is hit when its function ran. A lambda that shares its line with other code counts as run when that line ran, because line coverage can't tell the two apart.
+- Your own coverage settings (`.coveragerc`, `setup.cfg`, `pyproject.toml`) are not read.
 
 ## AI-suggested tests
 
