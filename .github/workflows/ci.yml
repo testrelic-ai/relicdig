@@ -63,6 +63,9 @@ jobs:
       - name: install the Vite example (proxy mode, TypeScript backend under tsx)
         working-directory: examples/shop-vite
         run: npm ci && cd tests && npm ci
+      - name: install the fixture-mode suite (@relicdig/playwright from agents/playwright)
+        working-directory: examples/shop-node/tests-fixture
+        run: npm ci
       - name: golden results and crash recovery
         env:
           RELICDIG_E2E: "1"

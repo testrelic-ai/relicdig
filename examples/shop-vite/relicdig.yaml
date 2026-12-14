@@ -7,7 +7,7 @@ frontend:
   root: frontend/src
   mode: proxy
   proxy:
-    start: npx vite frontend --port ${PORT} --strictPort
+    start: npx vite frontend --port ${PORT} --strictPort --bypass-lock
     upstream: http://127.0.0.1:${PORT}
 backend:
   name: api

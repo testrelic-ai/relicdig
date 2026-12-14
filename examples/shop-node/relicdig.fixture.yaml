@@ -1,0 +1,10 @@
+# Fixture mode (milestone M7): the same five tests, importing `test` from
+# @relicdig/playwright, run in one Playwright process per stack.
+#   (cd tests-fixture && npm install) && relicdig -c relicdig.fixture.yaml run
+version: 1
+project: shop-node
+frontend: { root: frontend/src }
+backend:  { name: api, root: backend/src, runtime: node, entry: backend/src/server.js, routes: [/api] }
+e2e:      { root: tests-fixture }
+run:      { mode: fixture }
+report:   { out: .relicdig-fixture }
