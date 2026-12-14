@@ -55,15 +55,22 @@ code, pre { font-family: var(--mono); }
 
 /* Green bands: the top of the page and the end */
 .green { background: var(--green-900); color: #FFFFFF; }
-.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding-block: 24px; }
-.brand { display: flex; align-items: center; gap: 10px; color: #FFFFFF; font-weight: 800; font-size: 19px; letter-spacing: -0.02em; }
+/* Header: the mark, the section links and GitHub in one row; on phones the mark and
+   GitHub share the first row and the links sit evenly spaced below a thin line. */
+.top { display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "brand nav gh"; align-items: center; column-gap: 26px; padding-block: 24px; }
+.brand { grid-area: brand; display: flex; align-items: center; gap: 10px; color: #FFFFFF; font-weight: 800; font-size: 19px; letter-spacing: -0.02em; }
 .brand:hover { color: #FFFFFF; }
-.nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 26px; font-size: 14px; font-weight: 500; }
+.nav { grid-area: nav; justify-self: end; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 26px; font-size: 14px; font-weight: 500; }
 .nav a { color: var(--on-green); }
 .nav a:hover { color: #FFFFFF; }
-.nav a.btn-gh { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 9px 16px; background: var(--mint); color: var(--green-900); border-radius: 999px; font-weight: 700; }
-.nav a.btn-gh:hover { background: var(--mint-hover); }
+.top a.btn-gh { grid-area: gh; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 9px 16px; background: var(--mint); color: var(--green-900); border-radius: 999px; font-size: 14px; font-weight: 700; }
+.top a.btn-gh:hover { background: var(--mint-hover); }
 .btn-gh svg { width: 16px; height: 16px; fill: currentColor; flex: none; }
+@media (max-width: 720px) {
+  .top { grid-template-columns: 1fr auto; grid-template-areas: "brand gh" "nav nav"; row-gap: 12px; padding-block: 16px 4px; }
+  .nav { justify-self: stretch; justify-content: space-between; gap: 0 12px; border-top: 1px solid var(--green-line); }
+  .nav a { display: inline-flex; align-items: center; min-height: 44px; }
+}
 
 /* Hero */
 /* One centred column: eyebrow, headline, lede, then the install command and the two buttons. */
