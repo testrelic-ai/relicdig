@@ -5,10 +5,12 @@
 //! the units the report counts, each with an ID that survives unrelated edits.
 //!
 //! Block kinds are functions, methods, callbacks and branches (if/else,
-//! switch cases, catch clauses; Python if/elif/else, except and match cases).
+//! switch cases, catch clauses; Python if/elif/else, except and match cases;
+//! C# if/else, switch sections and catch clauses).
 //! Branch blocks are only created inside function-like blocks: module-level
 //! code runs once at start-up and is neutral (see docs/decisions/0003).
 
+mod cs;
 pub mod discover;
 mod js;
 mod lines;
@@ -22,12 +24,12 @@ use std::path::Path;
 use rd_model::{BlockKind, FileRecord, Tier};
 use serde::{Deserialize, Serialize};
 
-pub use discover::{DiscoveredTest, discover_tests};
+pub use discover::{DiscoveredTest, discover_csharp_tests, discover_tests};
 pub use lines::LineInfo;
 pub use walk::{ScanOptions, ScanOutput, scan_dir};
 
 /// Bumped whenever block extraction changes, to invalidate scan caches.
-pub const SCANNER_VERSION: u32 = 1;
+pub const SCANNER_VERSION: u32 = 2;
 
 #[derive(thiserror::Error, Debug)]
 pub enum ScanError {
@@ -51,11 +53,12 @@ pub enum Lang {
     TypeScript,
     Tsx,
     Python,
+    CSharp,
 }
 
 impl Lang {
     /// `.js .jsx .mjs .cjs` → JavaScript (the grammar includes JSX), `.ts .mts .cts` →
-    /// TypeScript, `.tsx` → TSX, `.py` → Python. `.d.ts` files are not code.
+    /// TypeScript, `.tsx` → TSX, `.py` → Python, `.cs` → C#. `.d.ts` files are not code.
     pub fn from_path(path: &Path) -> Option<Lang> {
         let name = path.file_name()?.to_str()?.to_ascii_lowercase();
         if name.ends_with(".d.ts") || name.ends_with(".d.mts") || name.ends_with(".d.cts") {
@@ -66,6 +69,7 @@ impl Lang {
             "ts" | "mts" | "cts" => Some(Lang::TypeScript),
             "tsx" => Some(Lang::Tsx),
             "py" => Some(Lang::Python),
+            "cs" => Some(Lang::CSharp),
             _ => None,
         }
     }
@@ -76,11 +80,12 @@ impl Lang {
             Lang::TypeScript => "typescript",
             Lang::Tsx => "tsx",
             Lang::Python => "python",
+            Lang::CSharp => "csharp",
         }
     }
 
     pub fn is_js_family(self) -> bool {
-        !matches!(self, Lang::Python)
+        matches!(self, Lang::JavaScript | Lang::TypeScript | Lang::Tsx)
     }
 
     fn grammar(self) -> tree_sitter::Language {
@@ -89,11 +94,28 @@ impl Lang {
             Lang::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
             Lang::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             Lang::Python => tree_sitter_python::LANGUAGE.into(),
+            Lang::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
         }
     }
 }
 
-/// Where the frontend counter call goes.
+/// How a C# expression body (`=> expr`) becomes a block body that holds the probe call.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BodyForm {
+    /// `{ probe; return expr; }`: methods, operators and `get` accessors that return a value.
+    Return,
+    /// `{ probe; expr; }`: void members, constructors, setters and `throw` expressions.
+    Statement,
+    /// `{ get { probe; return expr; } }`: expression-bodied properties and indexers.
+    Getter,
+    /// A lambda. Whether it returns a value is not in the syntax, so `Return`
+    /// is tried first and the C# compiler's errors decide (docs/decisions/0010).
+    Lambda,
+}
+
+/// Where the counter call goes: the frontend's `__rd(f,b)`, or the probe call
+/// in the instrumented copy of a .NET backend.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "at", rename_all = "snake_case")]
 pub enum Counter {
@@ -103,6 +125,16 @@ pub enum Counter {
     Wrap { start: usize, end: usize },
     /// Expression-bodied arrow: insert `(__rd(f,b),` at `start` and `)` at `end`.
     Expr { start: usize, end: usize },
+    /// C# expression body: `head_start..head_end` (a member's `=>`, or nothing
+    /// for a lambda) becomes the opening of a block body and
+    /// `tail_start..tail_end` (the member's `;`, or nothing) its closing.
+    Body {
+        head_start: usize,
+        head_end: usize,
+        tail_start: usize,
+        tail_end: usize,
+        form: BodyForm,
+    },
     /// Not instrumented (Python, which is measured by coverage.py).
     None,
 }
@@ -274,10 +306,12 @@ pub fn scan_source(
     let src = text.as_bytes();
     let mut col = Collector::new(src);
     let mut comments = Vec::new();
-    if lang.is_js_family() {
-        js::collect(tree.root_node(), &mut col, &mut comments);
-    } else {
-        py::collect(tree.root_node(), &mut col, &mut comments);
+    match lang {
+        Lang::JavaScript | Lang::TypeScript | Lang::Tsx => {
+            js::collect(tree.root_node(), &mut col, &mut comments);
+        }
+        Lang::Python => py::collect(tree.root_node(), &mut col, &mut comments),
+        Lang::CSharp => cs::collect(tree.root_node(), &mut col, &mut comments),
     }
     comments.sort_unstable();
 

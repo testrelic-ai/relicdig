@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 TestRelic AI and RelicDig contributors
 
-//! Test runner adapters. v1 ships Playwright; Cypress and WebdriverIO plug in
-//! behind the same trait later.
+//! Test runner adapters. v1 ships Playwright and `dotnet test`; Cypress and
+//! WebdriverIO plug in behind the same trait later.
 
+pub mod dotnet;
 pub mod playwright;
 
 use std::path::Path;
@@ -13,6 +14,7 @@ use async_trait::async_trait;
 use rd_model::TestStatus;
 use serde::{Deserialize, Serialize};
 
+pub use dotnet::DotnetTest;
 pub use playwright::Playwright;
 
 #[derive(thiserror::Error, Debug)]
@@ -49,6 +51,10 @@ pub struct Outcome {
 
 #[async_trait]
 pub trait Runner: Send + Sync {
+    /// The runner's name for the report, e.g. `playwright`.
+    fn name(&self) -> &'static str;
+    /// The runner's version, once [`Runner::list`] has run.
+    fn version(&self) -> Option<String>;
     /// Every test, in the runner's order.
     async fn list(&self, log: &Path) -> Result<Vec<TestCase>>;
     /// Run exactly one test against `base_url`.

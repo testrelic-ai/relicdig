@@ -14,6 +14,14 @@ const AGENTS: &[(&str, &str)] = &[
         "node/boot.cjs",
         include_str!("../../../agents/node/boot.cjs"),
     ),
+    (
+        "dotnet/RelicDigProbe.cs",
+        include_str!("../../../agents/dotnet/RelicDigProbe.cs"),
+    ),
+    (
+        "dotnet/RelicDig.targets",
+        include_str!("../../../agents/dotnet/RelicDig.targets"),
+    ),
     ("LICENSE-MIT", include_str!("../../../agents/LICENSE-MIT")),
 ];
 

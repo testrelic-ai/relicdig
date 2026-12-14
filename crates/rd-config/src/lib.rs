@@ -972,10 +972,45 @@ fn validate(
                     push(&bp, "Python backends need `start`".into(), "add `start: <command>`, e.g. `uvicorn app.main:app --port ${PORT} --workers 1`".into());
                 }
             }
+            Runtime::Dotnet => {
+                if b.start.is_some() {
+                    push(
+                        &format!("{bp}.start"),
+                        "a .NET backend is built and started by RelicDig, so it takes no `start`"
+                            .into(),
+                        "remove `start` and name the project: `entry: src/Shop.Api/Shop.Api.csproj`"
+                            .into(),
+                    );
+                }
+                if b.docker.is_some() {
+                    if b.entry.is_some() {
+                        push(
+                            &bp,
+                            "a backend has either `docker` or `entry`, never both".into(),
+                            "remove `entry`, or remove `docker`".into(),
+                        );
+                    }
+                } else {
+                    match &b.entry {
+                        None => push(
+                            &bp,
+                            ".NET backends need `entry`, the project to build and start".into(),
+                            "add `entry: src/Shop.Api/Shop.Api.csproj`".into(),
+                        ),
+                        Some(e) if !e.to_ascii_lowercase().ends_with(".csproj") => push(
+                            &format!("{bp}.entry"),
+                            format!("`{e}` is not a C# project file"),
+                            "name the app's `.csproj`, e.g. `entry: src/Shop.Api/Shop.Api.csproj`"
+                                .into(),
+                        ),
+                        Some(_) => {}
+                    }
+                }
+            }
             other => push(
                 &format!("{bp}.runtime"),
                 format!("the `{}` runtime is not supported in v1", other.as_str()),
-                "use `node` or `python`".into(),
+                "use `node`, `python` or `dotnet`".into(),
             ),
         }
         let routes: Vec<String> = b
@@ -1054,21 +1089,42 @@ fn validate(
     let e2e = match &raw.e2e {
         Some(e) => {
             let source = resolve_source("e2e", &e.source, &mut push);
-            if e.runner != RunnerKind::Playwright {
-                push(
+            match e.runner {
+                RunnerKind::Playwright => {}
+                RunnerKind::Dotnet => {
+                    if e.command.is_some() {
+                        push(
+                            "e2e.command",
+                            "the `dotnet` runner runs `dotnet test` itself, one test at a time"
+                                .into(),
+                            "remove `command`; name the test project with `project: Shop.E2E.csproj` if the folder has several".into(),
+                        );
+                    }
+                    if let Some(p) = &e.project {
+                        if !p.to_ascii_lowercase().ends_with(".csproj") {
+                            push(
+                                "e2e.project",
+                                format!("`{p}` is not a C# project file"),
+                                "with `runner: dotnet`, `project` names the test project, e.g. `project: Shop.E2E.csproj`".into(),
+                            );
+                        }
+                    }
+                }
+                RunnerKind::Cypress | RunnerKind::Webdriverio => push(
                     "e2e.runner",
-                    "only the `playwright` runner is supported in v1".into(),
+                    "only the `playwright` and `dotnet` runners are supported in v1".into(),
                     "set `runner: playwright` (Cypress and WebdriverIO arrive later)".into(),
-                );
+                ),
             }
+            let default_command = match e.runner {
+                RunnerKind::Dotnet => "dotnet test",
+                _ => "npx playwright test",
+            };
             Some(E2e {
                 source,
                 root: e.root.clone(),
                 runner: e.runner,
-                command: e
-                    .command
-                    .clone()
-                    .unwrap_or_else(|| "npx playwright test".into()),
+                command: e.command.clone().unwrap_or_else(|| default_command.into()),
                 install: e.install.clone(),
                 project: e.project.clone(),
                 base_url_env: e

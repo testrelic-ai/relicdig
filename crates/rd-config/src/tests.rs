@@ -273,6 +273,7 @@ fn starter_configs_load() {
         start: None,
         routes: vec!["/api".into()],
         e2e_root: "tests".into(),
+        runner: RunnerKind::Playwright,
     };
     let y = load_text(
         dir.path(),
@@ -294,6 +295,36 @@ fn starter_configs_load() {
     .unwrap();
     assert_eq!(comparable(y.clone()), comparable(j));
     assert_eq!(comparable(y), comparable(t));
+
+    // A .NET backend with C# tests.
+    std::fs::write(dir.path().join("backend/Shop.Api.csproj"), "<Project/>").unwrap();
+    let spec = starter::StarterSpec {
+        backend_root: Some("backend".into()),
+        runtime: Runtime::Dotnet,
+        entry: Some("backend/Shop.Api.csproj".into()),
+        runner: RunnerKind::Dotnet,
+        ..spec
+    };
+    let mut loaded = Vec::new();
+    for (name, fmt) in [
+        ("relicdig.yaml", Format::Yaml),
+        ("relicdig.json", Format::Json),
+        ("relicdig.txt", Format::Txt),
+    ] {
+        let c = load_text(dir.path(), name, &starter::render(&spec, fmt)).unwrap();
+        assert_eq!(c.e2e.runner, RunnerKind::Dotnet);
+        assert_eq!(c.backends[0].runtime, Runtime::Dotnet);
+        assert_eq!(
+            c.backends[0].env,
+            vec![(
+                "ASPNETCORE_ENVIRONMENT".to_string(),
+                "Development".to_string()
+            )]
+        );
+        loaded.push(comparable(c));
+    }
+    assert_eq!(loaded[0], loaded[1]);
+    assert_eq!(loaded[0], loaded[2]);
 }
 
 #[test]
@@ -399,4 +430,43 @@ fn durations_parse() {
     assert_eq!(parse_duration_s("soon"), None);
     assert_eq!(parse_duration_s("5x"), None);
     assert_eq!(parse_duration_s("m"), None);
+}
+
+#[test]
+fn dotnet_backend_and_runner_load() {
+    let dir = project();
+    std::fs::write(dir.path().join("backend/Shop.Api.csproj"), "<Project/>").unwrap();
+    let text = "version: 1
+backend: { name: api, root: backend, runtime: dotnet, entry: backend/Shop.Api.csproj, routes: [/api] }
+e2e: { root: tests, runner: dotnet, project: Shop.E2E.csproj }
+";
+    let c = load_text(dir.path(), "relicdig.yaml", text).unwrap();
+    assert_eq!(c.backends[0].runtime, Runtime::Dotnet);
+    assert_eq!(
+        c.backends[0].entry.as_deref(),
+        Some("backend/Shop.Api.csproj")
+    );
+    assert_eq!(c.e2e.runner, RunnerKind::Dotnet);
+    assert_eq!(c.e2e.command, "dotnet test");
+    assert_eq!(c.e2e.project.as_deref(), Some("Shop.E2E.csproj"));
+}
+
+#[test]
+fn dotnet_errors_name_the_fix() {
+    let dir = project();
+    let text = "version: 1
+backend:
+  - name: a
+    root: backend
+    runtime: dotnet
+    start: dotnet run
+    routes: [/a]
+  - name: b
+    root: backend
+    runtime: dotnet
+    entry: backend/Program.cs
+    routes: [/b]
+e2e: { root: tests, runner: dotnet, command: dotnet test --no-build, project: tests.sln }
+";
+    insta::assert_snapshot!(problems(dir.path(), "relicdig.yaml", text));
 }

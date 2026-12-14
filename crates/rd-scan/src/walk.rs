@@ -24,6 +24,12 @@ pub const DEFAULT_EXCLUDES: &[&str] = &[
     "**/*.test.*",
     "**/__tests__/**",
     "**/.relicdig/**",
+    // .NET build output and generated C#.
+    "**/bin/**/*.cs",
+    "**/obj/**/*.cs",
+    "**/*.Designer.cs",
+    "**/*.g.cs",
+    "**/*.g.i.cs",
 ];
 
 /// Folder names never descended into below the root.

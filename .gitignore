@@ -10,3 +10,7 @@
 *.snap.new
 /THIRD_PARTY_LICENSES.html
 _site/
+# .NET build output (examples/shop-dotnet)
+**/bin/
+**/obj/
+**/TestResults/

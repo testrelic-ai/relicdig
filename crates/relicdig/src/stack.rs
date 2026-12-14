@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use rd_collect::{CollectError, Collector, Launch, NodeCollector, RawBackendCoverage, StackCtx};
+use rd_collect::{
+    CollectError, Collector, DotnetApp, DotnetCollector, Launch, NodeCollector, RawBackendCoverage,
+    StackCtx,
+};
 use rd_config::{FrontendMode, Runtime};
 use rd_gateway::{BackendRoute, Gateway, GatewayConfig, ServeConfig};
 
@@ -18,6 +21,7 @@ use crate::project::Project;
 
 pub struct BackendInstance {
     pub name: String,
+    pub runtime: Runtime,
     pub collector: Box<dyn Collector>,
     pub ctx: StackCtx,
     pub crashes: u32,
@@ -71,6 +75,7 @@ impl Stack {
         logs: &Path,
         agents_dir: &Path,
         nonce: &str,
+        dotnet: &[DotnetApp],
     ) -> Result<Stack> {
         let cfg = &project.cfg;
         let mut backends = Vec::new();
@@ -81,17 +86,27 @@ impl Stack {
                 None => rd_collect::free_port().context("no free port for the backend")?,
             };
             let source_dir = project.source_dir(&b.source)?.to_path_buf();
-            let launch = match (&b.entry, &b.start) {
-                (Some(entry), _) => Launch::Entry(rd_config::normalize(&source_dir.join(entry))),
-                (None, Some(cmd)) => {
-                    Launch::Start(rd_config::fill_runtime(cmd, Some(port), worker))
-                }
-                (None, None) => {
-                    return Err(fail(
-                        Code::Usage,
-                        format!("backend `{}` has no entry or start", b.name),
-                    ));
-                }
+            let mut collector: Box<dyn Collector> = if b.runtime == Runtime::Dotnet {
+                let app = dotnet.iter().find(|a| a.name == b.name).ok_or_else(|| {
+                    fail(Code::Usage, format!("backend `{}` was not built", b.name))
+                })?;
+                Box::new(DotnetCollector::new(app.clone()))
+            } else {
+                let launch = match (&b.entry, &b.start) {
+                    (Some(entry), _) => {
+                        Launch::Entry(rd_config::normalize(&source_dir.join(entry)))
+                    }
+                    (None, Some(cmd)) => {
+                        Launch::Start(rd_config::fill_runtime(cmd, Some(port), worker))
+                    }
+                    (None, None) => {
+                        return Err(fail(
+                            Code::Usage,
+                            format!("backend `{}` has no entry or start", b.name),
+                        ));
+                    }
+                };
+                Box::new(NodeCollector::new(launch))
             };
             let ctx = StackCtx {
                 name: b.name.clone(),
@@ -108,7 +123,6 @@ impl Stack {
                 agents_dir: agents_dir.to_path_buf(),
                 ready_timeout: Duration::from_secs(b.ready_timeout_s),
             };
-            let mut collector: Box<dyn Collector> = Box::new(NodeCollector::new(launch));
             collector.start(&ctx).await.map_err(|e| {
                 let code = collect_error_code(&e);
                 fail(code, format!("backend `{}` did not start: {e}", b.name))
@@ -120,6 +134,7 @@ impl Stack {
             });
             backends.push(BackendInstance {
                 name: b.name.clone(),
+                runtime: b.runtime,
                 collector,
                 ctx,
                 crashes: 0,

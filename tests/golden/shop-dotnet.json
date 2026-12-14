@@ -1,0 +1,594 @@
+{
+  "files": [
+    {
+      "id": "f_63b503f77321",
+      "tier": "frontend",
+      "path": "frontend/src/app.js",
+      "blocks": 10,
+      "code_lines": [
+        11,
+        12,
+        13,
+        16,
+        17,
+        18,
+        19,
+        20,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        32,
+        33,
+        34,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        44,
+        45,
+        46,
+        47,
+        48,
+        50,
+        51,
+        53,
+        54,
+        55,
+        57,
+        58
+      ]
+    },
+    {
+      "id": "f_f6203e9dc2de",
+      "tier": "backend",
+      "path": "backend/Coupons.cs",
+      "blocks": 4,
+      "code_lines": [
+        17,
+        19,
+        21,
+        23,
+        25,
+        27,
+        29,
+        31,
+        32
+      ]
+    },
+    {
+      "id": "f_c49fdee376f4",
+      "tier": "backend",
+      "path": "backend/Orders.cs",
+      "blocks": 9,
+      "code_lines": [
+        20,
+        22,
+        23,
+        26,
+        28,
+        30,
+        32,
+        35,
+        37,
+        39,
+        41,
+        42,
+        44,
+        46,
+        47,
+        49,
+        50,
+        53,
+        55,
+        57,
+        60,
+        62,
+        63,
+        65,
+        67,
+        69,
+        71,
+        73,
+        75,
+        76
+      ]
+    },
+    {
+      "id": "f_16a11265dad7",
+      "tier": "backend",
+      "path": "backend/Program.cs",
+      "blocks": 3,
+      "code_lines": [
+        12,
+        13,
+        15,
+        16,
+        18,
+        19
+      ]
+    }
+  ],
+  "tests": [
+    {
+      "title": "CheckoutTests › declined card shows error",
+      "id": "t_9576fc0df6c6",
+      "status": "failed",
+      "frontend_blocks": 3,
+      "backend_blocks": 4,
+      "requests": [
+        "POST /api/checkout 402"
+      ],
+      "files": {
+        "backend/Orders.cs": {
+          "blocks": [
+            "Orders.ChargeCard(string, decimal)",
+            "Orders.Checkout(string?, decimal)",
+            "if (!charge.Ok)"
+          ],
+          "lines_hit": [
+            20,
+            22,
+            23,
+            35,
+            37,
+            41,
+            42,
+            44,
+            46,
+            47,
+            49,
+            50,
+            57
+          ],
+          "lines_miss": [
+            26,
+            28,
+            30,
+            32,
+            39,
+            53,
+            55,
+            60,
+            62,
+            63,
+            65,
+            67,
+            69,
+            71,
+            73,
+            75,
+            76
+          ]
+        },
+        "backend/Program.cs": {
+          "blocks": [
+            "app.MapPost '/api/checkout' callback"
+          ],
+          "lines_hit": [
+            15,
+            16
+          ],
+          "lines_miss": [
+            12,
+            13,
+            18,
+            19
+          ]
+        },
+        "frontend/src/app.js": {
+          "blocks": [
+            "render()",
+            "payForm.addEventListener 'submit' callback",
+            "if (!res.ok)"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            37,
+            38,
+            39,
+            40,
+            44,
+            45,
+            46,
+            47,
+            48,
+            50,
+            51,
+            53,
+            54,
+            57
+          ],
+          "lines_miss": [
+            16,
+            17,
+            18,
+            19,
+            20,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            32,
+            33,
+            34,
+            41,
+            42,
+            55,
+            58
+          ]
+        }
+      }
+    },
+    {
+      "title": "CheckoutTests › empty card number blocked",
+      "id": "t_7ec0573f2996",
+      "status": "passed",
+      "frontend_blocks": 3,
+      "backend_blocks": 0,
+      "requests": [],
+      "files": {
+        "frontend/src/app.js": {
+          "blocks": [
+            "render()",
+            "payForm.addEventListener 'submit' callback",
+            "if (!number)"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            44,
+            45,
+            46,
+            47,
+            48,
+            50,
+            51,
+            54,
+            57
+          ],
+          "lines_miss": [
+            16,
+            17,
+            18,
+            19,
+            20,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            32,
+            33,
+            34,
+            53,
+            55,
+            58
+          ]
+        }
+      }
+    },
+    {
+      "title": "CheckoutTests › guest pays with card",
+      "id": "t_24a124729716",
+      "status": "passed",
+      "frontend_blocks": 3,
+      "backend_blocks": 5,
+      "requests": [
+        "POST /api/checkout 201"
+      ],
+      "files": {
+        "backend/Orders.cs": {
+          "blocks": [
+            "Orders.ChargeCard(string, decimal)",
+            "Orders.SendReceipt(Order)",
+            "Orders.Checkout(string?, decimal)",
+            ".ContinueWith callback"
+          ],
+          "lines_hit": [
+            20,
+            22,
+            23,
+            26,
+            28,
+            30,
+            32,
+            35,
+            37,
+            41,
+            42,
+            46,
+            47,
+            49,
+            50,
+            53,
+            55,
+            57
+          ],
+          "lines_miss": [
+            39,
+            44,
+            60,
+            62,
+            63,
+            65,
+            67,
+            69,
+            71,
+            73,
+            75,
+            76
+          ]
+        },
+        "backend/Program.cs": {
+          "blocks": [
+            "app.MapPost '/api/checkout' callback"
+          ],
+          "lines_hit": [
+            15,
+            16
+          ],
+          "lines_miss": [
+            12,
+            13,
+            18,
+            19
+          ]
+        },
+        "frontend/src/app.js": {
+          "blocks": [
+            "render()",
+            "payForm.addEventListener 'submit' callback",
+            "else of if (!res.ok)"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            37,
+            38,
+            39,
+            40,
+            44,
+            45,
+            46,
+            47,
+            48,
+            50,
+            51,
+            54,
+            55,
+            57
+          ],
+          "lines_miss": [
+            16,
+            17,
+            18,
+            19,
+            20,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            32,
+            33,
+            34,
+            41,
+            42,
+            53,
+            58
+          ]
+        }
+      }
+    },
+    {
+      "title": "CouponTests › apply valid coupon",
+      "id": "t_a220d1ce48ea",
+      "status": "passed",
+      "frontend_blocks": 4,
+      "backend_blocks": 2,
+      "requests": [
+        "POST /api/coupons/apply 200"
+      ],
+      "files": {
+        "backend/Coupons.cs": {
+          "blocks": [
+            "Coupons.Apply(string?, decimal)"
+          ],
+          "lines_hit": [
+            17,
+            19,
+            23,
+            27,
+            31,
+            32
+          ],
+          "lines_miss": [
+            21,
+            25,
+            29
+          ]
+        },
+        "backend/Program.cs": {
+          "blocks": [
+            "app.MapPost '/api/coupons/apply' callback"
+          ],
+          "lines_hit": [
+            12,
+            13
+          ],
+          "lines_miss": [
+            15,
+            16,
+            18,
+            19
+          ]
+        },
+        "frontend/src/app.js": {
+          "blocks": [
+            "render()",
+            "applyCoupon()",
+            "else of if (!res.ok)",
+            "couponForm.addEventListener 'submit' callback"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            16,
+            17,
+            18,
+            19,
+            20,
+            22,
+            23,
+            25,
+            26,
+            27,
+            28,
+            32,
+            33,
+            34
+          ],
+          "lines_miss": [
+            24,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            44,
+            45,
+            46,
+            47,
+            48,
+            50,
+            51,
+            53,
+            54,
+            55,
+            57,
+            58
+          ]
+        }
+      }
+    },
+    {
+      "title": "CouponTests › reject expired coupon",
+      "id": "t_6f7da8edbd97",
+      "status": "passed",
+      "frontend_blocks": 4,
+      "backend_blocks": 3,
+      "requests": [
+        "POST /api/coupons/apply 400"
+      ],
+      "files": {
+        "backend/Coupons.cs": {
+          "blocks": [
+            "Coupons.Apply(string?, decimal)",
+            "if (coupon.Expires < DateOnly.FromDateT…)"
+          ],
+          "lines_hit": [
+            17,
+            19,
+            23,
+            25,
+            27,
+            31,
+            32
+          ],
+          "lines_miss": [
+            21,
+            29
+          ]
+        },
+        "backend/Program.cs": {
+          "blocks": [
+            "app.MapPost '/api/coupons/apply' callback"
+          ],
+          "lines_hit": [
+            12,
+            13
+          ],
+          "lines_miss": [
+            15,
+            16,
+            18,
+            19
+          ]
+        },
+        "frontend/src/app.js": {
+          "blocks": [
+            "render()",
+            "applyCoupon()",
+            "if (!res.ok)",
+            "couponForm.addEventListener 'submit' callback"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            16,
+            17,
+            18,
+            19,
+            20,
+            22,
+            23,
+            24,
+            25,
+            32,
+            33,
+            34
+          ],
+          "lines_miss": [
+            26,
+            27,
+            28,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            44,
+            45,
+            46,
+            47,
+            48,
+            50,
+            51,
+            53,
+            54,
+            55,
+            57,
+            58
+          ]
+        }
+      }
+    }
+  ]
+}

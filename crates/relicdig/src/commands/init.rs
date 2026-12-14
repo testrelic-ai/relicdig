@@ -39,6 +39,60 @@ fn has_ext(dir: &Path, ext: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// `.csproj` files in `dir` and one folder below it, sorted.
+fn csprojs(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut look = |d: &Path| {
+        if let Ok(rd) = std::fs::read_dir(d) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("csproj"))
+                {
+                    out.push(p);
+                }
+            }
+        }
+    };
+    look(dir);
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if e.path().is_dir()
+                && !matches!(name.as_ref(), "bin" | "obj" | "node_modules" | ".git")
+            {
+                look(&e.path());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn is_test_project(p: &Path) -> bool {
+    let name = p
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let text = std::fs::read_to_string(p).unwrap_or_default();
+    name.contains("test")
+        || text.contains("Microsoft.NET.Test.Sdk")
+        || text.contains("Microsoft.Playwright")
+}
+
+/// The app project in `dir`: an ASP.NET Core project first, never a test project.
+fn app_csproj(dir: &Path) -> Option<PathBuf> {
+    let apps: Vec<PathBuf> = csprojs(dir)
+        .into_iter()
+        .filter(|p| !is_test_project(p))
+        .collect();
+    apps.iter()
+        .find(|p| std::fs::read_to_string(p).is_ok_and(|t| t.contains("Microsoft.NET.Sdk.Web")))
+        .or_else(|| apps.first())
+        .cloned()
+}
+
 pub fn run(global: &Global, args: &InitArgs, out: &Out) -> Result<Code> {
     if args.from_git {
         return Err(not_yet("`init --from-git`", "M6 (cloud Git)"));
@@ -95,19 +149,43 @@ pub fn run(global: &Global, args: &InitArgs, out: &Out) -> Result<Code> {
             ],
         )
     });
-    let tests = args
+    // A .NET repository often keeps the app under src/<Name>/.
+    let be = be.or_else(|| {
+        let app = app_csproj(&cwd.join("src"))?;
+        Some(rel(&cwd, app.parent()?))
+    });
+    // A frontend guess that holds the backend is the backend's own folder.
+    let fe = fe.filter(|f| {
+        be.as_deref()
+            .is_none_or(|b| b != f && !b.starts_with(&format!("{f}/")))
+    });
+    let mut tests = args
         .tests
         .as_ref()
         .map(|p| rel(&cwd, p))
         .or_else(|| first_dir(&cwd, &["tests/e2e", "e2e", "tests", "playwright"]))
         .unwrap_or_else(|| "tests".into());
+    // C# tests: `runner: dotnet`, rooted at the test project's folder.
+    let mut runner = rd_config::RunnerKind::Playwright;
+    if let Some(p) = csprojs(&cwd.join(&tests))
+        .into_iter()
+        .find(|p| is_test_project(p))
+    {
+        runner = rd_config::RunnerKind::Dotnet;
+        if let Some(dir) = p.parent() {
+            tests = rel(&cwd, dir);
+        }
+    }
 
     let mut runtime = rd_config::Runtime::Node;
     let mut entry = None;
     let mut start = None;
     if let Some(be) = &be {
         let dir = cwd.join(be);
-        if has_ext(&dir, "py")
+        if let Some(p) = app_csproj(&dir) {
+            runtime = rd_config::Runtime::Dotnet;
+            entry = Some(rel(&cwd, &p));
+        } else if has_ext(&dir, "py")
             || dir.join("main.py").is_file()
             || dir.join("app").is_dir() && has_ext(&dir.join("app"), "py")
         {
@@ -146,6 +224,7 @@ pub fn run(global: &Global, args: &InitArgs, out: &Out) -> Result<Code> {
         start,
         routes: vec!["/api".into()],
         e2e_root: tests.clone(),
+        runner,
     };
     let text = render(&spec, format);
     std::fs::write(&target, &text).with_context(|| format!("cannot write {}", target.display()))?;

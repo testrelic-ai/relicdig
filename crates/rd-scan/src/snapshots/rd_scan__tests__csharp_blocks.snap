@@ -1,0 +1,26 @@
+---
+source: crates/rd-scan/src/tests.rs
+expression: "render(&f, CS)"
+---
+method   Cart.Count.get                     L9-9 probe L9 counter body getter | qual Cart.Count.get #0 | parent -
+method   Cart.Total.get                     L13-16 probe L15 counter after "{" | qual Cart.Total.get #0 | parent -
+callback _items.Sum callback                L15-15 probe L15 counter body lambda | qual Cart.Total.get/_items.Sum callback #0 | parent Cart.Total.get
+method   Cart.Total.set                     L17-17 probe L17 counter body statement | qual Cart.Total.set #0 | parent -
+method   Cart.Cart(int)                     L20-20 probe L20 counter after "{" | qual Cart.Cart(int) #0 | parent -
+method   Cart.Add(Item, int)                L23-51 probe L26 counter after "{" | qual Cart.Add(Item, int) #0 | parent -
+branch   if (qty <= 0)                      L26-26 probe L26 counter wrap | qual Cart.Add(Item, int)/if (qty <= 0) #0 | parent Cart.Add(Item, int)
+branch   if (qty > 5)                       L28-30 probe L29 counter after "{" | qual Cart.Add(Item, int)/if (qty > 5) #0 | parent Cart.Add(Item, int)
+branch   else of if (qty > 5)               L32-32 probe L32 counter wrap | qual Cart.Add(Item, int)/else of if (qty > 5) #0 | parent Cart.Add(Item, int)
+branch   case Kind.A, case Kind.B when qty > 1 L40-41 probe L41 counter after ":" | qual Cart.Add(Item, int)/case Kind.A, case Kind.B when qty > 1 #0 | parent Cart.Add(Item, int)
+branch   default                            L42-43 probe L43 counter after ":" | qual Cart.Add(Item, int)/default #0 | parent Cart.Add(Item, int)
+branch   catch (IOException)                L46-46 probe L46 counter after "{" | qual Cart.Add(Item, int)/catch (IOException) #0 | parent Cart.Add(Item, int)
+branch   catch                              L47-47 probe L47 counter after "{" | qual Cart.Add(Item, int)/catch #0 | parent Cart.Add(Item, int)
+callback items.ForEach callback             L48-48 probe L48 counter after "{" | qual Cart.Add(Item, int)/items.ForEach callback #0 | parent Cart.Add(Item, int)
+function Twice(int)                         L49-49 probe L49 counter body return | qual Cart.Add(Item, int)/Twice(int) #0 | parent Cart.Add(Item, int)
+method   Cart.Fail()                        L53-53 probe L53 counter body statement | qual Cart.Fail() #0 | parent -
+method   Cart.Save()                        L54-54 probe L54 counter body statement | qual Cart.Save() #0 | parent -
+method   Cart.operator +(Cart, Cart)        L55-55 probe L55 counter body return | qual Cart.operator +(Cart, Cart) #0 | parent -
+method   Cart.this[int].get                 L56-56 probe L56 counter body getter | qual Cart.this[int].get #0 | parent -
+callback app.MapGet '/api/products' callback L61-61 probe L61 counter body lambda | qual app.MapGet '/api/products' callback #0 | parent -
+callback app.MapPost '/api/cart' callback   L62-66 probe L64 counter after "{" | qual app.MapPost '/api/cart' callback #0 | parent -
+lines: 1:m 2:m 3:· 4:· 5:m 6:· 7:m 8:· 9:H0 10:· 11:m 12:· 13:H1 14:· 15:H2 16:· 17:H3 18:· 19:· 20:H4 21:· 22:m 23:H5 24:· 25:· 26:5 27:5 28:· 29:7 30:· 31:5 32:8 33:· 34:5 35:· 36:· 37:5 38:· 39:5 40:5 41:9 42:5 43:10 44:· 45:5 46:5 47:5 48:H13 49:H14 50:5 51:· 52:· 53:H15 54:H16 55:H17 56:H18 57:· 58:· 59:m 60:m 61:H19 62:H20 63:· 64:20 65:20 66:· 67:m

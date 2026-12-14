@@ -15,6 +15,7 @@ fn render(f: &ScannedFile, text: &str) -> String {
             Counter::AfterOpen { pos } => format!("after {:?}", &text[pos.saturating_sub(1)..pos]),
             Counter::Wrap { .. } => "wrap".into(),
             Counter::Expr { .. } => "expr".into(),
+            Counter::Body { form, .. } => format!("body {form:?}").to_lowercase(),
             Counter::None => "none".into(),
         };
         let probe_line = text[..b.probe].matches('\n').count() + 1;
@@ -263,6 +264,7 @@ fn language_by_extension() {
     assert_eq!(Lang::from_path(Path::new("a.tsx")), Some(Lang::Tsx));
     assert_eq!(Lang::from_path(Path::new("a.d.ts")), None);
     assert_eq!(Lang::from_path(Path::new("a.py")), Some(Lang::Python));
+    assert_eq!(Lang::from_path(Path::new("Cart.cs")), Some(Lang::CSharp));
     assert_eq!(Lang::from_path(Path::new("a.css")), None);
 }
 
@@ -300,4 +302,168 @@ fn scan_dir_excludes_and_caches() {
     let again = scan_dir(&opts).unwrap();
     assert_eq!(again.cache_hits, 2);
     assert_eq!(again.files, out.files);
+}
+
+const CS: &str = r#"using System;
+namespace Shop.Api;
+
+/// <summary>A cart.</summary>
+public sealed class Cart
+{
+    private readonly List<Item> _items = new();
+
+    public int Count => _items.Count;
+
+    public decimal Total
+    {
+        get
+        {
+            return _items.Sum(i => i.Price * i.Qty);
+        }
+        set => _total = value;
+    }
+
+    public Cart(int x) : base() { }
+
+    [HttpPost("{id}")]
+    public async Task<int> Add(Item item, int qty = 1)
+    {
+        #region checks
+        if (qty <= 0) throw new ArgumentException("qty");
+        else if (qty > 5)
+        {
+            qty = 5;
+        }
+        else
+            qty++;
+#if DEBUG
+        Log();
+#endif
+        #endregion
+        switch (item.Kind)
+        {
+            case Kind.A:
+            case Kind.B when qty > 1:
+                return 1;
+            default:
+                break;
+        }
+        try { await Task.Delay(1); }
+        catch (IOException e) when (e.HResult > 0) { Log(); }
+        catch { }
+        items.ForEach(delegate (int i) { Log(); });
+        int Twice(int a) => a * 2;
+        return Twice(qty);
+    }
+
+    void Fail() => throw new InvalidOperationException();
+    async Task Save() => await Task.Delay(1);
+    public static Cart operator +(Cart a, Cart b) => a;
+    public int this[int i] => _items[i];
+}
+
+var app = WebApplication.CreateBuilder(args).Build();
+if (app.Environment.IsDevelopment()) { app.UseDeveloperExceptionPage(); }
+app.MapGet("/api/products", () => Results.Ok(Catalog.All));
+app.MapPost("/api/cart", async (Item i, Cart c) =>
+{
+    await c.Add(i);
+    return Results.Ok();
+});
+app.Run();
+"#;
+
+#[test]
+fn csharp_blocks() {
+    let f = scan_source("api", "Shop.Api/Cart.cs", Lang::CSharp, CS).unwrap();
+    insta::assert_snapshot!(render(&f, CS));
+}
+
+#[test]
+fn csharp_ids_survive_lines_inserted_above() {
+    let a = scan_source("api", "Cart.cs", Lang::CSharp, CS).unwrap();
+    let shifted = CS.replacen(
+        "namespace Shop.Api;",
+        "namespace Shop.Api;\n\n// moved\n",
+        1,
+    );
+    let b = scan_source("api", "Cart.cs", Lang::CSharp, &shifted).unwrap();
+    let ids = |f: &ScannedFile| f.blocks.iter().map(|b| b.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&a), ids(&b));
+}
+
+#[test]
+fn discovers_dotnet_tests() {
+    let src = r#"using NUnit.Framework;
+namespace Shop.E2E;
+
+public abstract class PageTestBase { [Test] public void Inherited() { } }
+
+[TestFixture]
+public class CheckoutTests : PageTestBase
+{
+    [Test]
+    public async Task GuestPaysWithCard() { }
+
+    [Test(Description = "declined card shows error")]
+    public async Task Declined() { }
+
+    [TestCase(1)]
+    [TestCase(2)]
+    public void Quantities(int n) { }
+
+    public void Helper() { }
+
+    public class Nested
+    {
+        [Fact(DisplayName = "nested fact")]
+        public void Works() { }
+    }
+}
+
+namespace Other
+{
+    [TestClass]
+    public class MsTests
+    {
+        [TestMethod("ms display")]
+        public void One() { }
+    }
+}
+"#;
+    let found = discover::discover_in_source("CheckoutTests.cs", Lang::CSharp, src).unwrap();
+    let got: Vec<(String, u32, String)> = found
+        .iter()
+        .map(|t| (t.title.clone(), t.line, t.full_name.clone().unwrap()))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            (
+                "CheckoutTests › GuestPaysWithCard".into(),
+                10,
+                "Shop.E2E.CheckoutTests.GuestPaysWithCard".into()
+            ),
+            (
+                "CheckoutTests › declined card shows error".into(),
+                13,
+                "Shop.E2E.CheckoutTests.Declined".into()
+            ),
+            (
+                "CheckoutTests › Quantities".into(),
+                17,
+                "Shop.E2E.CheckoutTests.Quantities".into()
+            ),
+            (
+                "Nested › nested fact".into(),
+                24,
+                "Shop.E2E.CheckoutTests+Nested.Works".into()
+            ),
+            (
+                "MsTests › ms display".into(),
+                34,
+                "Shop.E2E.Other.MsTests.One".into()
+            ),
+        ]
+    );
 }

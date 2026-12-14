@@ -308,6 +308,14 @@ impl Playwright {
 
 #[async_trait]
 impl Runner for Playwright {
+    fn name(&self) -> &'static str {
+        "playwright"
+    }
+
+    fn version(&self) -> Option<String> {
+        Playwright::version(self)
+    }
+
     async fn list(&self, log: &Path) -> Result<Vec<TestCase>> {
         std::fs::create_dir_all(&self.tmp_dir)?;
         let report = self.report_path("list");

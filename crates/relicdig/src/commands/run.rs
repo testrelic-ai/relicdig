@@ -14,14 +14,14 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use rd_collect::{RawBackendCoverage, V8Script};
-use rd_correlate::{correlate_frontend, correlate_v8};
+use rd_collect::{DotnetApp, RawBackendCoverage, V8Script};
+use rd_correlate::{correlate_blocks, correlate_frontend, correlate_v8};
 use rd_gateway::{Gateway, WindowData};
 use rd_model::{
     BackendInfo, FileCoverage, Results, RunInfo, RunnerInfo, Telemetry, TestResult, TestStatus,
     Tier, Tool, Warning,
 };
-use rd_runner::{Outcome, Playwright, Runner, TestCase};
+use rd_runner::{DotnetTest, Outcome, Playwright, Runner, TestCase};
 use serde_json::json;
 use time::format_description::well_known::Rfc3339;
 
@@ -158,6 +158,28 @@ fn correlate(
                     }
                 }
             }
+            RawBackendCoverage::Blocks { files: hit_files } => {
+                let by_path: HashMap<String, HashSet<&str>> = hit_files
+                    .iter()
+                    .map(|h| {
+                        (
+                            path_key(&h.path),
+                            h.blocks.iter().map(String::as_str).collect(),
+                        )
+                    })
+                    .collect();
+                for f in files {
+                    let Some((abs, _)) = texts.by_id.get(&f.id) else {
+                        continue;
+                    };
+                    if let Some(hits) = by_path.get(&path_key(abs)) {
+                        let c = correlate_blocks(f, hits);
+                        if !c.is_empty() {
+                            cov.insert(f.id.clone(), c);
+                        }
+                    }
+                }
+            }
             RawBackendCoverage::Lines { .. } => {}
         }
     }
@@ -202,7 +224,7 @@ struct Ctx<'a> {
     scan: &'a ProjectScan,
     texts: &'a Texts,
     store: &'a RunStore,
-    runner: &'a Playwright,
+    runner: &'a dyn Runner,
     args: &'a RunArgs,
     fe_total: usize,
     be_total: usize,
@@ -413,6 +435,99 @@ async fn suggest_after_run(project: &Project, store: &RunStore, results: &Result
     }
 }
 
+/// Build the instrumented copy of every .NET backend (docs/decisions/0010).
+async fn build_dotnet(
+    project: &Project,
+    scan: &ProjectScan,
+    texts: &Texts,
+    store: &RunStore,
+    agents: &std::path::Path,
+    out: &Out,
+) -> Result<Vec<DotnetApp>> {
+    let mut apps = Vec::new();
+    for b in &project.cfg.backends {
+        if b.runtime != rd_config::Runtime::Dotnet {
+            continue;
+        }
+        let Some(entry) = &b.entry else { continue };
+        let entry = rd_config::normalize(&project.source_dir(&b.source)?.join(entry));
+        if !entry.is_file() {
+            return Err(fail(
+                Code::Usage,
+                format!(
+                    "backend `{}`: the project {} does not exist",
+                    b.name,
+                    entry.display()
+                ),
+            ));
+        }
+        let files: Vec<rd_collect::dotnet::SourceFile<'_>> = scan
+            .backends
+            .iter()
+            .filter(|(name, _)| name == &b.name)
+            .flat_map(|(_, files)| files)
+            .filter(|f| f.lang == rd_scan::Lang::CSharp)
+            .filter_map(|f| {
+                let (abs, text) = texts.by_id.get(&f.id)?;
+                Some(rd_collect::dotnet::SourceFile {
+                    path: abs.clone(),
+                    text: text.as_str(),
+                    scan: f,
+                })
+            })
+            .collect();
+        let blocks: usize = files.iter().map(|f| f.scan.blocks.len()).sum();
+        out.line(&format!(
+            "      building backend {} (dotnet): {}, {} with probes",
+            b.name,
+            super::count(files.len(), "C# file"),
+            super::count(blocks, "block")
+        ));
+        let started = Instant::now();
+        let input = rd_collect::dotnet::BuildInput {
+            name: b.name.clone(),
+            entry,
+            files,
+            work_dir: project.out_dir.join("dotnet").join(&b.name),
+            exclude_dir: project.out_dir.clone(),
+            agents_dir: agents.to_path_buf(),
+            log: store.logs().join(format!("build-{}.log", b.name)),
+            env: b
+                .env
+                .iter()
+                .map(|(k, v)| (k.clone(), rd_config::fill_runtime(v, None, 0)))
+                .collect(),
+            timeout: Duration::from_secs(900),
+        };
+        let app = rd_collect::dotnet::build::build(&input)
+            .await
+            .map_err(|e| {
+                let code = match e {
+                    rd_collect::CollectError::ToolMissing(_) => Code::Environment,
+                    _ => Code::Collector,
+                };
+                fail(code, format!("backend `{}`: {e}", b.name))
+            })?;
+        let mut note = format!("      built in {:.1} s", started.elapsed().as_secs_f64());
+        if app.passes > 1 {
+            note.push_str(&format!(" ({} passes)", app.passes));
+        }
+        if !app.unprobed.is_empty() {
+            note.push_str(&format!(
+                "; {} without a probe count as run when their enclosing block runs",
+                super::count(app.unprobed.len(), "block")
+            ));
+        }
+        out.line(&note);
+        out.event(
+            "dotnet_built",
+            json!({ "backend": b.name, "dll": app.dll.display().to_string(), "passes": app.passes, "unprobed": app.unprobed }),
+        );
+        apps.push(app);
+    }
+    Ok(apps)
+}
+
 #[allow(clippy::too_many_lines)]
 pub async fn run(global: &Global, args: &RunArgs, out: &Out) -> Result<Code> {
     let t0 = Instant::now();
@@ -519,12 +634,15 @@ pub async fn run(global: &Global, args: &RunArgs, out: &Out) -> Result<Code> {
         }
     }
     let agents = embedded::agents_dir()?;
+    let dotnet = build_dotnet(&project, &scan, &texts, &store, &agents, out).await?;
     let nonce = uuid::Uuid::new_v4().simple().to_string();
-    let mut stack = Stack::start(&project, 0, &store.logs(), &agents, &nonce).await?;
+    let mut stack = Stack::start(&project, 0, &store.logs(), &agents, &nonce, &dotnet).await?;
     for b in &stack.backends {
         out.line(&format!(
-            "      backend {} (node) on 127.0.0.1:{}",
-            b.name, b.ctx.app_port
+            "      backend {} ({}) on 127.0.0.1:{}",
+            b.name,
+            b.runtime.as_str(),
+            b.ctx.app_port
         ));
     }
     out.line(&format!("      gateway {}", stack.gateway.url()));
@@ -533,14 +651,22 @@ pub async fn run(global: &Global, args: &RunArgs, out: &Out) -> Result<Code> {
         json!({ "worker": 0, "gateway": stack.gateway.url(), "backends": stack.backends.iter().map(|b| json!({ "name": b.name, "port": b.ctx.app_port })).collect::<Vec<_>>() }),
     );
 
-    let runner = Playwright {
-        cwd: e2e_root,
-        command: project.cfg.e2e.command.clone(),
-        project: project.cfg.e2e.project.clone(),
-        base_url_env: project.cfg.e2e.base_url_env.clone(),
-        env: Vec::new(),
-        tmp_dir: store.dir.join("tmp"),
-        version: Default::default(),
+    let runner: Box<dyn Runner> = match project.cfg.e2e.runner {
+        rd_config::RunnerKind::Dotnet => Box::new(DotnetTest::new(
+            e2e_root,
+            project.cfg.e2e.project.clone(),
+            project.cfg.e2e.base_url_env.clone(),
+            store.dir.join("tmp"),
+        )),
+        _ => Box::new(Playwright {
+            cwd: e2e_root,
+            command: project.cfg.e2e.command.clone(),
+            project: project.cfg.e2e.project.clone(),
+            base_url_env: project.cfg.e2e.base_url_env.clone(),
+            env: Vec::new(),
+            tmp_dir: store.dir.join("tmp"),
+            version: Default::default(),
+        }),
     };
 
     out.stage(4, stages, "Running tests");
@@ -552,7 +678,7 @@ pub async fn run(global: &Global, args: &RunArgs, out: &Out) -> Result<Code> {
         }
     };
     header.results.run.runner = Some(RunnerInfo {
-        name: "playwright".into(),
+        name: runner.name().into(),
         version: runner.version(),
     });
     let tests: Vec<TestCase> = match &args.filter {
@@ -571,7 +697,7 @@ pub async fn run(global: &Global, args: &RunArgs, out: &Out) -> Result<Code> {
         scan: &scan,
         texts: &texts,
         store: &store,
-        runner: &runner,
+        runner: runner.as_ref(),
         args,
         fe_total,
         be_total,
@@ -584,6 +710,18 @@ pub async fn run(global: &Global, args: &RunArgs, out: &Out) -> Result<Code> {
     };
 
     let mut warnings: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut unprobed: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for u in dotnet.iter().flat_map(|a| &a.unprobed) {
+        let (file, block) = u.split_once(": ").unwrap_or((u.as_str(), ""));
+        unprobed.entry(file).or_default().push(block);
+    }
+    for (file, blocks) in unprobed {
+        let names: Vec<String> = blocks.iter().map(|b| format!("`{b}`")).collect();
+        warnings.insert(
+            ("not_probed".into(), file.to_string()),
+            format!("{} could not take a probe: the C# compiler refused it (a lambda used as an expression tree, for example). Each counts as run when its enclosing block runs", names.join(", ")),
+        );
+    }
     let mut collector_failed = false;
     let mut interrupted = false;
     let mut worker_stopped: Option<String> = None;

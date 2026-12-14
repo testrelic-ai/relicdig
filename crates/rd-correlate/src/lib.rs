@@ -177,6 +177,12 @@ pub fn nothing_ran(file: &ScannedFile) -> FileCoverage {
 
 /// Frontend file: block hits arrive directly; a line takes its owning block's status.
 pub fn correlate_frontend(file: &ScannedFile, hits: &HashSet<&str>) -> FileCoverage {
+    correlate_blocks(file, hits)
+}
+
+/// A file measured by block (the frontend, and .NET backends through their
+/// probe): a line takes its owning block's status.
+pub fn correlate_blocks(file: &ScannedFile, hits: &HashSet<&str>) -> FileCoverage {
     let block_hit: Vec<bool> = file
         .blocks
         .iter()

@@ -1,0 +1,16 @@
+# Crash-handling check for RelicDig's own end-to-end tests: the backend kills
+# itself on its first request, once per marker file.
+#   SHOP_CRASH_MARKER=/tmp/marker relicdig -c relicdig.crash.yaml run --filter Coupon
+version: 1
+project: shop-dotnet-crash
+frontend: { root: frontend/src }
+backend:
+  name: api
+  root: backend
+  runtime: dotnet
+  entry: backend/Shop.Api.csproj
+  routes: [/api]
+  env: { ASPNETCORE_ENVIRONMENT: Development, SHOP_CRASH_ONCE: "${SHOP_CRASH_MARKER}" }
+e2e: { root: tests, runner: dotnet }
+exclude: ["**/CrashDrill.cs"]
+report: { out: .relicdig-crash }

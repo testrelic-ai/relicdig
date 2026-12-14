@@ -78,7 +78,11 @@ pub fn run(global: &Global, out: &Out) -> Result<Code> {
 
     out.stage(3, 3, "Finding tests");
     let e2e_root = project.e2e_root()?;
-    let tests = rd_scan::discover_tests(&e2e_root).context("reading the test files")?;
+    let tests = match project.cfg.e2e.runner {
+        rd_config::RunnerKind::Dotnet => rd_scan::discover_csharp_tests(&e2e_root),
+        _ => rd_scan::discover_tests(&e2e_root),
+    }
+    .context("reading the test files")?;
     out.line(&format!(
         "      {} in {}",
         super::count(tests.len(), "test"),

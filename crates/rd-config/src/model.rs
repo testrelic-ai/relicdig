@@ -326,6 +326,8 @@ pub struct RawBackend {
 pub enum RunnerKind {
     #[default]
     Playwright,
+    /// `dotnet test`: C# tests (Playwright for .NET with NUnit, MSTest or xUnit).
+    Dotnet,
     // Accepted by the parser so validation can say they are not in v1.
     Cypress,
     Webdriverio,
