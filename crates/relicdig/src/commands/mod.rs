@@ -48,7 +48,7 @@ pub async fn dispatch(cli: Cli, out: &Out) -> Result<Code> {
         Command::Run(args) => run::run(&cli.global, &args, out).await,
         Command::Report(args) => report::run(&cli.global, &args, out),
         Command::Suggest(args) => suggest::run(&cli.global, &args, out).await,
-        Command::Serve => Err(not_yet("`serve`", "M7 (scale)")),
+        Command::Serve => run::serve(&cli.global, out).await,
         Command::Impact(_) => Err(not_yet("`impact`", "M8 (CI and PRs)")),
         Command::Publish(_) => Err(not_yet("`publish`", "M8 (CI and PRs)")),
         Command::Auth(AuthCommand::Login {
