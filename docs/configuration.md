@@ -138,6 +138,8 @@ thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 | `backend[].port` | int | allocated | Exposed as `${PORT}` |
 | `backend[].routes` | list | `[/api]` | Path prefixes forwarded to this backend, matched on whole segments (`/api` never matches `/api.js`) |
 | `backend[].env` | map | | Extra env vars; `${RD_WORKER}` is the worker index |
+| `backend[].docker` / `frontend.docker` | `{ service, port }` | | Run that role in a Docker Compose service instead of a local process; backends also take `path_map` ([Docker](#docker)) |
+| `docker.compose` / `.cli` / `.keep` / `.build` | list / enum / bool / bool | `compose.yaml` or `docker-compose.yml` / `docker` / false / true | Your Compose files, `docker` or `podman`, keep containers after the run, build images first ([Docker](#docker)) |
 | `e2e.runner` / `.command` / `.install` | enum / command / command | `playwright` / `npx playwright test` / none | `runner: dotnet` runs C# tests with `dotnet test`, one at a time, and takes no `command` |
 | `e2e.project` | string | first project | Playwright project to run. With `runner: dotnet`, the test project's `.csproj` (relative to `root`); by default the only one in `root` |
 | `e2e.base_url_env` | string | `E2E_BASE_URL` | Env var the suite reads its base URL from |
@@ -199,6 +201,66 @@ backend:
 - **Lines** come from coverage.py: a line that ran is hit, a statement that didn't run is missed, and module-level code (imports, class bodies, decorators, route registration) is neutral. A `def` line is hit when its function ran. A lambda that shares its line with other code counts as run when that line ran, because line coverage can't tell the two apart.
 - Your own coverage settings (`.coveragerc`, `setup.cfg`, `pyproject.toml`) are not read.
 
+## Docker
+
+A Node or Python backend, and the frontend's dev server, can run in a Docker Compose service instead of a local process; coverage works the same ([decision 0014](decisions/0014-docker-stacks.md)). Your images and Compose files need no changes.
+
+```yaml
+docker:
+  compose: [docker-compose.yml, docker-compose.test.yml]   # your files, merged in order
+  cli: docker                    # or podman (runs `podman compose`)
+  keep: false                    # leave the containers running after the run
+  build: true                    # build the images before starting
+
+frontend:
+  root: src
+  mode: proxy
+  docker: { service: web, port: 5173 }     # the gateway fronts this service
+
+backend:
+  - name: api
+    root: src
+    runtime: node
+    routes: [/api]
+    docker:
+      service: api               # the Compose service
+      port: 4000                 # the port the app listens on inside the container
+      path_map: { /app: . }      # container folder: repo folder; detected when left out
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `docker.compose` | `compose.yaml` (else `compose.yml`, `docker-compose.yaml`, `docker-compose.yml`) with its `.override` file | Your Compose files, relative to the config file, merged in order before RelicDig's override |
+| `docker.cli` | `docker` | `podman` runs `podman compose` |
+| `docker.keep` | false | Leave each worker's containers running after the run and print the command that removes them |
+| `docker.build` | true | Run `docker compose build` before starting |
+| `<role>.docker.service` | required | The Compose service that runs this role |
+| `<role>.docker.port` | required | The port the app listens on inside the container |
+| `backend[].docker.path_map` | detected | Container folder to repo folder (relative to the backend's source folder); the longest matching prefix wins |
+
+A role has either `docker` or `entry`/`start` (`proxy.start`/`proxy.upstream` for the frontend), never both. A frontend in Docker runs in proxy mode; `proxy.ready` still names the path polled.
+
+**One Compose project per worker.** RelicDig writes `runs/<id>/compose.w<N>.override.yml` and runs `docker compose -p rd-<run>-w<N> -f <your files> -f <override> up -d --wait`. The project name keeps each worker's containers, networks and volumes apart. At the end, `docker compose -p rd-<run>-w<N> down -v --remove-orphans` removes that project only. The override:
+
+- publishes the app's port and the collector's port (the Node inspector on 9229, the Python agent on 9339) as `127.0.0.1::<port>`: a random host port, on the loopback interface only;
+- replaces the ports your files publish for the role's service, removes those of other services and drops a fixed `container_name`, so workers never collide (this uses Compose's `!override` and `!reset` tags, which need Docker Compose 2.24.4 or later; without them 2.17 is enough);
+- mounts RelicDig's agents read-only at `/relicdig` and sets the agents' environment: for Node `NODE_OPTIONS=--require /relicdig/node/boot.cjs` (added to a `NODE_OPTIONS` your files or the backend's `env` set) and the inspector on `0.0.0.0:9229`; for Python `/relicdig/python` first on `PYTHONPATH`, the agent on `0.0.0.0:9339` and a random token, which is passed to Compose as a variable and never written to the file;
+- sets `RD_WORKER`, `PORT` (unless your files set it) and the backend's `env`. `${RD_WORKER}` works in your Compose files too.
+
+Services that no role names, such as `postgres` or `redis`, start as dependencies: each worker gets its own copy. RelicDig waits for Compose's healthchecks (`--wait`), attaches the collectors through the published ports, and waits until the app answers HTTP. Every service's log goes to `runs/<id>/logs/` (`backend-<name>-w<N>.log`, `frontend-w<N>.log`, `docker-<service>-w<N>.log`, plus `docker-up-w<N>.log` and `docker-build.log`). Images that your files build without naming them are tagged `rd-<project>-<hash>-<service>` and reused by later runs.
+
+- **Listen on 0.0.0.0** inside the container (not `127.0.0.1`), or Docker cannot forward the app's port.
+- **Where the code lives.** V8 and coverage.py report paths inside the container (`/app/src/routes.js`). `path_map` rewrites the longest matching container folder to a repo folder before correlation. Without it, RelicDig reads the service's bind mounts, then its `working_dir` or the image's `WORKDIR`, which it maps to the build context (or to the backend's source folder for an image it does not build).
+- **The image must hold the code being reported.** Before the tests, RelicDig compares the SHA-256 of every scanned backend file inside the container (`sha256sum`, or a Node or Python one-liner in images without it) with the repo. A file that differs or is missing stops the run with exit code 3 and names the files: otherwise an image built from another commit would be reported as code that didn't run. Rebuild (`docker.build: true`), bind-mount the code, or fix `path_map`.
+- **Python images need coverage.py 7.4 or later.** Without it the agent stops the app with one line naming the `pip` command, and the run exits with code 3. Node images need nothing; a `NODE_OPTIONS` set only in a Dockerfile is replaced, so repeat it in the backend's `env`.
+- **One process per container**, as for local backends; `network_mode: host` and several replicas are refused. A crashed container is restarted (`docker compose restart`) and the collector attaches again, as for a local backend.
+- **Order of backends.** The collectors attach in the order of `backend`. A backend whose container waits for another backend's healthcheck (`depends_on: { condition: service_healthy }`) must come after it.
+- **A local engine.** RelicDig connects to ports published on this machine's `127.0.0.1`, so remote engines (`DOCKER_HOST=ssh://…`, `tcp://` to another host) are refused. Docker Desktop, Docker Engine and Podman machines work.
+- **Safety.** RelicDig never runs containers privileged, never mounts the Docker socket into them and never edits your Compose files. Images with a read-only root file system work: the agents only read from `/relicdig`.
+- **Playwright runs on this machine** and reaches the containers through their loopback ports. Playwright in a container (`e2e.docker`) and .NET backends in Docker are not supported yet.
+
+[`examples/shop-node`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-node) and [`examples/shop-python`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-python) each have a `compose.yaml` (the backend plus a Postgres dependency) and a `relicdig.docker.yaml`: `relicdig -c relicdig.docker.yaml run`.
+
 ## AI-suggested tests
 
 An `ai` block lets `relicdig suggest` (or `relicdig run --suggest`) ask a model you choose which end-to-end tests are missing. The block alone sends nothing: only those two commands call a model.
@@ -247,4 +309,4 @@ relicdig.yaml has 3 problems:
       fix: put it in an environment variable and write `${MY_TOKEN}` here
 ```
 
-Checks include: every role points at an existing source and root; exactly one of `entry`/`start` per Node backend and `start` for Python; routes don't overlap or use `/__relicdig/`; proxy mode has `upstream`; serve mode has an index file; no typed-in tokens (`ghp_`, `glpat-`, JWTs, long base64); every `${VAR}` is set.
+Checks include: every role points at an existing source and root; exactly one of `entry`/`start` per Node backend and `start` for Python, or `docker` instead; routes don't overlap or use `/__relicdig/`; proxy mode has `upstream` (or `docker`); serve mode has an index file; a frontend in Docker uses proxy mode; `path_map` keys are absolute container paths; no typed-in tokens (`ghp_`, `glpat-`, JWTs, long base64); every `${VAR}` is set. At run time, the Compose files must exist and name every service the config uses.
