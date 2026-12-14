@@ -11,7 +11,7 @@
 
 **Per-test end-to-end coverage: the frontend and backend code each E2E test ran.**
 
-RelicDig is an open-source command-line tool, one self-contained Rust executable, that runs your Playwright end-to-end suite and records, **for every single test**, which browser code and which server code that test executed. It needs no changes to your app or your tests.
+RelicDig is an open-source command-line tool, one self-contained Rust executable, that runs your Playwright end-to-end suite (JavaScript, TypeScript or C#) and records, **for every single test**, which browser code and which server code that test executed, for Node.js and .NET backends. It needs no changes to your app or your tests.
 
 [![CI](https://github.com/testrelic-ai/relicdig/actions/workflows/ci.yml/badge.svg)](https://github.com/testrelic-ai/relicdig/actions/workflows/ci.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
@@ -114,6 +114,34 @@ $ relicdig run
       report:  .relicdig/runs/20261213T220007Z-48a19d/report/index.html
 ```
 
+### C# and .NET
+
+For an ASP.NET Core (or any .NET) backend, point `entry` at its project; for C# tests, use `runner: dotnet`. RelicDig builds the backend once with a probe at the start of every method, lambda and branch, into its own folder (your files, `bin/` and `obj/` stay untouched), then runs each C# test alone with `dotnet test`. You need the .NET SDK 8 or later. [`examples/shop-dotnet`](examples/shop-dotnet) is the same shop as an ASP.NET Core minimal API with Playwright for .NET tests on NUnit:
+
+```yaml
+backend: { name: api, root: backend, runtime: dotnet, entry: backend/Shop.Api.csproj, routes: [/api], env: { ASPNETCORE_ENVIRONMENT: Development } }
+e2e:     { root: tests, runner: dotnet }
+```
+
+```text
+$ relicdig run
+[3/5] Starting stack
+      building backend api (dotnet): 3 C# files, 16 blocks with probes
+      built in 1.5 s
+      backend api (dotnet) on 127.0.0.1:53827
+      gateway http://127.0.0.1:53831
+[4/5] Running tests
+  ✓ passed  CheckoutTests › guest pays with card         1048 ms  fe  3/10  be  5/16  1 req
+  ✗ failed  CheckoutTests › declined card shows error    2913 ms  fe  3/10  be  4/16  1 req
+  ✓ passed  CheckoutTests › empty card number blocked     870 ms  fe  3/10  be  0/16  0 req
+  ✓ passed  CouponTests › apply valid coupon              709 ms  fe  4/10  be  2/16  1 req
+  ✓ passed  CouponTests › reject expired coupon           735 ms  fe  4/10  be  3/16  1 req
+[5/5] Writing results
+5 tests · 4 passed · 1 failed · frontend 9/10 blocks · backend 9/16 blocks · 18.5 s
+```
+
+How the probes are placed, and how RelicDig finds out whether a lambda returns a value or is an expression tree: [decision 0010](docs/decisions/0010-csharp-dotnet.md).
+
 Each run goes to `.relicdig/runs/<run-id>/`:
 
 | Output | Format | Use |
@@ -171,34 +199,34 @@ One process orchestrates everything: no daemon, no service, no agent to install.
 flowchart LR
     CLI["relicdig<br/>one Rust executable"]
     CLI -- "1 scan" --> SRC[("your source<br/>blocks + lines")]
-    CLI -- "2 start under V8 coverage" --> BE["your backend<br/>Node.js"]
-    CLI -- "3 one test at a time<br/>E2E_BASE_URL = gateway" --> PW["your Playwright suite"]
+    CLI -- "2 start with coverage<br/>(V8 or .NET probes)" --> BE["your backend<br/>Node.js or .NET"]
+    CLI -- "3 one test at a time<br/>E2E_BASE_URL = gateway" --> PW["your Playwright suite<br/>JS, TS or C#"]
     PW --> BR["browser"]
     BR -- "pages, JS, API calls" --> GW["gateway<br/>instruments the frontend JS<br/>proxies the API + traceparent"]
     GW --> BE
     GW -- "4 browser block hits<br/>+ requests per test" --> CLI
-    BE -- "4 precise coverage per test<br/>(Chrome DevTools Protocol)" --> CLI
+    BE -- "4 coverage per test<br/>(V8 inspector or .NET probe)" --> CLI
     CLI -- "5 correlate" --> OUT["results.json · HTML report<br/>LCOV · Cobertura · summary.md"]
     CLI -. "6 optional, after the run" .-> AI["model you choose<br/>suggested tests"]
 ```
 
 Around every test:
 
-1. **Reset:** RelicDig opens a window for the test in the gateway and resets the backend's V8 coverage counters.
-2. **Run:** It runs exactly one Playwright test against the gateway's URL.
+1. **Reset:** RelicDig opens a window for the test in the gateway and resets the backend's coverage counters (V8's for Node, the probe's for .NET).
+2. **Run:** It runs exactly one test against the gateway's URL (Playwright, or `dotnet test` for C#).
 3. **Frontend:** The gateway serves your frontend with a counter at the top of every block, so the browser reports the blocks it ran.
 4. **Backend:** The gateway forwards backend routes with a W3C `traceparent` for the test.
 5. **Settle:** After the test, a settle window waits until no request is in flight and nothing has happened for `settle_ms`, so work that finishes after the response (a receipt sent 50 ms later) belongs to the test that caused it.
-6. **Read:** RelicDig reads the backend's precise coverage and the browser's hits, maps both onto the scanned blocks and lines (through inline source maps for TypeScript), and writes the test's record.
+6. **Read:** RelicDig reads the backend's coverage and the browser's hits, maps both onto the scanned blocks and lines (through inline source maps for TypeScript), and writes the test's record.
 
 | Crate | Role |
 | --- | --- |
 | `relicdig` | The CLI and run orchestration. |
 | `rd-config` | YAML, JSON and TXT configuration with every problem reported at once. |
-| `rd-scan` | tree-sitter scanner for JS, TS, JSX, TSX and Python: blocks with stable IDs, line rules. |
+| `rd-scan` | tree-sitter scanner for JS, TS, JSX, TSX, Python and C#: blocks with stable IDs, line rules. |
 | `rd-gateway` | Frontend instrumentation, backend proxy, per-test windows. |
-| `rd-collect` | V8 precise coverage over the inspector protocol. |
-| `rd-runner` | The Playwright adapter. |
+| `rd-collect` | Node: V8 precise coverage over the inspector protocol. .NET: probes built into the app. |
+| `rd-runner` | The Playwright and `dotnet test` adapters. |
 | `rd-correlate` | Raw ranges into per-test blocks and lines; source maps. |
 | `rd-model` | `results.json` and `suggestions.json` types and schemas. |
 | `rd-report` | HTML, LCOV, Cobertura and Markdown. |
@@ -212,8 +240,8 @@ RelicDig v1 is being built in [ten milestones](docs/status.md). M0 to M3 are don
 
 | Area | Works today | Planned |
 | --- | --- | --- |
-| Test runner | Playwright | |
-| Backend | Node.js: JavaScript and TypeScript through `tsx` | Python (M5) |
+| Test runner | Playwright (JavaScript, TypeScript); Playwright for .NET on NUnit, MSTest or xUnit (C#, `dotnet test`) | |
+| Backend | Node.js: JavaScript and TypeScript through `tsx`. .NET: C#, such as ASP.NET Core | Python (M5) |
 | Frontend | Static frontends served by RelicDig (`serve` mode) | Dev servers in proxy mode, source maps, CSP, HMR (M4) |
 | Reports | HTML, `results.json`, LCOV, Cobertura, Markdown, AI-suggested tests | `impact` and PR comments (M8) |
 | Sources | Local folders | Cloud Git (M6) |
@@ -223,7 +251,7 @@ RelicDig v1 is being built in [ten milestones](docs/status.md). M0 to M3 are don
 
 ## Install
 
-RelicDig is one self-contained executable written in Rust. Installing it needs no Rust, Node or Python; your suite still needs whatever it needs (for Playwright, Node and its browsers).
+RelicDig is one self-contained executable written in Rust. Installing it needs no Rust, Node or Python; your suite still needs whatever it needs (for Playwright, Node and its browsers; for a .NET backend or C# tests, the .NET SDK).
 
 **Linux and macOS**
 
@@ -267,7 +295,11 @@ No. RelicDig starts your backend under its coverage collector and puts a gateway
 
 ### Which languages and frameworks are supported?
 
-Today: Playwright suites; Node.js backends in JavaScript or TypeScript run through `tsx`; static frontends served by RelicDig. The scanner already reads JavaScript, TypeScript, JSX, TSX and Python. Python backends and dev-server frontends are next on the [milestone plan](docs/status.md).
+Today: Playwright suites in JavaScript, TypeScript or C# (Playwright for .NET on NUnit, MSTest or xUnit); Node.js backends in JavaScript or TypeScript run through `tsx`; .NET backends in C#, such as ASP.NET Core; static frontends served by RelicDig. The scanner also reads Python. Python backends and dev-server frontends are next on the [milestone plan](docs/status.md).
+
+### Does RelicDig support C# and ASP.NET Core?
+
+Yes. Set `runtime: dotnet` and `entry: path/to/App.csproj` for the backend, and `runner: dotnet` for C# tests. RelicDig builds the app with a probe at the start of every method, lambda and branch, into its own folder, so your files and your `bin/` and `obj/` stay untouched. It resets and reads the probe around every test and runs each C# test alone with `dotnet test`. It needs the .NET SDK 8 or later. See [`examples/shop-dotnet`](examples/shop-dotnet) and [decision 0010](docs/decisions/0010-csharp-dotnet.md).
 
 ### Does RelicDig send my code anywhere?
 
@@ -287,7 +319,7 @@ Yes. RelicDig is one executable with no runtime dependencies; it writes LCOV, Co
 
 ### Is RelicDig free? What is the license?
 
-Yes. RelicDig is free and open source under **GPL-3.0-or-later**. The code it places inside your app and reports (the browser prelude, the Node bootloader, the Python agent, the Playwright fixture and the report template) is **MIT**, so instrumenting a proprietary app or sharing a report creates no GPL obligations.
+Yes. RelicDig is free and open source under **GPL-3.0-or-later**. The code it places inside your app and reports (the browser prelude, the Node bootloader, the .NET probe and build hook, the Python agent, the Playwright fixture and the report template) is **MIT**, so instrumenting a proprietary app or sharing a report creates no GPL obligations.
 
 ## Documentation
 
@@ -302,7 +334,7 @@ Yes. RelicDig is free and open source under **GPL-3.0-or-later**. The code it pl
 
 ## License
 
-RelicDig is licensed **GPL-3.0-or-later** ([LICENSE](LICENSE)). The code it places inside your app and reports (the browser prelude, the Node bootloader, the Python agent, the Playwright fixture and the HTML report template, under `agents/` and `assets/report/`) is licensed **MIT**, so instrumenting a proprietary app or sharing a report creates no GPL obligations. Run `relicdig about` for the full notice.
+RelicDig is licensed **GPL-3.0-or-later** ([LICENSE](LICENSE)). The code it places inside your app and reports (the browser prelude, the Node bootloader, the .NET probe and build hook, the Python agent, the Playwright fixture and the HTML report template, under `agents/` and `assets/report/`) is licensed **MIT**, so instrumenting a proprietary app or sharing a report creates no GPL obligations. Run `relicdig about` for the full notice.
 
 Contributions are accepted under the Developer Certificate of Origin; see [CONTRIBUTING.md](CONTRIBUTING.md).
 

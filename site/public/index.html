@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RelicDig: per-test end-to-end coverage for frontend and backend</title>
-<meta name="description" content="RelicDig is an open-source CLI by TestRelic AI that runs your Playwright end-to-end suite and records, for every test, which frontend and backend code it executed. Find untested code, triage failures, and let AI draft the missing tests.">
-<meta name="keywords" content="per-test coverage, end-to-end test coverage, E2E code coverage, Playwright coverage, full-stack coverage, frontend and backend coverage, test gap analysis, AI test generation, LCOV, Cobertura, Rust CLI">
+<meta name="description" content="RelicDig is an open-source CLI by TestRelic AI that runs your Playwright end-to-end suite (JavaScript, TypeScript or C#) and records, for every test, which frontend and backend code it executed, for Node.js and .NET backends. Find untested code, triage failures, and let AI draft the missing tests.">
+<meta name="keywords" content="per-test coverage, end-to-end test coverage, E2E code coverage, Playwright coverage, C# coverage, .NET coverage, ASP.NET Core coverage, full-stack coverage, frontend and backend coverage, test gap analysis, AI test generation, LCOV, Cobertura, Rust CLI">
 <meta name="author" content="TestRelic AI">
 <meta name="theme-color" content="#0d1117" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
@@ -15,7 +15,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RelicDig by TestRelic AI">
 <meta property="og:title" content="RelicDig: see exactly what each end-to-end test ran">
-<meta property="og:description" content="Per-test frontend and backend coverage for Playwright suites, in one Rust executable. Open source, by TestRelic AI.">
+<meta property="og:description" content="Per-test frontend and backend coverage for Playwright suites, Node.js and .NET, in one Rust executable. Open source, by TestRelic AI.">
 <meta property="og:url" content="https://testrelic-ai.github.io/relicdig/">
 <meta property="og:image" content="https://testrelic-ai.github.io/relicdig/og.png">
 <meta property="og:image:width" content="1200">
@@ -23,7 +23,7 @@
 <meta property="og:image:alt" content="RelicDig: per-test end-to-end coverage, with the report's overview">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="RelicDig: see exactly what each end-to-end test ran">
-<meta name="twitter:description" content="Per-test frontend and backend coverage for Playwright suites, in one Rust executable. Open source, by TestRelic AI.">
+<meta name="twitter:description" content="Per-test frontend and backend coverage for Playwright suites, Node.js and .NET, in one Rust executable. Open source, by TestRelic AI.">
 <meta name="twitter:image" content="https://testrelic-ai.github.io/relicdig/og.png">
 <script>
   (function () {
@@ -48,7 +48,7 @@
       "@type": "SoftwareApplication",
       "@id": "https://testrelic-ai.github.io/relicdig/#software",
       "name": "RelicDig",
-      "description": "Open-source command-line tool that runs a Playwright end-to-end suite and records, for every test, which frontend and backend code that test executed: per-test end-to-end code coverage, gap analysis, failure triage and AI-suggested missing tests.",
+      "description": "Open-source command-line tool that runs a Playwright end-to-end suite (JavaScript, TypeScript or C#) and records, for every test, which frontend and backend code that test executed, for Node.js and .NET backends: per-test end-to-end code coverage, gap analysis, failure triage and AI-suggested missing tests.",
       "url": "https://testrelic-ai.github.io/relicdig/",
       "sameAs": ["https://github.com/testrelic-ai/relicdig"],
       "applicationCategory": "DeveloperApplication",
@@ -80,7 +80,8 @@
         { "@type": "Question", "name": "How do I install RelicDig without Rust?", "acceptedAnswer": { "@type": "Answer", "text": "Run curl -fsSL https://is.gd/relicdig | sh on Linux or macOS, or irm https://is.gd/relicdig_ps | iex in PowerShell on Windows. The installer downloads the prebuilt executable for your platform from the latest GitHub release into ~/.relicdig/bin and adds it to your PATH. No Rust, Node or Python is needed." } },
         { "@type": "Question", "name": "How is RelicDig different from Istanbul (nyc), c8 or coverage.py?", "acceptedAnswer": { "@type": "Answer", "text": "Those tools measure one process for a whole run, usually under unit tests. RelicDig runs the end-to-end suite itself, measures the browser and the backend together, and splits the result by test. It also writes standard LCOV and Cobertura, so the coverage tools and dashboards you already use keep working." } },
         { "@type": "Question", "name": "Do I need to change my app or my tests?", "acceptedAnswer": { "@type": "Answer", "text": "No. RelicDig starts your backend under its coverage collector and puts a gateway in front of the frontend. The only contract is that your suite reads its base URL from an environment variable (E2E_BASE_URL by default)." } },
-        { "@type": "Question", "name": "Which languages and frameworks are supported?", "acceptedAnswer": { "@type": "Answer", "text": "Today: Playwright suites; Node.js backends in JavaScript, or in TypeScript run through tsx; static frontends served by RelicDig. The scanner already reads JavaScript, TypeScript, JSX, TSX and Python. Python backends and dev-server frontends are next on the milestone plan." } },
+        { "@type": "Question", "name": "Which languages and frameworks are supported?", "acceptedAnswer": { "@type": "Answer", "text": "Today: Playwright suites in JavaScript, TypeScript or C# (Playwright for .NET on NUnit, MSTest or xUnit); Node.js backends in JavaScript, or in TypeScript run through tsx; .NET backends in C#, such as ASP.NET Core; static frontends served by RelicDig. The scanner also reads Python. Python backends and dev-server frontends are next on the milestone plan." } },
+        { "@type": "Question", "name": "Does RelicDig support C# and ASP.NET Core?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Set runtime: dotnet and entry: path/to/App.csproj for the backend, and runner: dotnet for C# tests. RelicDig builds the app with a probe at the start of every method, lambda and branch, into its own folder, so your files and your bin and obj folders stay untouched. It resets and reads the probe around every test and runs each C# test alone with dotnet test. It needs the .NET SDK 8 or later." } },
         { "@type": "Question", "name": "Does RelicDig send my code anywhere?", "acceptedAnswer": { "@type": "Answer", "text": "Not by default: a run only talks to processes on 127.0.0.1. The one outbound call it can make is the optional model call for suggested tests, to the provider you configure. The prompt is saved for you to read, send: outline sends no code, and --dry-run sends nothing. API keys are read from an environment variable and never written to disk." } },
         { "@type": "Question", "name": "Which AI models can suggest missing tests? Can I use a local model?", "acceptedAnswer": { "@type": "Answer", "text": "TestRelic AI's Ostra models, Claude, OpenAI, Ollama, OpenRouter, or any OpenAI-compatible router or gateway. For a fully local setup, use Ollama." } },
         { "@type": "Question", "name": "How does it attribute background work that finishes after the response?", "acceptedAnswer": { "@type": "Answer", "text": "Each test ends with a settle window. RelicDig waits until no request is in flight and nothing has happened for settle_ms (capped by max_settle_ms), so a receipt sent 50 ms after the response is credited to the test that caused it." } },
@@ -126,7 +127,7 @@
     <svg class="mark" viewBox="18 4 60 92" role="img" aria-label="RelicDig logo"><rect class="lf" x="22" y="8" width="52" height="38" rx="9"/><path class="ls" d="M36 8V16M48 8V18M60 8V16" stroke-width="4" stroke-linecap="round"/><path class="lc" d="M28 30Q36 23 44 30Q36 37 28 30ZM52 30Q60 23 68 30Q60 37 52 30Z"/><circle class="ll" cx="36" cy="30" r="2.4"/><circle class="ll" cx="60" cy="30" r="2.4"/><rect class="ll" x="22" y="50" width="52" height="12" rx="6"/><rect class="ll" x="22" y="66" width="52" height="12" rx="6"/><rect class="ll" x="22" y="82" width="52" height="12" rx="6"/><rect class="lc" x="45" y="52" width="6" height="8" rx="3"/></svg>
     <div class="eyebrow"><b>Open source</b> · one Rust executable · developed by <a href="https://testrelic.ai">TestRelic AI</a></div>
     <h1>See exactly what <span class="accent">each <span class="nowrap">end-to-end</span> test</span> ran, in the browser and on the server</h1>
-    <p class="lede">RelicDig runs your Playwright suite and records, for every single test, which frontend and backend code it executed. Find the code no test reaches, see where a failing test went wrong, and let a model you choose draft the tests that are missing. No changes to your app or your tests.</p>
+    <p class="lede">RelicDig runs your Playwright suite (JavaScript, TypeScript or C#) and records, for every single test, which frontend and backend code it executed. Find the code no test reaches, see where a failing test went wrong, and let a model you choose draft the tests that are missing. No changes to your app or your tests.</p>
     <div class="cta">
       <a class="btn primary" href="demo/report/">Open the live demo report
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8.2 2.5 13.7 8l-5.5 5.5-1.06-1.06 3.69-3.69H2.5v-1.5h8.33L7.14 3.56z"/></svg></a>
@@ -323,7 +324,7 @@
     <div class="diagram">
       <svg viewBox="0 0 1100 450" role="img" aria-labelledby="dg-t dg-d">
         <title id="dg-t">RelicDig architecture</title>
-        <desc id="dg-d">Inside one Rust executable, the runner runs one Playwright test at a time against the gateway. The gateway serves the frontend with instrumented JavaScript to the browser and forwards API calls with a traceparent to your Node.js backend, whose V8 precise coverage the collector reads. The scanner reads your source code into blocks and lines. The correlator turns gateway hits and backend coverage into per-test blocks and lines and writes results.json, the HTML report, LCOV, Cobertura and a Markdown summary. Optionally, after the run, a model you choose drafts the missing tests.</desc>
+        <desc id="dg-d">Inside one Rust executable, the runner runs one test at a time (Playwright, or dotnet test for C#) against the gateway. The gateway serves the frontend with instrumented JavaScript to the browser and forwards API calls with a traceparent to your Node.js or .NET backend; the collector reads V8 precise coverage from Node.js, or the probes RelicDig builds into a .NET app. The scanner reads your source code into blocks and lines. The correlator turns gateway hits and backend coverage into per-test blocks and lines and writes results.json, the HTML report, LCOV, Cobertura and a Markdown summary. Optionally, after the run, a model you choose drafts the missing tests.</desc>
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker>
         </defs>
@@ -339,7 +340,7 @@
 
         <rect class="box core" x="310" y="56" width="230" height="62" rx="10"/>
         <text class="t" x="326" y="82">Runner</text>
-        <text class="s" x="326" y="102">one Playwright test at a time</text>
+        <text class="s" x="326" y="102">one test at a time</text>
         <rect class="box core" x="560" y="56" width="230" height="62" rx="10"/>
         <text class="t" x="576" y="82">Scanner</text>
         <text class="s" x="576" y="102">tree-sitter: blocks and lines</text>
@@ -349,7 +350,7 @@
         <text class="s" x="326" y="224">proxies the API with traceparent</text>
         <rect class="box core" x="560" y="270" width="230" height="62" rx="10"/>
         <text class="t" x="576" y="296">Collector</text>
-        <text class="s" x="576" y="316">V8 precise coverage per test</text>
+        <text class="s" x="576" y="316">V8 or .NET probes, per test</text>
         <rect class="box core" x="310" y="366" width="480" height="62" rx="10"/>
         <text class="t" x="326" y="392">Correlator</text>
         <text class="s" x="326" y="412">per-test blocks and lines · TypeScript through source maps</text>
@@ -359,8 +360,8 @@
         <text class="s" x="872" y="102">read, never changed</text>
         <rect class="box yours" x="856" y="160" width="220" height="80" rx="10"/>
         <text class="t" x="872" y="186">Your backend</text>
-        <text class="s" x="872" y="206">Node.js, started by</text>
-        <text class="s" x="872" y="224">RelicDig under the inspector</text>
+        <text class="s" x="872" y="206">Node.js under the inspector,</text>
+        <text class="s" x="872" y="224">or .NET built with probes</text>
         <rect class="box" x="856" y="270" width="220" height="72" rx="10"/>
         <text class="t" x="872" y="296">Outputs</text>
         <text class="s" x="872" y="316">results.json · HTML report</text>
@@ -379,7 +380,7 @@
         <text class="s" x="680" y="192">API calls + traceparent</text>
         <path class="edge" d="M856 87H794" marker-end="url(#ah)"/>
         <path class="edge" d="M790 290H826V228H852" marker-end="url(#ah)" marker-start="url(#ah)"/>
-        <text class="s" x="742" y="262">CDP</text>
+        <text class="s" x="712" y="262">CDP · probe</text>
         <path class="edge" d="M425 240V362" marker-end="url(#ah)"/>
         <text class="n" x="433" y="306">6</text>
         <text class="s" x="446" y="306">browser hits</text>
@@ -390,12 +391,12 @@
     </div>
 
     <ol class="steps">
-      <li><b>Reset</b><span>Open a window for the test in the gateway and reset the backend's V8 coverage counters.</span></li>
-      <li><b>Run</b><span>Run exactly one Playwright test against the gateway's URL.</span></li>
+      <li><b>Reset</b><span>Open a window for the test in the gateway and reset the backend's coverage counters (V8's for Node.js, the probe's for .NET).</span></li>
+      <li><b>Run</b><span>Run exactly one test against the gateway's URL: Playwright, or <code>dotnet test</code> for C#.</span></li>
       <li><b>Frontend</b><span>The gateway serves your frontend with a counter at the top of every block, so the browser reports the blocks it ran.</span></li>
       <li><b>Backend</b><span>The gateway forwards backend routes with a W3C <code>traceparent</code> for the test.</span></li>
       <li><b>Settle</b><span>Wait until no request is in flight and nothing has happened for <code>settle_ms</code>, so work that finishes after the response belongs to the test that caused it.</span></li>
-      <li><b>Read</b><span>Read the backend's precise coverage and the browser's hits, map both onto the scanned blocks and lines, and write the test's record.</span></li>
+      <li><b>Read</b><span>Read the backend's coverage and the browser's hits, map both onto the scanned blocks and lines, and write the test's record.</span></li>
     </ol>
     <p class="muted" style="margin-top:24px">The full architecture, with every crate, the data contracts and the security model: <a href="https://github.com/testrelic-ai/relicdig/blob/main/docs/architecture.md">docs/architecture.md</a>.</p>
   </div>
@@ -487,8 +488,8 @@
       <table class="table">
         <thead><tr><th>Area</th><th>Works today</th><th>Planned</th></tr></thead>
         <tbody>
-          <tr><td>Test runner</td><td><span class="pill ok">Ready</span> Playwright</td><td class="planned"></td></tr>
-          <tr><td>Backend</td><td><span class="pill ok">Ready</span> Node.js: JavaScript, and TypeScript through <code>tsx</code></td><td class="planned">Python (M5)</td></tr>
+          <tr><td>Test runner</td><td><span class="pill ok">Ready</span> Playwright (JavaScript, TypeScript); Playwright for .NET on NUnit, MSTest or xUnit (C#, <code>dotnet test</code>)</td><td class="planned"></td></tr>
+          <tr><td>Backend</td><td><span class="pill ok">Ready</span> Node.js: JavaScript, and TypeScript through <code>tsx</code>. .NET: C#, such as ASP.NET Core</td><td class="planned">Python (M5)</td></tr>
           <tr><td>Frontend</td><td><span class="pill ok">Ready</span> Static frontends served by RelicDig</td><td class="planned">Dev servers in proxy mode, source maps, CSP, HMR (M4)</td></tr>
           <tr><td>Reports</td><td><span class="pill ok">Ready</span> HTML, results.json, LCOV, Cobertura, Markdown, AI-suggested tests</td><td class="planned"><code>impact</code> and PR comments (M8)</td></tr>
           <tr><td>Sources</td><td><span class="pill ok">Ready</span> Local folders</td><td class="planned">Cloud Git (M6)</td></tr>
@@ -509,7 +510,8 @@
       <details><summary>How do I install RelicDig without Rust?</summary><p>Run <code>curl -fsSL https://is.gd/relicdig | sh</code> on Linux or macOS, or <code>irm https://is.gd/relicdig_ps | iex</code> in PowerShell on Windows. The installer downloads the prebuilt executable for your platform from the latest GitHub release into <code>~/.relicdig/bin</code> and adds it to your PATH. No Rust, Node or Python is needed.</p></details>
       <details><summary>How is RelicDig different from Istanbul (nyc), c8 or coverage.py?</summary><p>Those tools measure one process for a whole run, usually under unit tests. RelicDig runs the end-to-end suite itself, measures the browser and the backend together, and splits the result by test. It also writes standard LCOV and Cobertura, so the coverage tools and dashboards you already use keep working.</p></details>
       <details><summary>Do I need to change my app or my tests?</summary><p>No. RelicDig starts your backend under its coverage collector and puts a gateway in front of the frontend. The only contract is that your suite reads its base URL from an environment variable (E2E_BASE_URL by default).</p></details>
-      <details><summary>Which languages and frameworks are supported?</summary><p>Today: Playwright suites; Node.js backends in JavaScript, or in TypeScript run through tsx; static frontends served by RelicDig. The scanner already reads JavaScript, TypeScript, JSX, TSX and Python. Python backends and dev-server frontends are next on the milestone plan.</p></details>
+      <details><summary>Which languages and frameworks are supported?</summary><p>Today: Playwright suites in JavaScript, TypeScript or C# (Playwright for .NET on NUnit, MSTest or xUnit); Node.js backends in JavaScript, or in TypeScript run through tsx; .NET backends in C#, such as ASP.NET Core; static frontends served by RelicDig. The scanner also reads Python. Python backends and dev-server frontends are next on the milestone plan.</p></details>
+      <details><summary>Does RelicDig support C# and ASP.NET Core?</summary><p>Yes. Set runtime: dotnet and entry: path/to/App.csproj for the backend, and runner: dotnet for C# tests. RelicDig builds the app with a probe at the start of every method, lambda and branch, into its own folder, so your files and your bin and obj folders stay untouched. It resets and reads the probe around every test and runs each C# test alone with dotnet test. It needs the .NET SDK 8 or later.</p></details>
       <details><summary>Does RelicDig send my code anywhere?</summary><p>Not by default: a run only talks to processes on 127.0.0.1. The one outbound call it can make is the optional model call for suggested tests, to the provider you configure. The prompt is saved for you to read, send: outline sends no code, and --dry-run sends nothing. API keys are read from an environment variable and never written to disk.</p></details>
       <details><summary>Which AI models can suggest missing tests? Can I use a local model?</summary><p>TestRelic AI's Ostra models, Claude, OpenAI, Ollama, OpenRouter, or any OpenAI-compatible router or gateway. For a fully local setup, use Ollama.</p></details>
       <details><summary>How does it attribute background work that finishes after the response?</summary><p>Each test ends with a settle window. RelicDig waits until no request is in flight and nothing has happened for settle_ms (capped by max_settle_ms), so a receipt sent 50 ms after the response is credited to the test that caused it.</p></details>

@@ -8,7 +8,7 @@ All commands print human-readable output by default and an NDJSON event stream w
 
 | Command | Status | What it does |
 | --- | --- | --- |
-| `init [--format yaml\|json\|txt] [--fe PATH] [--be PATH] [--tests PATH] [--force]` | ✅ | Writes a starter config, guessing folders and the backend runtime |
+| `init [--format yaml\|json\|txt] [--fe PATH] [--be PATH] [--tests PATH] [--force]` | ✅ | Writes a starter config, guessing folders, the backend runtime (a `.csproj` means .NET) and the runner (a C# test project means `dotnet`) |
 | `init --from-git` | M6 | Picks repositories from a logged-in provider |
 | `scan` | ✅ | Validates the config, resolves sources and lists files, blocks and tests; runs nothing from your project (`-v` lists every block) |
 | `run [--filter TEXT] [--open] [--fail-on tests,threshold] [--min-frontend-blocks PCT] [--min-backend-blocks PCT] [--settle-ms N] [--keep-raw] [--no-report] [--redact-source] [--yes]` | ✅ | Runs the suite with coverage and writes all reports |

@@ -3,8 +3,15 @@
 
 //! Static test discovery for `scan` (the `run` command asks the runner instead).
 //!
-//! Finds calls to `test`, `it`, `test.only`, `it.only` (and their skip/fixme
-//! forms) and `describe` / `test.describe` titles; nesting is joined by ` › `.
+//! JavaScript and TypeScript: calls to `test`, `it`, `test.only`, `it.only`
+//! (and their skip/fixme forms) and `describe` / `test.describe` titles;
+//! nesting is joined by ` › `.
+//!
+//! C# (for `runner: dotnet`): methods marked as tests by NUnit (`[Test]`,
+//! `[TestCase]`, `[TestCaseSource]`), xUnit (`[Fact]`, `[Theory]`) or MSTest
+//! (`[TestMethod]`, `[DataTestMethod]`) in classes that are not abstract. The
+//! title is `Class › Method`, or `Class › <display name>` when the attribute
+//! gives one (`DisplayName`, `Description`, or MSTest's first argument).
 
 use std::path::Path;
 
@@ -21,6 +28,10 @@ pub struct DiscoveredTest {
     pub line: u32,
     /// Describe titles and the test title, joined by ` › `.
     pub title: String,
+    /// C# only: the method's fully qualified name as `dotnet test` filters it,
+    /// `Namespace.Class.Method` (nested classes joined by `+`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_name: Option<String>,
 }
 
 /// `*.spec.*` / `*.test.*` with a JavaScript or TypeScript extension.
@@ -31,6 +42,14 @@ pub fn is_test_file(path: &Path) -> bool {
     let lang = Lang::from_path(path);
     matches!(lang, Some(l) if l.is_js_family())
         && (name.contains(".spec.") || name.contains(".test."))
+}
+
+/// A C# file outside `bin/` and `obj/`, which may hold test methods.
+pub fn is_csharp_test_source(path: &Path) -> bool {
+    Lang::from_path(path) == Some(Lang::CSharp)
+        && !path
+            .components()
+            .any(|c| matches!(c.as_os_str().to_str(), Some("bin" | "obj")))
 }
 
 const TEST_CALLS: &[&str] = &[
@@ -109,6 +128,7 @@ fn visit(
                         file: file.to_string(),
                         line: node.start_position().row as u32 + 1,
                         title: full.join(" › "),
+                        full_name: None,
                     });
                     return;
                 }
@@ -130,6 +150,16 @@ pub fn discover_in_source(
 ) -> Result<Vec<DiscoveredTest>, ScanError> {
     let tree = parse(lang, text)?;
     let mut out = Vec::new();
+    if lang == Lang::CSharp {
+        let mut cx = CsCx {
+            src: text.as_bytes(),
+            file,
+            namespace: Vec::new(),
+            types: Vec::new(),
+        };
+        visit_cs(tree.root_node(), &mut cx, &mut out);
+        return Ok(out);
+    }
     visit(
         tree.root_node(),
         text.as_bytes(),
@@ -140,8 +170,173 @@ pub fn discover_in_source(
     Ok(out)
 }
 
-/// Tests in every test file under `root` (respecting `.gitignore`, skipping `node_modules`).
+const CS_TEST_ATTRIBUTES: &[&str] = &[
+    "Test",
+    "TestCase",
+    "TestCaseSource",
+    "Fact",
+    "Theory",
+    "SkippableFact",
+    "SkippableTheory",
+    "TestMethod",
+    "DataTestMethod",
+];
+
+struct CsCx<'a> {
+    src: &'a [u8],
+    file: &'a str,
+    /// Namespace parts in scope.
+    namespace: Vec<String>,
+    /// Enclosing classes, outermost first, and whether any is abstract.
+    types: Vec<(String, bool)>,
+}
+
+impl CsCx<'_> {
+    fn text(&self, n: Node<'_>) -> &str {
+        n.utf8_text(self.src).unwrap_or("")
+    }
+}
+
+fn named(node: Node<'_>) -> Vec<Node<'_>> {
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor).collect()
+}
+
+/// `NUnit.Framework.TestAttribute` → `Test`.
+fn attribute_name(attr: Node<'_>, cx: &CsCx<'_>) -> String {
+    let name = attr
+        .child_by_field_name("name")
+        .map(|n| cx.text(n))
+        .unwrap_or("");
+    let last = name.rsplit(['.', ':']).next().unwrap_or(name);
+    let last = last.split('<').next().unwrap_or(last);
+    last.strip_suffix("Attribute").unwrap_or(last).to_string()
+}
+
+/// `DisplayName = "..."`, `Description = "..."`, or a leading string argument.
+fn display_name(attr: Node<'_>, cx: &CsCx<'_>) -> Option<String> {
+    let args = named(attr)
+        .into_iter()
+        .find(|c| c.kind() == "attribute_argument_list")?;
+    for (i, arg) in named(args)
+        .into_iter()
+        .filter(|a| a.kind() == "attribute_argument")
+        .enumerate()
+    {
+        let parts = named(arg);
+        let value = parts
+            .iter()
+            .find(|p| p.kind() == "string_literal" || p.kind() == "verbatim_string_literal");
+        let Some(value) = value else { continue };
+        let key = parts
+            .iter()
+            .find(|p| p.kind() == "identifier")
+            .map(|k| cx.text(*k));
+        let keyed = matches!(key, Some("DisplayName" | "Description"));
+        // MSTest: [TestMethod("display name")]. NUnit's [TestCase("x")] passes data instead.
+        let positional = key.is_none() && i == 0 && attribute_name(attr, cx) == "TestMethod";
+        if keyed || positional {
+            let t = cx.text(*value).trim_start_matches('@').trim_matches('"');
+            if !t.is_empty() {
+                return Some(t.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn visit_cs(node: Node<'_>, cx: &mut CsCx<'_>, out: &mut Vec<DiscoveredTest>) {
+    match node.kind() {
+        "file_scoped_namespace_declaration" | "namespace_declaration" => {
+            let name = node
+                .child_by_field_name("name")
+                .map(|n| cx.text(n).split_whitespace().collect::<String>())
+                .unwrap_or_default();
+            let parts = name.split('.').filter(|p| !p.is_empty()).count();
+            cx.namespace
+                .extend(name.split('.').filter(|p| !p.is_empty()).map(String::from));
+            if node.kind() == "namespace_declaration" {
+                for k in named(node) {
+                    visit_cs(k, cx, out);
+                }
+                cx.namespace.truncate(cx.namespace.len() - parts);
+            }
+            // A file-scoped namespace covers the rest of the file, which follows
+            // as siblings, so it stays in scope.
+        }
+        "class_declaration" | "record_declaration" => {
+            let name = node
+                .child_by_field_name("name")
+                .map(|n| cx.text(n).to_string())
+                .unwrap_or_default();
+            let is_abstract = named(node)
+                .into_iter()
+                .any(|m| m.kind() == "modifier" && cx.text(m) == "abstract");
+            cx.types.push((name, is_abstract));
+            for k in named(node) {
+                visit_cs(k, cx, out);
+            }
+            cx.types.pop();
+        }
+        "method_declaration" => {
+            let attrs: Vec<Node<'_>> = named(node)
+                .into_iter()
+                .filter(|c| c.kind() == "attribute_list")
+                .flat_map(named)
+                .filter(|a| a.kind() == "attribute")
+                .collect();
+            let test_attr = attrs
+                .iter()
+                .find(|a| CS_TEST_ATTRIBUTES.contains(&attribute_name(**a, cx).as_str()));
+            let abstract_type = cx.types.iter().any(|(_, a)| *a);
+            let (Some(attr), false, Some(name)) = (
+                test_attr,
+                abstract_type || cx.types.is_empty(),
+                node.child_by_field_name("name"),
+            ) else {
+                return;
+            };
+            let method = cx.text(name).to_string();
+            let display = attrs
+                .iter()
+                .find_map(|a| display_name(*a, cx))
+                .or_else(|| display_name(*attr, cx));
+            let class = cx.types.last().map(|(n, _)| n.clone()).unwrap_or_default();
+            let types: Vec<&str> = cx.types.iter().map(|(n, _)| n.as_str()).collect();
+            let mut full = cx.namespace.join(".");
+            if !full.is_empty() {
+                full.push('.');
+            }
+            full.push_str(&types.join("+"));
+            full.push('.');
+            full.push_str(&method);
+            out.push(DiscoveredTest {
+                file: cx.file.to_string(),
+                line: name.start_position().row as u32 + 1,
+                title: format!("{class} › {}", display.unwrap_or(method)),
+                full_name: Some(full),
+            });
+        }
+        _ => {
+            for k in named(node) {
+                visit_cs(k, cx, out);
+            }
+        }
+    }
+}
+
+/// JavaScript and TypeScript tests in every spec file under `root` (respecting
+/// `.gitignore`, skipping `node_modules`, `bin` and `obj`).
 pub fn discover_tests(root: &Path) -> Result<Vec<DiscoveredTest>, ScanError> {
+    discover_tests_in(root, false)
+}
+
+/// [`discover_tests`] for `runner: dotnet`: C# test methods.
+pub fn discover_csharp_tests(root: &Path) -> Result<Vec<DiscoveredTest>, ScanError> {
+    discover_tests_in(root, true)
+}
+
+fn discover_tests_in(root: &Path, csharp: bool) -> Result<Vec<DiscoveredTest>, ScanError> {
     let mut files = Vec::new();
     let walker = ignore::WalkBuilder::new(root)
         .require_git(false)
@@ -150,12 +345,25 @@ pub fn discover_tests(root: &Path) -> Result<Vec<DiscoveredTest>, ScanError> {
                 || !(e.file_type().is_some_and(|t| t.is_dir())
                     && matches!(
                         e.file_name().to_str(),
-                        Some("node_modules" | "test-results" | "playwright-report" | ".relicdig")
+                        Some(
+                            "node_modules"
+                                | "test-results"
+                                | "playwright-report"
+                                | ".relicdig"
+                                | "bin"
+                                | "obj"
+                        )
                     ))
         })
         .build();
     for entry in walker.flatten() {
-        if entry.file_type().is_some_and(|t| t.is_file()) && is_test_file(entry.path()) {
+        let is_file = entry.file_type().is_some_and(|t| t.is_file());
+        let wanted = if csharp {
+            is_csharp_test_source(entry.path())
+        } else {
+            is_test_file(entry.path())
+        };
+        if is_file && wanted {
             files.push(entry.into_path());
         }
     }

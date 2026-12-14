@@ -74,7 +74,8 @@ pub fn instrument_js(text: &str, file: &ScannedFile, file_idx: u32, prelude: &st
                     text: ")".into(),
                 });
             }
-            Counter::None => {}
+            // C# bodies are instrumented by the .NET build, never served.
+            Counter::Body { .. } | Counter::None => {}
         }
     }
     inserts.push(Insert {

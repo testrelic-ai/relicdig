@@ -1,15 +1,15 @@
 # RelicDig
 
-> RelicDig is an open-source command-line tool by TestRelic AI (https://testrelic.ai) that runs a web app's Playwright end-to-end suite and records, for every test, which frontend (browser) and backend (server) code that test executed: per-test end-to-end code coverage. It is one self-contained Rust executable with no Node or Python dependency of its own, licensed GPL-3.0-or-later; the code it places inside the app and the report template are MIT.
+> RelicDig is an open-source command-line tool by TestRelic AI (https://testrelic.ai) that runs a web app's Playwright end-to-end suite (JavaScript, TypeScript, or C# with Playwright for .NET) and records, for every test, which frontend (browser) and backend (server) code that test executed: per-test end-to-end code coverage. It is one self-contained Rust executable with no Node or Python dependency of its own, licensed GPL-3.0-or-later; the code it places inside the app and the report template are MIT.
 
 Key facts:
 
 - Answers: what did each E2E test touch; which code does no E2E test reach (gaps); where did a failing test go wrong (frontend or backend); which tests ran the changed code; which tests are missing.
-- How it works: scans the source into blocks (functions, methods, callbacks, branches) with tree-sitter; starts the Node backend under V8 precise coverage over the Chrome DevTools Protocol; puts a gateway in front of the frontend that instruments the JavaScript it serves and forwards backend calls with a W3C traceparent; runs one test at a time with a settle window for async work; correlates everything into per-test blocks and lines (TypeScript via inline source maps).
+- How it works: scans the source into blocks (functions, methods, callbacks, branches) with tree-sitter; starts a Node backend under V8 precise coverage over the Chrome DevTools Protocol, or builds a .NET backend with a probe call at the start of every block and reads the probe; puts a gateway in front of the frontend that instruments the JavaScript it serves and forwards backend calls with a W3C traceparent; runs one test at a time with a settle window for async work; correlates everything into per-test blocks and lines (TypeScript via inline source maps).
 - Needs no changes to the app or tests; the suite only has to read its base URL from an environment variable (E2E_BASE_URL by default).
 - Outputs per run: results.json (schema v1), an offline HTML report (Overview, Tests, Test detail, Coverage with code search, Gaps, Suggested tests), LCOV with one TN: section per test, Cobertura XML, a Markdown summary, and suggestions.json.
 - AI-suggested tests (optional): `relicdig suggest` or `relicdig run --suggest` asks Ostra, Claude (Anthropic), OpenAI, Ollama, OpenRouter or any OpenAI-compatible router for the missing E2E tests; the answer is schema-checked against the run's gaps and shown as drafts, never run. Keys come from an environment variable; `--dry-run` sends nothing.
-- Works today: Playwright; Node.js backends (JavaScript, TypeScript through tsx); static frontends served by RelicDig; Windows, macOS, Linux; install with `curl -fsSL https://is.gd/relicdig | sh` (Linux, macOS) or `irm https://is.gd/relicdig_ps | iex` (Windows PowerShell), which install the prebuilt executable from the latest GitHub release into ~/.relicdig/bin with no Rust needed; or from source with `cargo install --git https://github.com/testrelic-ai/relicdig relicdig`. Planned: Python backends, dev-server frontends, cloud Git, PR comments and impact, workers, code signing.
+- Works today: Playwright (JavaScript, TypeScript) and Playwright for .NET on NUnit, MSTest or xUnit through `dotnet test` (C#); Node.js backends (JavaScript, TypeScript through tsx); .NET backends in C#, such as ASP.NET Core (`runtime: dotnet`, `entry: App.csproj`; needs the .NET SDK 8 or later); static frontends served by RelicDig; Windows, macOS, Linux; install with `curl -fsSL https://is.gd/relicdig | sh` (Linux, macOS) or `irm https://is.gd/relicdig_ps | iex` (Windows PowerShell), which install the prebuilt executable from the latest GitHub release into ~/.relicdig/bin with no Rust needed; or from source with `cargo install --git https://github.com/testrelic-ai/relicdig relicdig`. Planned: Python backends, dev-server frontends, cloud Git, PR comments and impact, workers, code signing.
 - Commands: init, scan, run, report, suggest, about.
 
 ## Docs
@@ -22,6 +22,7 @@ Key facts:
 - [Configuration](https://raw.githubusercontent.com/testrelic-ai/relicdig/main/docs/configuration.md): relicdig.yaml / .json / .txt, including the `ai` block
 - [Commands](https://raw.githubusercontent.com/testrelic-ai/relicdig/main/docs/commands.md): every command, flag, exit code and the run folder
 - [Build status](https://raw.githubusercontent.com/testrelic-ai/relicdig/main/docs/status.md): milestones and how each was verified
+- [C# and .NET](https://raw.githubusercontent.com/testrelic-ai/relicdig/main/docs/decisions/0010-csharp-dotnet.md): how .NET backends are built with probes and C# tests run with `dotnet test`
 
 ## Data contracts
 

@@ -18,9 +18,9 @@ flowchart LR
     subgraph RS["relicdig (one Rust executable)"]
         CFG["rd-config<br/>load + validate relicdig.yaml"]
         SCAN["rd-scan<br/>tree-sitter: blocks + line rules"]
-        RUN["rd-runner<br/>Playwright, one test at a time"]
+        RUN["rd-runner<br/>Playwright or dotnet test, one test at a time"]
         GW["rd-gateway<br/>serves + instruments the frontend<br/>proxies backend routes, adds traceparent"]
-        COL["rd-collect<br/>V8 precise coverage over the inspector"]
+        COL["rd-collect<br/>Node: V8 precise coverage<br/>.NET: probes built into the app"]
         COR["rd-correlate<br/>per-test blocks and lines"]
         MODEL["rd-model<br/>results.json (schema v1)"]
         REP["rd-report<br/>HTML · LCOV · Cobertura · Markdown"]
@@ -28,11 +28,11 @@ flowchart LR
     end
     SRC[("Your source code")] --> SCAN
     CFG --> SCAN
-    RUN -- "one test, base URL = gateway" --> E2E["Your Playwright suite"]
+    RUN -- "one test, base URL = gateway" --> E2E["Your E2E suite<br/>Playwright · Playwright for .NET"]
     E2E -- "browser + API calls" --> GW
     GW -- "instrumented JS + block hits" --> BROWSER["Browser"]
-    GW -- "/api/* + traceparent" --> BE["Your backend<br/>node --inspect-brk"]
-    COL <-->|Chrome DevTools Protocol| BE
+    GW -- "/api/* + traceparent" --> BE["Your backend<br/>Node under the inspector<br/>.NET built with probes"]
+    COL <-->|"inspector (Node) · probe (.NET), 127.0.0.1"| BE
     GW --> COR
     COL --> COR
     SCAN --> COR
@@ -53,17 +53,17 @@ sequenceDiagram
     autonumber
     participant RS as relicdig
     participant GW as Gateway
-    participant BE as Backend (V8 inspector)
+    participant BE as Backend (V8 inspector or .NET probe)
     participant PW as Playwright (one test)
     RS->>GW: open window for test T (new trace id)
-    RS->>BE: reset coverage counters (take + discard precise coverage)
+    RS->>BE: reset coverage counters (V8: take + discard · .NET: RESET)
     RS->>PW: run T with E2E_BASE_URL = gateway URL
     PW->>GW: page loads, clicks, API calls
     GW-->>PW: frontend JS instrumented with block counters
     GW->>BE: proxied requests, each with a traceparent for T
     PW-->>RS: pass / fail, duration, error
     RS->>RS: settle window: wait until no request is in flight and nothing happened for settle_ms (capped by max_settle_ms)
-    RS->>BE: read precise coverage (functions + block ranges, call counts)
+    RS->>BE: read coverage (V8: function and block ranges · .NET: blocks that ran)
     RS->>GW: close window: browser block hits + request log for T
     RS->>RS: correlate into per-file blocks and lines for T, write tests/T.json
 ```
@@ -76,17 +76,17 @@ The settle window is what attributes work that finishes after the response (a re
 | --- | --- |
 | `relicdig` | The CLI (`init`, `scan`, `run`, `report`, `suggest`, `about`, …), run orchestration, the run folder, exit codes, human and NDJSON output, log redaction. |
 | `rd-config` | Loads `relicdig.yaml` / `.yml` / `.json` / `.txt` into one validated model; every problem is reported at once with file, line and a fix; `${ENV}` expansion. |
-| `rd-scan` | Parses JavaScript, TypeScript, JSX, TSX and Python with tree-sitter into **blocks** (functions, methods, callbacks, branches) with stable IDs, and classifies every line (code, neutral, header). Cached by content hash. |
+| `rd-scan` | Parses JavaScript, TypeScript, JSX, TSX, Python and C# with tree-sitter into **blocks** (functions, methods, callbacks, branches) with stable IDs, and classifies every line (code, neutral, header). Cached by content hash. Also finds the tests in C# test files (NUnit, xUnit, MSTest). |
 | `rd-gateway` | One HTTP server per stack: serves the frontend and injects block counters into the JavaScript it serves, forwards backend routes (whole path segments) with a W3C `traceparent` per test, and keeps per-test windows of browser hits and requests. |
-| `rd-collect` | Starts each Node backend under `--inspect-brk`, switches on V8 precise coverage (call counts, block coverage) over the Chrome DevTools Protocol before user code runs, resets and reads it around each test, detects crashes. |
-| `rd-runner` | The Playwright adapter: lists tests from the JSON reporter, runs exactly one test per process against the gateway, parses outcomes and errors. |
+| `rd-collect` | Node: starts each backend under `--inspect-brk`, switches on V8 precise coverage (call counts, block coverage) over the Chrome DevTools Protocol before user code runs, resets and reads it around each test. .NET: builds the app with a probe call at the start of every block, starts it, and resets and reads the probe around each test. Detects crashes for both. |
+| `rd-runner` | Test runner adapters. Playwright: lists tests from the JSON reporter, runs exactly one test per process against the gateway, parses outcomes and errors. `dotnet test`: builds the test project once, runs one C# test per process with a `--filter`, and reads its outcome from a TRX report. |
 | `rd-correlate` | Turns raw signals into per-test file coverage: paints V8 ranges per byte (UTF-16 aware), maps transpiled scripts (TypeScript via `tsx`) back to the source through inline source maps, applies the line rules. |
 | `rd-model` | The data contracts: `results.json` (schema v1) and `suggestions.json`, with JSON Schemas generated from the types. |
 | `rd-report` | Writes the offline HTML report, LCOV (one `TN:` section per test plus a merged section), Cobertura and a Markdown summary. |
 | `rd-suggest` | AI-suggested tests: numbers the gaps, builds the prompt, calls the provider (OpenAI Chat Completions or Anthropic Messages, streamed), checks the answer. |
 | `rd-git`, `rd-publish` | Interfaces for cloud Git sources and PR comments (milestones M6 and M8). |
 
-Agents that run inside your processes are small, MIT-licensed and embedded in the binary: the browser prelude (`agents/browser/prelude.js`) and the Node bootloader (`agents/node/boot.cjs`).
+Agents that run inside your processes are small, MIT-licensed and embedded in the binary: the browser prelude (`agents/browser/prelude.js`), the Node bootloader (`agents/node/boot.cjs`), and for .NET the probe (`agents/dotnet/RelicDigProbe.cs`) and the build hook that compiles it into your app (`agents/dotnet/RelicDig.targets`).
 
 ## From raw signals to per-test coverage
 
@@ -95,6 +95,8 @@ Agents that run inside your processes are small, MIT-licensed and embedded in th
 **Lines.** Every line is code, neutral or a header. Blank lines, comments, closing braces and module-level code (which runs once at start-up, not per test) are neutral and never counted. A function's header line counts as hit exactly when the function ran. See [decision 0003](decisions/0003-line-and-block-rules.md).
 
 **Backend (V8).** For each test, V8 reports, per script, the ranges of every function and block with a call count. RelicDig paints those ranges byte by byte (inner ranges override outer ones; offsets are UTF-16 code units, so non-ASCII source is handled) and asks, for each block and line, whether its first code byte was painted with a count above zero. When the backend runs TypeScript through a loader (`NODE_OPTIONS=--import tsx`), the script V8 ran is not the file on disk; RelicDig reads the script's inline source map and maps each probe from the `.ts` file into the script ([decision 0008](decisions/0008-typescript-backends.md)).
+
+**Backend (.NET).** RelicDig writes a copy of each C# file with `global::RelicDig.Agent.Probe.Hit(file, block);` at the start of every block and builds the app from those copies, into its own folder. No line breaks change, and a `#line` directive keeps the original file names and lines in compiler messages and stack traces. A lambda's expression body is first probed as `return expr;`. If the compiler refuses that, the lambda is a void lambda (probed as `expr;`) or an expression tree (no probe; it counts with its enclosing block). The probe keeps one counter table per process and answers `RESET` and `TAKE` on `127.0.0.1`. A line takes the status of the block that owns it, as on the frontend ([decision 0010](decisions/0010-csharp-dotnet.md)).
 
 **Frontend (gateway).** The gateway rewrites the JavaScript it serves so that each block increments a counter (`__rd(file, block)`), and the browser prelude posts hits to the gateway, which files them under the open test window.
 
@@ -155,7 +157,7 @@ Details: [decision 0007](decisions/0007-ai-suggested-tests.md) and [configuratio
 - **Keys** are read from the environment variable named in `ai.api_key_env`, sent only in a request header, and never written to the config, results, report, prompt file or logs (logs redact tokens).
 - **What a model sees** is saved verbatim as `suggestions/prompt.md` and shown in the report; `send: outline` sends names and line ranges only; `--dry-run` sends nothing.
 - **The report** makes no network requests and needs no server; `--redact-source` leaves source code out of it.
-- **Your processes** run with the agents only: the browser prelude and the Node bootloader, both MIT-licensed, so instrumenting a proprietary app creates no GPL obligations.
+- **Your processes** run with the agents only: the browser prelude, the Node bootloader and the .NET probe, all MIT-licensed, so instrumenting a proprietary app creates no GPL obligations. The .NET probe listens on `127.0.0.1` only and answers only requests that carry RelicDig's random token. Your C# files are never changed: RelicDig builds from copies under `.relicdig/` into its own output folder.
 
 ## Distribution
 

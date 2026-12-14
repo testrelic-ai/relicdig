@@ -1,0 +1,15 @@
+# RelicDig example: static frontend (serve mode), ASP.NET Core backend,
+# Playwright for .NET tests on NUnit.
+version: 1
+project: shop-dotnet
+frontend: { root: frontend/src }
+backend:
+  name: api
+  root: backend
+  runtime: dotnet
+  entry: backend/Shop.Api.csproj
+  routes: [/api]
+  env: { ASPNETCORE_ENVIRONMENT: Development }
+e2e: { root: tests, runner: dotnet }
+# The crash drill is only for RelicDig's own tests.
+exclude: ["**/CrashDrill.cs"]

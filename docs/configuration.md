@@ -41,6 +41,34 @@ backend.routes = /api
 e2e.root = tests
 ```
 
+### C# and .NET
+
+A .NET backend names its project file in `entry`; RelicDig builds it with probes and starts it (see [decision 0010](decisions/0010-csharp-dotnet.md)). C# tests run with `runner: dotnet`:
+
+```yaml
+version: 1
+project: acme-shop
+frontend: { root: frontend/src }
+backend:
+  root: src/Shop.Api
+  runtime: dotnet
+  entry: src/Shop.Api/Shop.Api.csproj
+  routes: [/api]
+  env: { ASPNETCORE_ENVIRONMENT: Development }   # launchSettings.json is not read
+e2e: { root: tests/Shop.E2E, runner: dotnet }     # Playwright for .NET on NUnit, MSTest or xUnit
+```
+
+The machine that runs `relicdig run` needs the .NET SDK (8 or later). RelicDig sets `ASPNETCORE_URLS` to the backend's port unless `env` sets it. The C# tests read their base URL from `E2E_BASE_URL`, for example in an NUnit `PageTest`:
+
+```csharp
+public override BrowserNewContextOptions ContextOptions() => new()
+{
+    BaseURL = Environment.GetEnvironmentVariable("E2E_BASE_URL"),
+};
+```
+
+A C# backend can be tested by a JavaScript or TypeScript Playwright suite too, and C# tests can test a Node backend: the backend's `runtime` and the tests' `runner` are independent.
+
 ## Full form
 
 Named sources, each a local path or a Git repository (Git sources arrive in milestone M6), plus the roles that point at them:
@@ -68,7 +96,7 @@ backend:
   - name: api
     source: api
     root: src
-    runtime: python              # node | python (python arrives in M5)
+    runtime: python              # node | dotnet | python (python arrives in M5)
     start: uvicorn app.main:app --port ${PORT} --workers 1
     routes: [/api, /auth]
     env: { DATABASE_URL: "${API_DB_URL}" }
@@ -101,15 +129,15 @@ thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 | `frontend.sourcemaps` | bool | true | Map generated JS back to `root` |
 | `backend` | object or list | | One entry per backend process |
 | `backend[].name` | string | `backend` | Used in logs and reports |
-| `backend[].runtime` | `node` \| `python` | required | |
-| `backend[].entry` | path | | Node only: started as `node --inspect-brk=... <entry>` (relative to the source). A TypeScript entry works with a loader, e.g. `env: { NODE_OPTIONS: "--import tsx" }`: coverage maps back to the `.ts` files through the loader's inline source maps |
+| `backend[].runtime` | `node` \| `dotnet` \| `python` | required | `python` arrives in M5 |
+| `backend[].entry` | path | | Node: started as `node --inspect-brk=... <entry>` (relative to the source). A TypeScript entry works with a loader, e.g. `env: { NODE_OPTIONS: "--import tsx" }`: coverage maps back to the `.ts` files through the loader's inline source maps. .NET (required): the app's `.csproj`, built with probes into `.relicdig/dotnet/<name>/` and started as `dotnet <app>.dll` from the project's folder |
 | `backend[].ready_timeout_s` | int | 30 | Longest wait for the backend's inspector and port (raise it for servers that migrate a database at start-up) |
-| `backend[].start` | command | | Any start command; Node uses the bootloader |
+| `backend[].start` | command | | Any start command; Node uses the bootloader. Not for .NET, which RelicDig builds and starts itself |
 | `backend[].port` | int | allocated | Exposed as `${PORT}` |
 | `backend[].routes` | list | `[/api]` | Path prefixes forwarded to this backend, matched on whole segments (`/api` never matches `/api.js`) |
 | `backend[].env` | map | | Extra env vars; `${RD_WORKER}` is the worker index |
-| `e2e.runner` / `.command` / `.install` | enum / command / command | `playwright` / `npx playwright test` / none | |
-| `e2e.project` | string | first project | Playwright project to run |
+| `e2e.runner` / `.command` / `.install` | enum / command / command | `playwright` / `npx playwright test` / none | `runner: dotnet` runs C# tests with `dotnet test`, one at a time, and takes no `command` |
+| `e2e.project` | string | first project | Playwright project to run. With `runner: dotnet`, the test project's `.csproj` (relative to `root`); by default the only one in `root` |
 | `e2e.base_url_env` | string | `E2E_BASE_URL` | Env var the suite reads its base URL from |
 | `run.workers` / `.mode` / `.settle_ms` / `.max_settle_ms` / `.test_timeout_s` | | 1 / spawn / 300 / 5000 / 120 | |
 | `include` / `exclude` | globs | | Applied to the frontend and backend roots |
@@ -122,7 +150,7 @@ thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 | `ai.send` | `snippets` \| `outline` | `snippets` | `outline` sends block names and line ranges only, no code |
 | `ai.max_suggestions` / `ai.timeout` | int / duration | 10 / `120s` | Most suggestions kept; longest wait for the model to answer or send the next part |
 
-Defaults always exclude `node_modules`, `dist`, `build`, `.next`, `coverage`, `*.min.js`, `*.d.ts`, test files (`*.spec.*`, `*.test.*`, `__tests__`), `.gitignore`d files and the e2e root.
+Defaults always exclude `node_modules`, `dist`, `build`, `.next`, `coverage`, `*.min.js`, `*.d.ts`, test files (`*.spec.*`, `*.test.*`, `__tests__`), C# in `bin/` and `obj/`, generated C# (`*.Designer.cs`, `*.g.cs`), `.gitignore`d files and the e2e root.
 
 ## AI-suggested tests
 

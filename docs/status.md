@@ -33,11 +33,21 @@ The v1 build plan has ten milestones in strict order (see the build spec). This 
 
 **TypeScript backends.** Node backends that run TypeScript through a loader (`NODE_OPTIONS=--import tsx`) are measured on their `.ts` files through the loader's inline source maps ([decision 0008](decisions/0008-typescript-backends.md)); `backend[].ready_timeout_s` lets slow-starting servers finish their migrations. First real use: a dogfood run on the API suite of one of TestRelic's own TypeScript services (100 tests, 27 server files measured).
 
+## C# and .NET (2026-12-14)
+
+**.NET backends and C# tests.** `runtime: dotnet` measures a C# backend per test, and `runner: dotnet` runs C# tests with `dotnet test`, one at a time ([decision 0010](decisions/0010-csharp-dotnet.md)).
+- **Scanner.** tree-sitter-c-sharp. Snapshot tests cover methods, accessors, operators, local functions, lambdas, merged `switch` labels, `#if`/`#region` lines and stable IDs, and C# test discovery is checked for NUnit, xUnit and MSTest.
+- **Collector.** RelicDig builds the app from probed copies of its files through an MSBuild hook, into `.relicdig/dotnet/<backend>/`, and reads a probe compiled into the app.
+  - `crates/rd-collect/tests/dotnet_build.rs` builds a real ASP.NET Core app under `TreatWarningsAsErrors`. It checks that a void lambda falls back to a statement probe, that an expression tree gets none and counts with its enclosing lambda, that a remembered step-down needs one build, and the per-request hits.
+- **Example.** `examples/shop-dotnet` is the shop-node frontend and API as an ASP.NET Core minimal API, with five Playwright for .NET tests on NUnit. Its per-test results match `tests/golden/shop-dotnet.json`: the receipt sent 50 ms after the response belongs to "guest pays with card", and a crash and restart behave as for Node.
+- **CI.** A new CI job runs all of these on Linux, Windows and macOS (`RELICDIG_E2E_DOTNET=1`) and checks a C# run's LCOV with `genhtml` and its Cobertura against the DTD. The HTML report of a C# run passes `tests/report/check.cjs`.
+
 ## Known limits of this build
 
 - Only local sources; Git sources, `auth`, `publish` and `impact` report the milestone that delivers them.
 - Frontend serve mode only (static files); dev servers need proxy mode (M4).
-- Node backends only; one worker; spawn mode only.
+- Node and .NET backends only; one worker; spawn mode only.
+- .NET backends are block-precise (a line takes the status of the block that owns it, as on the frontend); VB.NET, F# and Razor files are not measured; `dotnet test` runs in VSTest mode, not the Microsoft.Testing.Platform mode.
 - The `boot.cjs` path for Node `start:` commands is written but not yet covered by an end-to-end test (M5).
 - Report size budget: a synthetic 2,000-test × 3,000-file report (25 MB `data.js`) opened in 1.1 s in headless Chromium on a 32-thread desktop, with every view working; it has not been measured on a typical laptop.
 - Scan budget (10,000 files, 100,000 blocks, release build, `RAYON_NUM_THREADS=4`): **warm 0.59 s** (budget 1 s, met); **cold 5.9 s** (budget 5 s, not met). On 32 threads, cold is 4.3 s. Most of the cold time is writing one cache file per source file on Windows; a single packed cache per scan is the planned fix.

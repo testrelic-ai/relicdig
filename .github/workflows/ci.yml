@@ -88,6 +88,46 @@ jobs:
           (cd examples/shop-node && genhtml "$RUN/lcov.info" --branch-coverage --function-coverage -o "$RUNNER_TEMP/genhtml")
           xmllint --noout --dtdvalid crates/rd-report/tests/coverage-04.dtd "$RUN/cobertura.xml"
 
+  e2e-dotnet:
+    name: C# example end to end (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: build the C# tests and install their browser
+        shell: bash
+        working-directory: examples/shop-dotnet/tests
+        run: |
+          dotnet build
+          pwsh bin/Debug/net10.0/playwright.ps1 install --with-deps chromium
+      - name: lambda probes, golden results and crash recovery
+        env:
+          RELICDIG_E2E_DOTNET: "1"
+        run: |
+          cargo test -p rd-collect --test dotnet_build
+          cargo test -p relicdig --test examples shop_dotnet -- --test-threads=1
+      - name: genhtml accepts the LCOV file; Cobertura validates against its DTD
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: examples/shop-dotnet
+        run: |
+          cargo run -q -p relicdig -- run --run-dir "$RUNNER_TEMP/rs" || test $? -eq 1
+          RUN="$RUNNER_TEMP/rs/$(cat "$RUNNER_TEMP/rs/latest" 2>/dev/null || readlink "$RUNNER_TEMP/rs/latest")"
+          sudo apt-get install -y lcov libxml2-utils
+          genhtml "$RUN/lcov.info" --branch-coverage --function-coverage -o "$RUNNER_TEMP/genhtml"
+          xmllint --noout --dtdvalid ../../crates/rd-report/tests/coverage-04.dtd "$RUN/cobertura.xml"
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
@@ -115,5 +155,5 @@ jobs:
             if ! head -n3 "$f" | grep -q "SPDX-License-Identifier: MIT"; then
               echo "missing MIT header: $f"; missing=1
             fi
-          done < <(git ls-files 'agents/**/*.js' 'agents/**/*.cjs' 'agents/**/*.py' 'agents/**/*.ts' 'assets/report/*.html' 'assets/report/*.js' 'assets/report/*.css')
+          done < <(git ls-files 'agents/**/*.js' 'agents/**/*.cjs' 'agents/**/*.py' 'agents/**/*.ts' 'agents/**/*.cs' 'agents/**/*.targets' 'assets/report/*.html' 'assets/report/*.js' 'assets/report/*.css')
           exit $missing

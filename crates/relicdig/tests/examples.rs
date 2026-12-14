@@ -280,3 +280,105 @@ fn shop_node_suggests_the_missing_tests() {
     let data = std::fs::read_to_string(run_dir.join("report/data.js")).unwrap();
     assert!(data.contains(r#""suggest":{"state":"ok""#));
 }
+
+/// The C# example also needs the .NET SDK and Playwright for .NET's browsers,
+/// so it runs only with `RELICDIG_E2E_DOTNET=1`.
+fn dotnet_enabled() -> bool {
+    std::env::var_os("RELICDIG_E2E_DOTNET").is_some()
+}
+
+#[test]
+fn shop_dotnet_matches_golden() {
+    if !dotnet_enabled() {
+        eprintln!("skipped: set RELICDIG_E2E_DOTNET=1");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let (code, results) = run("shop-dotnet", &[], &[], tmp.path());
+    assert_eq!(code, 1, "one test fails on purpose, so the exit code is 1");
+    assert_eq!(results["run"]["runner"]["name"], "dotnet test");
+    let n = normalise(&results);
+    let table: Vec<(String, u64, u64, usize)> = n["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["title"].as_str().unwrap().to_string(),
+                t["frontend_blocks"].as_u64().unwrap(),
+                t["backend_blocks"].as_u64().unwrap(),
+                t["requests"].as_array().unwrap().len(),
+            )
+        })
+        .collect();
+    // The same frontend and API as shop-node; the C# backend has its own blocks
+    // (one lambda per endpoint, no request router).
+    let expect = [
+        ("CheckoutTests › declined card shows error", 3, 4, 1),
+        ("CheckoutTests › empty card number blocked", 3, 0, 0),
+        ("CheckoutTests › guest pays with card", 3, 5, 1),
+        ("CouponTests › apply valid coupon", 4, 2, 1),
+        ("CouponTests › reject expired coupon", 4, 3, 1),
+    ];
+    let expect: Vec<(String, u64, u64, usize)> = expect
+        .iter()
+        .map(|(t, f, b, r)| (t.to_string(), *f, *b, *r))
+        .collect();
+    assert_eq!(table, expect);
+    // The receipt runs 50 ms after the response and must belong to "guest pays".
+    let guest = n["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == "CheckoutTests › guest pays with card")
+        .unwrap();
+    let blocks = &guest["files"]["backend/Orders.cs"]["blocks"];
+    assert!(
+        blocks
+            .as_array()
+            .unwrap()
+            .contains(&json!("Orders.SendReceipt(Order)")),
+        "{blocks}"
+    );
+    check_golden("shop-dotnet", &n);
+}
+
+#[test]
+fn shop_dotnet_survives_a_backend_crash() {
+    if !dotnet_enabled() {
+        eprintln!("skipped: set RELICDIG_E2E_DOTNET=1");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = tmp.path().join("crash.marker");
+    let marker = marker.to_string_lossy().into_owned();
+    let (code, results) = run(
+        "shop-dotnet",
+        &["-c", "relicdig.crash.yaml", "--filter", "CouponTests"],
+        &[("SHOP_CRASH_MARKER", &marker)],
+        &tmp.path().join("out"),
+    );
+    assert_eq!(code, 5, "a collector failure exits 5");
+    let tests = results["tests"].as_array().unwrap();
+    assert_eq!(tests.len(), 2);
+    assert_eq!(tests[0]["status"], "infra_error");
+    assert!(
+        tests[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("exited during the test"),
+        "{}",
+        tests[0]["error"]
+    );
+    // Killed mid-request: the gateway answers 502, or the window closes first (0).
+    let status = &tests[0]["requests"][0]["status"];
+    assert!(
+        *status == 502 || *status == 0,
+        "the request that crashed the backend is kept: {status}"
+    );
+    assert_eq!(
+        tests[1]["status"], "passed",
+        "the stack restarted and the next test ran"
+    );
+    assert_eq!(tests[1]["requests"][0]["status"], 400);
+}

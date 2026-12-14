@@ -1284,14 +1284,18 @@ version = "0.2.0"
 dependencies = [
  "async-trait",
  "futures-util",
+ "insta",
  "process-wrap",
+ "rd-scan",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tokio",
  "tokio-tungstenite",
  "tracing",
  "url",
+ "uuid",
  "which",
 ]
 
@@ -1397,10 +1401,13 @@ version = "0.2.0"
 dependencies = [
  "async-trait",
  "process-wrap",
+ "quick-xml",
  "rd-model",
+ "rd-scan",
  "regex",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tokio",
  "tracing",
@@ -1424,6 +1431,7 @@ dependencies = [
  "thiserror",
  "tracing",
  "tree-sitter",
+ "tree-sitter-c-sharp",
  "tree-sitter-javascript",
  "tree-sitter-python",
  "tree-sitter-typescript",
@@ -2280,6 +2288,16 @@ dependencies = [
  "regex",
  "serde_json",
  "streaming-iterator",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-c-sharp"
+version = "0.24.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54b3cdb7aeae9018e60908aa18937708de29338c83ecf3701de534b23d365c30"
+dependencies = [
+ "cc",
  "tree-sitter-language",
 ]
 

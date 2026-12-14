@@ -3,11 +3,13 @@
 
 //! Backend coverage collectors behind one trait.
 //!
-//! v1 ships `node` (V8 precise coverage over the inspector protocol) and, from
-//! M5, `python` (an agent wrapping coverage.py). Go, JVM, .NET and Rust
-//! collectors plug in later without touching the orchestrator.
+//! `node` measures V8 precise coverage over the inspector protocol; `dotnet`
+//! reads block hits from a probe compiled into an instrumented build of the
+//! app; from M5, `python` wraps coverage.py. Go, JVM and Rust collectors plug
+//! in later without touching the orchestrator.
 
 mod cdp;
+pub mod dotnet;
 pub mod node;
 pub mod proc;
 
@@ -17,6 +19,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
+pub use dotnet::{BlockHits, DotnetApp, DotnetCollector};
 pub use node::{Launch, NodeCollector};
 
 #[derive(thiserror::Error, Debug)]
@@ -102,8 +105,16 @@ pub struct LineHits {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum RawBackendCoverage {
-    V8 { scripts: Vec<V8Script> },
-    Lines { files: Vec<LineHits> },
+    V8 {
+        scripts: Vec<V8Script>,
+    },
+    Lines {
+        files: Vec<LineHits>,
+    },
+    /// Block IDs per file (.NET).
+    Blocks {
+        files: Vec<BlockHits>,
+    },
 }
 
 #[async_trait]

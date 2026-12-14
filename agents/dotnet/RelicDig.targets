@@ -1,0 +1,47 @@
+<!--
+  SPDX-License-Identifier: MIT
+  Copyright (c) 2026 TestRelic AI and RelicDig contributors
+
+  RelicDig build hook for C# projects. `relicdig run` passes it to `dotnet build`
+  as CustomAfterMicrosoftCommonTargets, with RelicDigMap naming a generated file
+  that lists each measured source file and its instrumented copy. Just before
+  the compiler runs, each listed file in this project is swapped for its copy
+  and the probe (RelicDigProbe.cs and RelicDigLayout.g.cs) is added. The copies
+  start with a #line directive, so stack traces and caller info still name your
+  files and lines. Compiler errors go to RelicDigOut as SARIF, so RelicDig can
+  tell which probe a lambda could not take. Without RelicDigMap this file
+  does nothing.
+-->
+<Project>
+  <PropertyGroup Condition="'$(RelicDigMap)' != '' and '$(Language)' == 'C#'">
+    <!-- Several assemblies each get an internal copy of the probe class. -->
+    <NoWarn>$(NoWarn);CS0436</NoWarn>
+    <!-- Style rules must not fail a build of the instrumented copies. -->
+    <RunAnalyzers>false</RunAnalyzers>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <MSBuildTreatWarningsAsErrors>false</MSBuildTreatWarningsAsErrors>
+    <CodeAnalysisTreatWarningsAsErrors>false</CodeAnalysisTreatWarningsAsErrors>
+    <WarningsAsErrors></WarningsAsErrors>
+    <ErrorLog>$(RelicDigOut)$(MSBuildProjectName).sarif,version=2.1</ErrorLog>
+    <!-- Never glob RelicDig's own folder (copies, build output, runs) into the project. -->
+    <DefaultItemExcludes Condition="'$(RelicDigExclude)' != ''">$(DefaultItemExcludes);$(RelicDigExclude)**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <Import Project="$(RelicDigMap)" Condition="'$(RelicDigMap)' != '' and '$(Language)' == 'C#' and Exists('$(RelicDigMap)')" />
+
+  <Target Name="RelicDigSwapSources" BeforeTargets="CoreCompile" Condition="'$(RelicDigMap)' != '' and '$(Language)' == 'C#'">
+    <ItemGroup>
+      <_RelicDigCompile Include="@(Compile->'%(FullPath)')" />
+      <_RelicDigElsewhere Include="@(RelicDigSource)" Exclude="@(_RelicDigCompile)" />
+      <_RelicDigHere Include="@(RelicDigSource)" Exclude="@(_RelicDigElsewhere)" />
+      <Compile Remove="@(_RelicDigHere)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" />
+      <Compile Include="@(_RelicDigHere->'%(Instrumented)')" />
+      <Compile Include="$(RelicDigAgent);$(RelicDigLayout)" Condition="'@(_RelicDigHere)' != ''" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Where the app was built, for `relicdig run` to start it. -->
+  <Target Name="RelicDigWriteTargetPath" AfterTargets="Build" Condition="'$(RelicDigMap)' != '' and '$(Language)' == 'C#' and '$(MSBuildProjectFullPath)' == '$(RelicDigEntry)'">
+    <WriteLinesToFile File="$(RelicDigOut)entry.txt" Lines="$(TargetPath)" Overwrite="true" />
+  </Target>
+</Project>

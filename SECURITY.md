@@ -36,8 +36,8 @@ Fixes are released as a new version; there are no backports while RelicDig is be
 In scope: this repository and what it ships.
 
 - **The `relicdig` command** (and its `trdig` alias): for example, writing outside the run folder, leaking an API key, or a flaw in how it handles a project, its config or a model's answer.
-- **The code RelicDig places inside your app:** the browser prelude (`agents/browser/`) and the Node bootloader (`agents/node/`).
-- **The gateway and the coverage collector:** both listen on `127.0.0.1` only, and only while a run is in progress.
+- **The code RelicDig places inside your app:** the browser prelude (`agents/browser/`), the Node bootloader (`agents/node/`), and the .NET probe and build hook (`agents/dotnet/`).
+- **The gateway and the coverage collectors:** they listen on `127.0.0.1` only, and only while a run is in progress; the .NET probe also requires a per-run token.
 - **The HTML report** (`assets/report/`): for example, script injection through test titles, error messages, source code or AI suggestions.
 - **AI-suggested tests:** model answers are untrusted; for example, a way to get a draft written outside the test folder or run instead of shown.
 - **Installers and releases:** `relicdig-installer.sh`, `relicdig-installer.ps1`, the release workflow, checksums and attestations.
@@ -46,7 +46,7 @@ In scope: this repository and what it ships.
 Out of scope:
 
 - **Running RelicDig on a project you don't trust.** RelicDig starts the backend and runs the test command your config names, exactly as `npm test` would. Treat `relicdig.yaml` as code.
-- **Local attackers on the same machine during a run.** The gateway and the Node inspector listen on loopback; a process already running as you can reach them, as it could reach your app.
+- **Local attackers on the same machine during a run.** The gateway, the Node inspector and the .NET probe listen on loopback; a process already running as you can reach them (and read the probe's token from the app's environment), as it could reach your app.
 - **Vulnerabilities in the app under test**, or in third-party dependencies that do not affect RelicDig. Report those upstream; tell us if RelicDig is affected.
 - **The executables are not code-signed yet.** This is known: macOS and Windows may warn when an archive is downloaded in a browser.
 - **The third-party services** a user chooses for AI-suggested tests, and the is.gd link shortener behind the short install links.

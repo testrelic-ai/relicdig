@@ -12,7 +12,7 @@ use crate::{Lang, ScanBlock};
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LineInfo {
     /// First byte that is code: not whitespace, not inside a comment, and not
-    /// a closing character (`} ] ) ; ,`). `None` for blank, comment-only and
+    /// a closing character (`} ] ) ; ,`, and `{` in C#). `None` for blank, comment-only and
     /// closing-only lines, which are always neutral.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_code: Option<usize>,
@@ -37,8 +37,12 @@ pub fn line_starts(src: &[u8]) -> Vec<usize> {
     v
 }
 
-fn is_closing(b: u8) -> bool {
-    matches!(b, b'}' | b']' | b')' | b';' | b',')
+/// Characters that never start a line's code. In C#, braces usually sit on a
+/// line of their own (`{` after a signature, an `if` or an initializer), so an
+/// opening brace is skipped too; a line such as `{ return x; }` still counts
+/// from `return`.
+fn is_closing(b: u8, lang: Lang) -> bool {
+    matches!(b, b'}' | b']' | b')' | b';' | b',') || (b == b'{' && lang == Lang::CSharp)
 }
 
 /// End of the comment containing `pos`, if any. `comments` is sorted.
@@ -56,7 +60,7 @@ pub fn analyze(
     starts: &[usize],
     blocks: &[ScanBlock],
     comments: &[(usize, usize)],
-    _lang: Lang,
+    lang: Lang,
 ) -> Vec<LineInfo> {
     let mut out = Vec::with_capacity(starts.len());
     // Function-like blocks by start line, for the header rule.
@@ -82,7 +86,7 @@ pub fn analyze(
                 p = end;
                 continue;
             }
-            if is_closing(b) {
+            if is_closing(b, lang) {
                 p += 1;
                 continue;
             }

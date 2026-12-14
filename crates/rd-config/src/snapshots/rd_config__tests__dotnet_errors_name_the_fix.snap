@@ -1,0 +1,17 @@
+---
+source: crates/rd-config/src/tests.rs
+expression: "problems(dir.path(), \"relicdig.yaml\", text)"
+---
+relicdig.yaml has 6 problems:
+  relicdig.yaml:3  backend[0]: .NET backends need `entry`, the project to build and start
+      fix: add `entry: src/Shop.Api/Shop.Api.csproj`
+  relicdig.yaml:6  backend[0].start: a .NET backend is built and started by RelicDig, so it takes no `start`
+      fix: remove `start` and name the project: `entry: src/Shop.Api/Shop.Api.csproj`
+  relicdig.yaml:11  backend[1].entry: `backend/Program.cs` is not a C# project file
+      fix: name the app's `.csproj`, e.g. `entry: src/Shop.Api/Shop.Api.csproj`
+  relicdig.yaml:11  backend[1].entry: entry file `<dir>/backend/Program.cs` does not exist
+      fix: the entry path is relative to the backend's source folder
+  relicdig.yaml:13  e2e.command: the `dotnet` runner runs `dotnet test` itself, one test at a time
+      fix: remove `command`; name the test project with `project: Shop.E2E.csproj` if the folder has several
+  relicdig.yaml:13  e2e.project: `tests.sln` is not a C# project file
+      fix: with `runner: dotnet`, `project` names the test project, e.g. `project: Shop.E2E.csproj`

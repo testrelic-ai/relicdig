@@ -1,0 +1,24 @@
+---
+source: crates/rd-collect/src/dotnet/instrument.rs
+expression: out.text
+---
+#line 1 "C:/src/Cart.cs"
+public class Cart
+{
+    public int Count { get { global::RelicDig.Agent.Probe.Hit(3, 0); return  _items.Count; } }
+    public string Name { get { global::RelicDig.Agent.Probe.Hit(3, 1); return  _name; } set { global::RelicDig.Agent.Probe.Hit(3, 2);  _name = value; } }
+    public int Add(int qty)
+    {global::RelicDig.Agent.Probe.Hit(3, 3);
+        if (qty <= 0) {global::RelicDig.Agent.Probe.Hit(3, 4); return 0; }
+        switch (qty)
+        {
+            case 1:global::RelicDig.Agent.Probe.Hit(3, 5);
+                return 1;
+        }
+        items.ForEach(x => { global::RelicDig.Agent.Probe.Hit(3, 6); return Log(x); });
+        void Local() { global::RelicDig.Agent.Probe.Hit(3, 7);  Log(qty); }
+        return qty;
+    }
+    void Fail() { global::RelicDig.Agent.Probe.Hit(3, 8);  throw new System.Exception(); }
+}
+app.MapGet("/x", () => { global::RelicDig.Agent.Probe.Hit(3, 9); return "ok"; });
