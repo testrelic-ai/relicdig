@@ -270,6 +270,10 @@ impl Collector for PythonCollector {
             python_path(&agent_dir, existing.as_deref()),
         ));
         env.push(("RELICDIG_AGENT_PORT".into(), self.agent_port.to_string()));
+        // On this machine the agent listens on loopback only, whatever the
+        // environment says (Docker stacks set their own host).
+        env.retain(|(k, _)| k != "RELICDIG_AGENT_HOST");
+        env.push(("RELICDIG_AGENT_HOST".into(), "127.0.0.1".into()));
         env.push(("RELICDIG_SOURCE".into(), ctx.root.display().to_string()));
         env.push(("RELICDIG_TOKEN".into(), self.token.clone()));
         // Without this, Python buffers the app's output and a crash loses the log tail.

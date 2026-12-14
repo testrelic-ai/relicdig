@@ -330,6 +330,7 @@ impl Stack {
         }
 
         let mut gcfg = GatewayConfig::new(nonce.to_string());
+        gcfg.host = project.gateway_host;
         if let Some((p, ready, timeout)) = proxy {
             match dev_server.as_mut() {
                 Some(dev) => dev.wait_ready().await?,

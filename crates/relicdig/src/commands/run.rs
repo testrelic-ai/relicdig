@@ -1162,6 +1162,7 @@ pub async fn serve(global: &Global, out: &Out) -> Result<Code> {
         repeat: None,
         yes: false,
         suggest: false,
+        gateway_host: None,
     };
     run_mode(global, &args, out, true).await
 }
@@ -1178,6 +1179,14 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
     out.stage(1, stages, "Loading config");
     let mut project = Project::load(global, out, &args.refs).await?;
     apply_overrides(&mut project, args, manual)?;
+    if let Some(host) = args.gateway_host {
+        if !host.is_loopback() {
+            out.warn(&format!(
+                "the gateway listens on {host}: anyone who can reach this machine's gateway ports can use your app and its backends through it while the run lasts"
+            ));
+        }
+        project.gateway_host = host;
+    }
     stack::check_supported(&project)?;
     crate::approve::check(&project, args.yes, out)?;
     out.line(&format!(

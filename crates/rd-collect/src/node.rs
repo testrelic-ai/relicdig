@@ -302,6 +302,10 @@ impl Collector for NodeCollector {
                         .to_string(),
                 ));
                 env.push(("RELICDIG_INSPECT_PORT".into(), inspect_port.to_string()));
+                // The V8 inspector runs any code it is sent: on this machine it
+                // listens on loopback only, whatever the environment says.
+                env.retain(|(k, _)| k != "RELICDIG_INSPECT_HOST");
+                env.push(("RELICDIG_INSPECT_HOST".into(), "127.0.0.1".into()));
                 env.push((
                     "RELICDIG_BACKEND_ROOT".into(),
                     ctx.root.display().to_string(),

@@ -436,6 +436,10 @@ impl Gateway {
 
     /// Base URL the suite should use.
     pub fn url(&self) -> String {
+        // Listening on every interface: this machine reaches it on loopback.
+        if self.addr.ip().is_unspecified() {
+            return format!("http://127.0.0.1:{}", self.addr.port());
+        }
         format!("http://{}", self.addr)
     }
 
