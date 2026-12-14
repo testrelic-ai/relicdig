@@ -75,6 +75,17 @@ fn key(p: &Path) -> String {
     }
 }
 
+/// `--require "<path>"` for NODE_OPTIONS. Node reads backslashes there as
+/// escapes, so Windows paths use forward slashes (which Node accepts).
+pub fn node_options_require(path: &Path) -> String {
+    let p = path
+        .display()
+        .to_string()
+        .replace('\\', "/")
+        .replace('"', "\\\"");
+    format!("--require \"{p}\"")
+}
+
 /// True when `path` is inside `root`.
 pub fn is_under(path: &Path, root: &Path) -> bool {
     let (p, r) = (key(path), key(root));
@@ -199,11 +210,21 @@ impl Collector for NodeCollector {
             }
             Launch::Start(cmd) => {
                 let boot = ctx.agents_dir.join("node").join("boot.cjs");
-                let existing = std::env::var("NODE_OPTIONS").unwrap_or_default();
-                let require = format!("--require \"{}\"", boot.display());
+                // The backend's own NODE_OPTIONS (config `env`, else ours) keeps
+                // its loaders; the bootloader is added to it.
+                let existing = env
+                    .iter()
+                    .rev()
+                    .find(|(k, _)| k == "NODE_OPTIONS")
+                    .map(|(_, v)| v.clone())
+                    .or_else(|| std::env::var("NODE_OPTIONS").ok())
+                    .unwrap_or_default();
+                env.retain(|(k, _)| k != "NODE_OPTIONS");
                 env.push((
                     "NODE_OPTIONS".into(),
-                    format!("{existing} {require}").trim().to_string(),
+                    format!("{existing} {}", node_options_require(&boot))
+                        .trim()
+                        .to_string(),
                 ));
                 env.push(("RELICDIG_INSPECT_PORT".into(), inspect_port.to_string()));
                 env.push((
@@ -323,6 +344,18 @@ impl Collector for NodeCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn node_options_paths_survive_node_s_escaping() {
+        assert_eq!(
+            node_options_require(Path::new(r"C:\Users\a b\boot.cjs")),
+            r#"--require "C:/Users/a b/boot.cjs""#
+        );
+        assert_eq!(
+            node_options_require(Path::new("/tmp/x/boot.cjs")),
+            r#"--require "/tmp/x/boot.cjs""#
+        );
+    }
 
     #[test]
     fn file_urls_become_paths() {
