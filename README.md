@@ -258,7 +258,7 @@ RelicDig v1 is being built in [ten milestones](docs/status.md). M0 to M3 are don
 | Frontend | Static frontends served by RelicDig (`serve` mode); dev and preview servers such as Vite, Next.js and webpack (`proxy` mode), mapped back to your `.ts`/`.tsx` files through source maps, with HMR | |
 | Reports | HTML, `results.json`, LCOV, Cobertura, Markdown, AI-suggested tests | `impact` and PR comments (M8) |
 | Sources | Local folders; Git repositories on GitHub (and Enterprise Server), GitLab (and self-managed), Bitbucket Cloud and Azure DevOps, fetched by ref into worktrees | Bitbucket Data Center, Azure DevOps Server (v1.x) |
-| Scale | Parallel stacks (`--workers N`), fixture mode with `@relicdig/playwright`, `--repeat N` | Docker Compose stacks (M7) |
+| Scale | Parallel stacks (`--workers N`), fixture mode with `@relicdig/playwright`, `--repeat N`, backends and frontends in Docker Compose services | |
 | Platforms | Windows, macOS, Linux (CI runs on all three) | |
 | Install | One-line installers and prebuilt executables for Linux, macOS and Windows; or from source with `cargo install` | Code signing, Homebrew and winget (M9) |
 

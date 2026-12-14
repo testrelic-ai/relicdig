@@ -6,6 +6,7 @@
 mod approve;
 mod cli;
 mod commands;
+mod docker;
 mod embedded;
 mod exit;
 mod gitsrc;

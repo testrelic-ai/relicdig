@@ -6,10 +6,12 @@
 //! `node` measures V8 precise coverage over the inspector protocol; `dotnet`
 //! reads block hits from a probe compiled into an instrumented build of the
 //! app; `python` reads coverage.py's lines through an agent inside the app.
-//! Go, JVM and Rust collectors plug in later without touching the
-//! orchestrator.
+//! `docker` attaches the Node and Python collectors to Compose services
+//! instead of starting a process. Go, JVM and Rust collectors plug in later
+//! without touching the orchestrator.
 
 mod cdp;
+pub mod docker;
 pub mod dotnet;
 pub mod node;
 pub mod proc;
@@ -47,6 +49,9 @@ pub enum CollectError {
     Protocol(String),
     #[error("the backend is not running")]
     NotRunning,
+    /// A `docker compose` (or `podman compose`) command failed.
+    #[error("{0}")]
+    Docker(String),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

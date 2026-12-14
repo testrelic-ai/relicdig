@@ -1,0 +1,42 @@
+---
+source: crates/rd-collect/src/docker/tests.rs
+expression: text
+---
+# Written by RelicDig for run 20261214T101112Z-a1b2c3, worker 1.
+# Layered over your Compose files with -f; your files are not changed.
+services:
+  "api":
+    image: "rd-shop-node-5f1e2a-api"
+    ports:
+      - "127.0.0.1::4000"
+      - "127.0.0.1::9229"
+    volumes:
+      - type: bind
+        source: "<agents>"
+        target: /relicdig
+        read_only: true
+    environment:
+      "NODE_OPTIONS": "--enable-source-maps --require /relicdig/node/boot.cjs"
+      "RELICDIG_INSPECT_HOST": "0.0.0.0"
+      "RELICDIG_INSPECT_PORT": "9229"
+      "RELICDIG_BACKEND_ROOT": "/app/src"
+      "RD_WORKER": "1"
+      "PRICE": "$$5 \"off\""
+  "py":
+    ports: !override
+      - "127.0.0.1::8000"
+      - "127.0.0.1::9339"
+    volumes:
+      - type: bind
+        source: "<agents>"
+        target: /relicdig
+        read_only: true
+    environment:
+      "PYTHONPATH": "/relicdig/python"
+      "RELICDIG_TOKEN": "${RELICDIG_DOCKER_TOKEN}"
+  "db":
+    container_name: !reset ""
+    ports: !reset []
+  "e2e":
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

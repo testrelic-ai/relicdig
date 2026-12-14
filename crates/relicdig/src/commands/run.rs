@@ -569,6 +569,8 @@ struct Shared {
     overheads: Mutex<Vec<u64>>,
     between_tests_hits: std::sync::atomic::AtomicU64,
     late_requests: std::sync::atomic::AtomicU64,
+    /// Lines to print once the stacks are down (`docker.keep`).
+    notices: Mutex<Vec<String>>,
 }
 
 impl Shared {
@@ -662,6 +664,11 @@ async fn retire(sh: &Shared, stack: Stack) {
     if let Ok(mut w) = sh.warnings.lock() {
         for g in stack.gateway.warnings() {
             w.insert((g.code, g.file), g.message);
+        }
+    }
+    if let Some(n) = stack.docker.as_ref().and_then(|d| d.keep_notice()) {
+        if let Ok(mut notices) = sh.notices.lock() {
+            notices.push(n);
         }
     }
     stack.stop().await;
@@ -1275,6 +1282,9 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
     }
     let agents = embedded::agents_dir()?;
     let dotnet = build_dotnet(&project, &scan, &texts, &store, &agents, out).await?;
+    let docker =
+        crate::docker::DockerRun::prepare(&project, &scan, &run_id, &store.dir, &agents, out)
+            .await?;
     let originals = Arc::new(rd_gateway::Originals::new(
         scan.frontend
             .iter()
@@ -1299,10 +1309,19 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
             receivers.push(None);
             None
         };
-        let (project, logs_dir, agents, dotnet, originals) =
-            (&project, &logs_dir, &agents, &dotnet, &originals);
+        let (project, logs_dir, agents, dotnet, originals, docker) = (
+            &project,
+            &logs_dir,
+            &agents,
+            &dotnet,
+            &originals,
+            docker.as_ref(),
+        );
         starts.push(async move {
-            Stack::start(project, w, logs_dir, agents, &nonce, dotnet, originals, tx).await
+            Stack::start(
+                project, w, logs_dir, agents, &nonce, dotnet, originals, tx, docker,
+            )
+            .await
         });
     }
     let stacks = futures_util::future::try_join_all(starts).await?;
@@ -1312,6 +1331,13 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
         } else {
             String::new()
         };
+        if let Some(d) = &stack.docker {
+            out.line(&format!(
+                "      {prefix}docker compose project {} (override {})",
+                d.project,
+                d.override_file.display()
+            ));
+        }
         if let Some(d) = &stack.dev_server {
             out.line(&format!(
                 "      {prefix}frontend dev server (log {})",
@@ -1447,6 +1473,7 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
         overheads: Mutex::new(Vec::new()),
         between_tests_hits: Default::default(),
         late_requests: Default::default(),
+        notices: Mutex::new(Vec::new()),
     };
     let startup_ms = t0.elapsed().as_millis() as u64;
     // In `serve`, Ctrl+C ends the session normally rather than interrupting.
@@ -1529,6 +1556,9 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
         if let Ok(mut h) = sh.header.lock() {
             h.order.push(stem);
         }
+    }
+    for n in sh.notices.lock().map(|n| n.clone()).unwrap_or_default() {
+        out.line(&format!("      {n}"));
     }
 
     out.stage(5, stages, "Writing results");
