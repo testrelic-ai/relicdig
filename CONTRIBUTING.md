@@ -38,6 +38,16 @@ Golden files change only on purpose: regenerate with `RELICDIG_BLESS=1` and revi
 
 Record any decision the build spec leaves open in `docs/decisions/NNNN-title.md` (context, decision, consequences).
 
+## Documentation and the wiki
+
+The documentation lives in `docs/`. The [wiki](https://github.com/testrelic-ai/relicdig/wiki) is generated from it by `.github/workflows/wiki.yml` on every merge to `main` that changes `docs/`, so edit `docs/`, not the wiki: changes made in the wiki are replaced on the next merge. Link between docs with relative paths (`configuration.md#ai-suggested-tests`, `decisions/0010-csharp-dotnet.md`); the generator turns them into wiki links. Check the links before you open a pull request (CI runs the same check):
+
+```sh
+node .github/scripts/docs-to-wiki.cjs --check
+```
+
+A new page in `docs/` shows up in the wiki's Home and sidebar by itself; a new main guide (not a decision) also gets a line in the `MAIN` list at the top of the script.
+
 ## Releasing (maintainers)
 
 Release CI runs only for a pushed version tag; pull requests and merges to `main` start none of it.
