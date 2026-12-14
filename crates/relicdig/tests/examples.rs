@@ -281,6 +281,109 @@ fn shop_node_suggests_the_missing_tests() {
     assert!(data.contains(r#""suggest":{"state":"ok""#));
 }
 
+/// The Python example also needs Python with `examples/shop-python/requirements.txt`
+/// installed (first `python` on PATH) and the copied Playwright suite's
+/// `npm ci`, so it runs only with `RELICDIG_E2E_PYTHON=1`.
+fn python_enabled() -> bool {
+    std::env::var_os("RELICDIG_E2E_PYTHON").is_some()
+}
+
+#[test]
+fn shop_python_matches_golden() {
+    if !python_enabled() {
+        eprintln!("skipped: set RELICDIG_E2E_PYTHON=1");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let (code, results) = run("shop-python", &[], &[], tmp.path());
+    assert_eq!(code, 1, "one test fails on purpose, so the exit code is 1");
+    assert_eq!(results["run"]["backends"][0]["runtime"], "python");
+    let n = normalise(&results);
+    let table: Vec<(String, u64, u64, usize)> = n["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["title"].as_str().unwrap().to_string(),
+                t["frontend_blocks"].as_u64().unwrap(),
+                t["backend_blocks"].as_u64().unwrap(),
+                t["requests"].as_array().unwrap().len(),
+            )
+        })
+        .collect();
+    // The same frontend and tests as shop-node; the FastAPI backend has its
+    // own blocks (16: one function per endpoint, no request router).
+    let expect = [
+        ("checkout › declined card shows error", 3, 4, 1),
+        ("checkout › empty card number blocked", 3, 0, 0),
+        ("checkout › guest pays with card", 3, 4, 1),
+        ("coupon › apply valid coupon", 4, 2, 1),
+        ("coupon › reject expired coupon", 4, 3, 1),
+    ];
+    let expect: Vec<(String, u64, u64, usize)> = expect
+        .iter()
+        .map(|(t, f, b, r)| (t.to_string(), *f, *b, *r))
+        .collect();
+    assert_eq!(table, expect);
+    // The receipt runs 50 ms after the response and must belong to "guest pays".
+    let guest = n["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == "checkout › guest pays with card")
+        .unwrap();
+    let blocks = &guest["files"]["app/checkout.py"]["blocks"];
+    assert!(
+        blocks
+            .as_array()
+            .unwrap()
+            .contains(&json!("send_receipt()")),
+        "{blocks}"
+    );
+    check_golden("shop-python", &n);
+}
+
+#[test]
+fn shop_python_survives_a_backend_crash() {
+    if !python_enabled() {
+        eprintln!("skipped: set RELICDIG_E2E_PYTHON=1");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = tmp.path().join("crash.marker");
+    let marker = marker.to_string_lossy().into_owned();
+    let (code, results) = run(
+        "shop-python",
+        &["-c", "relicdig.crash.yaml", "--filter", "coupon"],
+        &[("SHOP_CRASH_MARKER", &marker)],
+        &tmp.path().join("out"),
+    );
+    assert_eq!(code, 5, "a collector failure exits 5");
+    let tests = results["tests"].as_array().unwrap();
+    assert_eq!(tests.len(), 2);
+    assert_eq!(tests[0]["status"], "infra_error");
+    assert!(
+        tests[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("exited during the test"),
+        "{}",
+        tests[0]["error"]
+    );
+    // Killed mid-request: the gateway answers 502, or the window closes first (0).
+    let status = &tests[0]["requests"][0]["status"];
+    assert!(
+        *status == 502 || *status == 0,
+        "the request that crashed the backend is kept: {status}"
+    );
+    assert_eq!(
+        tests[1]["status"], "passed",
+        "the stack restarted and the next test ran"
+    );
+    assert_eq!(tests[1]["requests"][0]["status"], 400);
+}
+
 /// The C# example also needs the .NET SDK and Playwright for .NET's browsers,
 /// so it runs only with `RELICDIG_E2E_DOTNET=1`.
 fn dotnet_enabled() -> bool {
@@ -381,4 +484,272 @@ fn shop_dotnet_survives_a_backend_crash() {
         "the stack restarted and the next test ran"
     );
     assert_eq!(tests[1]["requests"][0]["status"], 400);
+}
+
+#[test]
+fn shop_vite_matches_golden() {
+    if !enabled() {
+        eprintln!("skipped: set RELICDIG_E2E=1");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let (code, results) = run("shop-vite", &[], &[], tmp.path());
+    assert_eq!(code, 1, "one test fails on purpose, so the exit code is 1");
+    assert_eq!(
+        results["warnings"],
+        json!([]),
+        "every module maps through Vite's source maps"
+    );
+    assert_eq!(results["run"]["frontend_mode"], "proxy");
+    let n = normalise(&results);
+    let table: Vec<(String, u64, u64, usize)> = n["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["title"].as_str().unwrap().to_string(),
+                t["frontend_blocks"].as_u64().unwrap(),
+                t["backend_blocks"].as_u64().unwrap(),
+                t["requests"].as_array().unwrap().len(),
+            )
+        })
+        .collect();
+    // Hand-verified (docs/decisions/0011): the React app's blocks on the
+    // .tsx files, and the tsx-run TypeScript backend matching shop-node.
+    let expect = [
+        ("checkout › declined card shows error", 8, 6, 1),
+        ("checkout › empty card number blocked", 5, 0, 0),
+        ("checkout › guest pays with card", 8, 7, 1),
+        ("coupon › apply valid coupon", 8, 4, 1),
+        ("coupon › reject expired coupon", 9, 5, 1),
+    ];
+    let expect: Vec<(String, u64, u64, usize)> = expect
+        .iter()
+        .map(|(t, f, b, r)| (t.to_string(), *f, *b, *r))
+        .collect();
+    assert_eq!(table, expect);
+    let guest = n["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == "checkout › guest pays with card")
+        .unwrap();
+    let blocks = &guest["files"]["backend/src/checkout.ts"]["blocks"];
+    assert!(
+        blocks.as_array().unwrap().contains(&json!("sendReceipt()")),
+        "{blocks}"
+    );
+    check_golden("shop-vite", &n);
+}
+
+#[test]
+fn shop_vite_hot_reloads_through_the_gateway() {
+    if !enabled() {
+        eprintln!("skipped: set RELICDIG_E2E=1");
+        return;
+    }
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    let tmp = tempfile::tempdir().unwrap();
+    let example = root().join("examples/shop-vite");
+    let mut serve = std::process::Command::new(assert_cmd::cargo::cargo_bin("relicdig"))
+        .current_dir(&example)
+        .env("NO_COLOR", "1")
+        .args(["serve", "--json", "--run-dir"])
+        .arg(tmp.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(serve.stdout.take().unwrap()).lines();
+    let mut url = None;
+    for line in lines.by_ref() {
+        let line = line.unwrap();
+        let event: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        if event["event"] == "stack_ready" {
+            url = event["gateway"].as_str().map(str::to_string);
+            break;
+        }
+    }
+    let url = url.expect("serve never reported stack_ready");
+    let module = example.join("tests/node_modules/@playwright/test");
+    let status = std::process::Command::new("node")
+        .arg(root().join("tests/proxy/hmr.cjs"))
+        .arg(&url)
+        .arg(example.join("frontend/src/Heading.tsx"))
+        .env("PLAYWRIGHT_MODULE", &module)
+        .status()
+        .unwrap();
+    // Enter ends the session and writes the report.
+    serve.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
+    let code = serve.wait().unwrap();
+    for _ in lines {}
+    assert!(status.success(), "the HMR check failed");
+    assert!(code.success(), "serve exited with {code}");
+    let latest = std::fs::read_to_string(tmp.path().join("latest"))
+        .ok()
+        .map(|s| tmp.path().join(s.trim()))
+        .or_else(|| {
+            std::fs::read_link(tmp.path().join("latest"))
+                .ok()
+                .map(|p| tmp.path().join(p))
+        })
+        .unwrap();
+    let results: Value =
+        serde_json::from_slice(&std::fs::read(latest.join("results.json")).unwrap()).unwrap();
+    assert_eq!(results["run"]["mode"], "manual");
+    let n = normalise(&results);
+    let session = &n["tests"][0];
+    assert_eq!(session["title"], "manual session");
+    let app = &session["files"]["frontend/src/App.tsx"]["blocks"];
+    assert!(
+        app.as_array().unwrap().contains(&json!("onApply()")),
+        "the session recorded the coupon form: {app}"
+    );
+    assert_eq!(session["backend_blocks"], 4, "{session}");
+}
+
+// ---- M7: parallel stacks, fixture mode, repeats ----------------------------
+
+/// The golden file as committed (never blessed from here).
+fn assert_golden(name: &str, actual: &Value, how: &str) {
+    let path = root().join("tests/golden").join(format!("{name}.json"));
+    let want: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(
+        &want == actual,
+        "{how}: {name} differs from tests/golden/{name}.json; actual:\n{}",
+        serde_json::to_string_pretty(actual).unwrap()
+    );
+}
+
+/// Runs `example` with `extra` and checks it against its golden file, with
+/// every test having run on `want_workers` distinct stacks at most.
+fn same_as_golden(example: &str, golden: &str, extra: &[&str], how: &str) -> Value {
+    let tmp = tempfile::tempdir().unwrap();
+    let (code, results) = run(example, extra, &[], tmp.path());
+    let summary: Vec<String> = results["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| format!("{} [{}] {}", t["title"], t["status"], t["error"]))
+        .collect();
+    assert_eq!(
+        code,
+        1,
+        "{how}: one test fails on purpose; tests:\n{}\nwarnings: {}\ntelemetry: {}",
+        summary.join("\n"),
+        results["warnings"],
+        results["run"]["telemetry"]
+    );
+    assert_golden(golden, &normalise(&results), how);
+    results
+}
+
+#[test]
+fn shop_node_four_workers_match_one() {
+    if !enabled() {
+        eprintln!("skipped: set RELICDIG_E2E=1");
+        return;
+    }
+    let results = same_as_golden("shop-node", "shop-node", &["--workers", "4"], "--workers 4");
+    assert_eq!(results["run"]["workers"], 4);
+    let workers: std::collections::BTreeSet<u64> = results["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["worker"].as_u64().unwrap())
+        .collect();
+    assert!(
+        workers.len() > 1,
+        "tests ran on several stacks: {workers:?}"
+    );
+}
+
+#[test]
+fn shop_vite_four_workers_match_one() {
+    if !enabled() {
+        eprintln!("skipped: set RELICDIG_E2E=1");
+        return;
+    }
+    same_as_golden("shop-vite", "shop-vite", &["--workers", "4"], "--workers 4");
+}
+
+#[test]
+fn shop_node_fixture_mode_matches_spawn_mode() {
+    if !enabled() {
+        eprintln!("skipped: set RELICDIG_E2E=1");
+        return;
+    }
+    let results = same_as_golden(
+        "shop-node",
+        "shop-node",
+        &["-c", "relicdig.fixture.yaml"],
+        "fixture mode",
+    );
+    assert_eq!(results["run"]["mode"], "fixture");
+    let overhead = results["run"]["telemetry"]["overhead_ms"].as_u64().unwrap();
+    // The spec's budget: at most 150 ms per test on top of the test and its settle time.
+    assert!(
+        overhead <= 150,
+        "fixture mode overhead {overhead} ms per test"
+    );
+    // Two stacks, one Playwright process each.
+    same_as_golden(
+        "shop-node",
+        "shop-node",
+        &["-c", "relicdig.fixture.yaml", "--workers", "2"],
+        "fixture mode, 2 workers",
+    );
+}
+
+#[test]
+fn shop_node_repeats_agree() {
+    if !enabled() {
+        eprintln!("skipped: set RELICDIG_E2E=1");
+        return;
+    }
+    let results = same_as_golden(
+        "shop-node",
+        "shop-node",
+        &["--repeat", "2", "--workers", "2"],
+        "--repeat 2",
+    );
+    for t in results["tests"].as_array().unwrap() {
+        assert_eq!(t["repeats"], 2, "{t}");
+        assert_eq!(t["repeat_statuses"].as_array().unwrap().len(), 2);
+        assert!(
+            t.get("nondeterministic").is_none(),
+            "shop-node is deterministic: {t}"
+        );
+    }
+}
+
+#[test]
+fn shop_python_four_workers_match_one() {
+    if !python_enabled() {
+        eprintln!("skipped: set RELICDIG_E2E_PYTHON=1");
+        return;
+    }
+    same_as_golden(
+        "shop-python",
+        "shop-python",
+        &["--workers", "4"],
+        "--workers 4",
+    );
+}
+
+#[test]
+fn shop_dotnet_four_workers_match_one() {
+    if !dotnet_enabled() {
+        eprintln!("skipped: set RELICDIG_E2E_DOTNET=1");
+        return;
+    }
+    same_as_golden(
+        "shop-dotnet",
+        "shop-dotnet",
+        &["--workers", "4"],
+        "--workers 4",
+    );
 }

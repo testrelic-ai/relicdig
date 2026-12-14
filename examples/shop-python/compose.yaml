@@ -1,0 +1,25 @@
+# Docker Compose setup for RelicDig's Docker example (relicdig.docker.yaml):
+# the FastAPI backend in a container, and a Postgres service that each worker
+# gets its own copy of. The example app does not use the database; it is
+# there to show a dependency that RelicDig starts per worker.
+services:
+  api:
+    build:
+      context: .
+      target: app
+    environment:
+      DATABASE_URL: postgres://shop:shop@db:5432/shop
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: shop
+      POSTGRES_DB: shop
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shop -d shop"]
+      interval: 1s
+      timeout: 3s
+      retries: 30

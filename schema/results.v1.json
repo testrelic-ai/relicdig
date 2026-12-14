@@ -226,6 +226,21 @@
           "format": "uint64",
           "minimum": 0,
           "default": 0
+        },
+        "overhead_ms": {
+          "description": "RelicDig's own time per test, averaged: each test's cycle (reset, run,\nsettle, read, correlate, write) minus the test's duration and settle time.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "workers_stopped": {
+          "description": "Workers that stopped after a second crash in their stack.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
         }
       }
     },
@@ -464,6 +479,29 @@
           ],
           "format": "uint32",
           "minimum": 0
+        },
+        "repeats": {
+          "description": "With `--repeat N`: how many times the test ran. Its coverage is then\nthe union of all runs, and its status the first failure, if any.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "repeat_statuses": {
+          "description": "With `--repeat N`: the status of each run, in order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TestStatus"
+          }
+        },
+        "nondeterministic": {
+          "description": "With `--repeat N`: block IDs hit in some runs of this test but not in\nothers.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "requests": {
           "type": "array",

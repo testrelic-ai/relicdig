@@ -8,19 +8,23 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use rd_config::{Backend, Config, SourceSpec};
+use rd_config::{Backend, Config, FrontendMode, SourceSpec};
 use rd_model::{FileRecord, SourceInfo, SourceKind, Tier};
 use rd_scan::{ScanOptions, ScannedFile};
 
 use crate::cli::Global;
-use crate::exit::{Code, fail, not_yet};
+use crate::exit::{Code, fail};
+use crate::gitsrc::{self, Resolved};
+use crate::output::Out;
 
 pub struct Project {
     pub cfg: Config,
-    /// Source name -> local folder.
+    /// Source name -> local folder (a Git source's worktree).
     pub source_dirs: BTreeMap<String, PathBuf>,
     /// `.relicdig` (or `--run-dir`).
     pub out_dir: PathBuf,
+    /// The Git sources, as checked out.
+    pub git: BTreeMap<String, Resolved>,
 }
 
 pub struct ProjectScan {
@@ -80,8 +84,10 @@ impl Project {
     /// For commands that also work from a run folder alone (`report`,
     /// `suggest`): `None` when there is no config at all, but an error when a
     /// config exists (or `-c` names one) and does not load.
+    /// Git sources come from the last sync (`.relicdig/work/state.json`);
+    /// nothing is fetched.
     pub fn load_optional(global: &Global) -> Result<Option<Project>> {
-        match Project::load(global) {
+        match Project::load_offline(global) {
             Ok(p) => Ok(Some(p)),
             Err(e)
                 if global.config.is_none()
@@ -98,47 +104,128 @@ impl Project {
         }
     }
 
-    pub fn load(global: &Global) -> Result<Project> {
+    fn load_config(global: &Global) -> Result<(Config, PathBuf)> {
         let cwd = std::env::current_dir().context("cannot read the current folder")?;
         let lookup = |name: &str| std::env::var(name).ok();
         let cfg = rd_config::load(global.config.as_deref(), &cwd, &lookup)?;
         tracing::debug!(file = %cfg.file.display(), "config loaded");
+        let out_dir = match &global.run_dir {
+            Some(p) if p.is_absolute() => p.clone(),
+            Some(p) => cwd.join(p),
+            None => cfg.out_dir(),
+        };
+        Ok((cfg, out_dir))
+    }
+
+    /// Load the config and fetch every Git source (`refs` are `--ref
+    /// SOURCE=REF` overrides).
+    pub async fn load(global: &Global, out: &Out, refs: &[String]) -> Result<Project> {
+        let (cfg, out_dir) = Project::load_config(global)?;
+        let overrides = gitsrc::parse_refs(&cfg, refs)?;
+        let git = gitsrc::sync_sources(&cfg, &out_dir, &overrides, out).await?;
+        Project::build(cfg, out_dir, git)
+    }
+
+    /// Load the config; Git sources resolve to the worktrees of the last sync.
+    pub fn load_offline(global: &Global) -> Result<Project> {
+        let (cfg, out_dir) = Project::load_config(global)?;
+        let git = gitsrc::load_state(&out_dir, &cfg);
+        Project::build(cfg, out_dir, git)
+    }
+
+    fn build(cfg: Config, out_dir: PathBuf, git: BTreeMap<String, Resolved>) -> Result<Project> {
         let mut source_dirs = BTreeMap::new();
         for s in &cfg.sources {
             match &s.spec {
                 SourceSpec::Local { path } => {
                     source_dirs.insert(s.name.clone(), path.clone());
                 }
-                SourceSpec::Git(g) => {
-                    return Err(not_yet(
-                        &format!(
-                            "Git source `{}` ({} {})",
-                            s.name,
-                            g.provider.as_str(),
-                            g.repo
-                        ),
-                        "M6 (cloud Git)",
-                    ));
+                SourceSpec::Git(_) => {
+                    if let Some(r) = git.get(&s.name) {
+                        source_dirs.insert(s.name.clone(), r.dir.clone());
+                    }
                 }
             }
         }
-        let out_dir = match &global.run_dir {
-            Some(p) if p.is_absolute() => p.clone(),
-            Some(p) => cwd.join(p),
-            None => cfg.out_dir(),
-        };
-        Ok(Project {
+        let project = Project {
             cfg,
             source_dirs,
             out_dir,
-        })
+            git,
+        };
+        project.check_git_roots()?;
+        Ok(project)
+    }
+
+    /// The config's checks that need the files, for roots in Git sources
+    /// (rd-config can only check local folders).
+    fn check_git_roots(&self) -> Result<()> {
+        let mut problems = Vec::new();
+        let mut check = |key: &str, source: &str, rel: &str, file: bool| {
+            let Some(r) = self.git.get(source) else {
+                return;
+            };
+            let p = rd_config::normalize(&r.dir.join(rel));
+            let ok = if file { p.is_file() } else { p.is_dir() };
+            if !ok {
+                problems.push(format!(
+                    "  {key}: `{rel}` does not exist in source `{source}` ({} {} at {})",
+                    r.provider,
+                    r.repo,
+                    &r.commit[..12.min(r.commit.len())]
+                ));
+            }
+        };
+        if let Some(f) = &self.cfg.frontend {
+            check("frontend.root", &f.source, &f.root, false);
+            if f.mode == FrontendMode::Serve && f.docker.is_none() {
+                check(
+                    "frontend.serve",
+                    &f.source,
+                    &format!("{}/{}", f.serve_dir, f.index),
+                    true,
+                );
+            }
+        }
+        for (i, b) in self.cfg.backends.iter().enumerate() {
+            check(&format!("backend[{i}].root"), &b.source, &b.root, false);
+            if let Some(e) = &b.entry {
+                check(&format!("backend[{i}].entry"), &b.source, e, true);
+            }
+        }
+        check("e2e.root", &self.cfg.e2e.source, &self.cfg.e2e.root, false);
+        if problems.is_empty() {
+            return Ok(());
+        }
+        Err(fail(
+            Code::Usage,
+            format!(
+                "{} points at folders a Git source does not have:\n{}\n  fix: roots are relative to the source (its `path:` subfolder, if set); check them in the repository at that commit",
+                self.cfg.file.display(),
+                problems.join("\n")
+            ),
+        ))
     }
 
     pub fn source_dir(&self, name: &str) -> Result<&Path> {
         self.source_dirs
             .get(name)
             .map(PathBuf::as_path)
-            .ok_or_else(|| fail(Code::Usage, format!("source `{name}` is not resolved")))
+            .ok_or_else(|| {
+                let git = self
+                    .cfg
+                    .sources
+                    .iter()
+                    .any(|s| s.name == name && matches!(s.spec, SourceSpec::Git(_)));
+                if git {
+                    fail(
+                        Code::Usage,
+                        format!("Git source `{name}` is not checked out yet; run `relicdig sources sync`"),
+                    )
+                } else {
+                    fail(Code::Usage, format!("source `{name}` is not resolved"))
+                }
+            })
     }
 
     pub fn frontend_root(&self) -> Result<Option<PathBuf>> {
@@ -179,16 +266,21 @@ impl Project {
                     git_ref: None,
                     commit: None,
                 },
-                SourceSpec::Git(g) => SourceInfo {
-                    name: s.name.clone(),
-                    kind: SourceKind::Git,
-                    path: None,
-                    provider: Some(g.provider.as_str().into()),
-                    host: g.host.clone(),
-                    repo: Some(g.repo.clone()),
-                    git_ref: g.git_ref.clone(),
-                    commit: None,
-                },
+                SourceSpec::Git(g) => {
+                    let r = self.git.get(&s.name);
+                    let kind = gitsrc::kind_of(g.provider);
+                    SourceInfo {
+                        name: s.name.clone(),
+                        kind: SourceKind::Git,
+                        // The worktree: reports read the code from here.
+                        path: r.map(|r| r.dir.display().to_string()),
+                        provider: Some(g.provider.as_str().into()),
+                        host: Some(gitsrc::host_or_default(kind, g.host.as_deref())),
+                        repo: Some(g.repo.clone()),
+                        git_ref: r.and_then(|r| r.git_ref.clone()).or(g.git_ref.clone()),
+                        commit: r.map(|r| r.commit.clone()),
+                    }
+                }
             })
             .collect()
     }

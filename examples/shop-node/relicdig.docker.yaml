@@ -1,0 +1,19 @@
+# RelicDig example in Docker: the same shop with its Node backend in a Compose
+# service (compose.yaml), plus a Postgres dependency per worker.
+#   relicdig -c relicdig.docker.yaml run
+# RelicDig layers its own override over compose.yaml: it publishes the app and
+# the V8 inspector on 127.0.0.1 only and mounts its bootloader read-only. Where
+# the code lives in the container (/app, the image's WORKDIR, built from
+# ./backend) is detected; `path_map: { /app: backend }` would say the same.
+version: 1
+project: shop-node
+frontend: { root: frontend/src }
+backend:
+  name: api
+  root: backend/src
+  runtime: node
+  routes: [/api]
+  docker: { service: api, port: 4000 }
+docker: { compose: [compose.yaml] }
+e2e: { root: tests }
+report: { out: .relicdig-docker }

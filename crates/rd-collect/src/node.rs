@@ -75,6 +75,17 @@ fn key(p: &Path) -> String {
     }
 }
 
+/// `--require "<path>"` for NODE_OPTIONS. Node reads backslashes there as
+/// escapes, so Windows paths use forward slashes (which Node accepts).
+pub fn node_options_require(path: &Path) -> String {
+    let p = path
+        .display()
+        .to_string()
+        .replace('\\', "/")
+        .replace('"', "\\\"");
+    format!("--require \"{p}\"")
+}
+
 /// True when `path` is inside `root`.
 pub fn is_under(path: &Path, root: &Path) -> bool {
     let (p, r) = (key(path), key(root));
@@ -155,19 +166,94 @@ impl NodeCollector {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
+}
 
-    async fn script_source(&mut self, script_id: &str) -> Result<String> {
-        if let Some(s) = self.sources.get(script_id) {
-            return Ok(s.clone());
-        }
-        let v = self
-            .cdp()?
-            .call("Debugger.getScriptSource", json!({ "scriptId": script_id }))
-            .await?;
-        let src = v["scriptSource"].as_str().unwrap_or_default().to_string();
-        self.sources.insert(script_id.to_string(), src.clone());
-        Ok(src)
+/// Switch precise coverage on, then let the app run: it waits for us under
+/// `--inspect-brk` or the bootloader. Also used by the Docker collector.
+pub(crate) async fn switch_on(cdp: &Cdp) -> Result<()> {
+    cdp.call("Profiler.enable", json!({})).await?;
+    cdp.call(
+        "Profiler.startPreciseCoverage",
+        json!({ "callCount": true, "detailed": true }),
+    )
+    .await?;
+    cdp.call("Debugger.enable", json!({})).await?;
+    // Learn when the app exits (or crashes) while our session keeps it alive.
+    if cdp
+        .call(
+            "NodeRuntime.notifyWhenWaitingForDisconnect",
+            json!({ "enabled": true }),
+        )
+        .await
+        .is_err()
+    {
+        cdp.call("Runtime.enable", json!({})).await?;
     }
+    cdp.call("Runtime.runIfWaitingForDebugger", json!({}))
+        .await?;
+    Ok(())
+}
+
+async fn script_source(
+    cdp: &Cdp,
+    sources: &mut HashMap<String, String>,
+    script_id: &str,
+) -> Result<String> {
+    if let Some(s) = sources.get(script_id) {
+        return Ok(s.clone());
+    }
+    let v = cdp
+        .call("Debugger.getScriptSource", json!({ "scriptId": script_id }))
+        .await?;
+    let src = v["scriptSource"].as_str().unwrap_or_default().to_string();
+    sources.insert(script_id.to_string(), src.clone());
+    Ok(src)
+}
+
+/// Read (and zero) precise coverage. `locate` turns a script URL into the
+/// local file it reports for, or `None` for scripts that are not measured.
+pub(crate) async fn take_scripts(
+    cdp: &Cdp,
+    sources: &mut HashMap<String, String>,
+    locate: &(dyn Fn(&str) -> Option<PathBuf> + Sync),
+) -> Result<Vec<V8Script>> {
+    let v = cdp.call("Profiler.takePreciseCoverage", json!({})).await?;
+    let list: Vec<ScriptCoverage> = serde_json::from_value(v["result"].clone())
+        .map_err(|e| CollectError::Protocol(format!("unexpected coverage payload: {e}")))?;
+    let mut scripts = Vec::new();
+    for mut sc in list {
+        if sc.url.is_empty() {
+            // Coverage entries can omit the URL; scriptParsed always has it.
+            sc.url = cdp
+                .scripts
+                .lock()
+                .ok()
+                .and_then(|s| s.get(&sc.script_id).map(|i| i.url.clone()))
+                .unwrap_or_default();
+        }
+        let Some(path) = locate(&sc.url) else {
+            continue;
+        };
+        let source = script_source(cdp, sources, &sc.script_id).await?;
+        let source_map_url = cdp
+            .scripts
+            .lock()
+            .ok()
+            .and_then(|s| s.get(&sc.script_id).and_then(|i| i.source_map_url.clone()));
+        scripts.push(V8Script {
+            url: sc.url,
+            path: Some(path),
+            source,
+            source_map_url,
+            functions: sc.functions,
+        });
+    }
+    Ok(scripts)
+}
+
+/// True when `path` is a script of the app rather than a dependency.
+pub(crate) fn outside_node_modules(path: &Path) -> bool {
+    !key(path).contains("/node_modules/")
 }
 
 #[async_trait]
@@ -199,11 +285,21 @@ impl Collector for NodeCollector {
             }
             Launch::Start(cmd) => {
                 let boot = ctx.agents_dir.join("node").join("boot.cjs");
-                let existing = std::env::var("NODE_OPTIONS").unwrap_or_default();
-                let require = format!("--require \"{}\"", boot.display());
+                // The backend's own NODE_OPTIONS (config `env`, else ours) keeps
+                // its loaders; the bootloader is added to it.
+                let existing = env
+                    .iter()
+                    .rev()
+                    .find(|(k, _)| k == "NODE_OPTIONS")
+                    .map(|(_, v)| v.clone())
+                    .or_else(|| std::env::var("NODE_OPTIONS").ok())
+                    .unwrap_or_default();
+                env.retain(|(k, _)| k != "NODE_OPTIONS");
                 env.push((
                     "NODE_OPTIONS".into(),
-                    format!("{existing} {require}").trim().to_string(),
+                    format!("{existing} {}", node_options_require(&boot))
+                        .trim()
+                        .to_string(),
                 ));
                 env.push(("RELICDIG_INSPECT_PORT".into(), inspect_port.to_string()));
                 env.push((
@@ -219,26 +315,7 @@ impl Collector for NodeCollector {
 
         let ws = self.wait_for_inspector(inspect_port, ctx).await?;
         let cdp = Cdp::connect(&ws).await?;
-        cdp.call("Profiler.enable", json!({})).await?;
-        cdp.call(
-            "Profiler.startPreciseCoverage",
-            json!({ "callCount": true, "detailed": true }),
-        )
-        .await?;
-        cdp.call("Debugger.enable", json!({})).await?;
-        // Learn when the app exits (or crashes) while our session keeps it alive.
-        if cdp
-            .call(
-                "NodeRuntime.notifyWhenWaitingForDisconnect",
-                json!({ "enabled": true }),
-            )
-            .await
-            .is_err()
-        {
-            cdp.call("Runtime.enable", json!({})).await?;
-        }
-        cdp.call("Runtime.runIfWaitingForDebugger", json!({}))
-            .await?;
+        switch_on(&cdp).await?;
         self.cdp = Some(cdp);
 
         self.wait_for_app(ctx).await?;
@@ -257,45 +334,11 @@ impl Collector for NodeCollector {
     }
 
     async fn snapshot(&mut self) -> Result<RawBackendCoverage> {
-        let v = self
-            .cdp()?
-            .call("Profiler.takePreciseCoverage", json!({}))
-            .await?;
-        let list: Vec<ScriptCoverage> = serde_json::from_value(v["result"].clone())
-            .map_err(|e| CollectError::Protocol(format!("unexpected coverage payload: {e}")))?;
-        let mut scripts = Vec::new();
-        for mut sc in list {
-            if sc.url.is_empty() {
-                // Coverage entries can omit the URL; scriptParsed always has it.
-                sc.url = self
-                    .cdp()?
-                    .scripts
-                    .lock()
-                    .ok()
-                    .and_then(|s| s.get(&sc.script_id).map(|i| i.url.clone()))
-                    .unwrap_or_default();
-            }
-            let Some(path) = url_to_path(&sc.url) else {
-                continue;
-            };
-            if !is_under(&path, &self.root) || key(&path).contains("/node_modules/") {
-                continue;
-            }
-            let source = self.script_source(&sc.script_id).await?;
-            let source_map_url = self
-                .cdp()?
-                .scripts
-                .lock()
-                .ok()
-                .and_then(|s| s.get(&sc.script_id).and_then(|i| i.source_map_url.clone()));
-            scripts.push(V8Script {
-                url: sc.url,
-                path: Some(path),
-                source,
-                source_map_url,
-                functions: sc.functions,
-            });
-        }
+        let cdp = self.cdp.as_ref().ok_or(CollectError::NotRunning)?;
+        let root = &self.root;
+        let locate =
+            |url: &str| url_to_path(url).filter(|p| is_under(p, root) && outside_node_modules(p));
+        let scripts = take_scripts(cdp, &mut self.sources, &locate).await?;
         Ok(RawBackendCoverage::V8 { scripts })
     }
 
@@ -323,6 +366,18 @@ impl Collector for NodeCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn node_options_paths_survive_node_s_escaping() {
+        assert_eq!(
+            node_options_require(Path::new(r"C:\Users\a b\boot.cjs")),
+            r#"--require "C:/Users/a b/boot.cjs""#
+        );
+        assert_eq!(
+            node_options_require(Path::new("/tmp/x/boot.cjs")),
+            r#"--require "/tmp/x/boot.cjs""#
+        );
+    }
 
     #[test]
     fn file_urls_become_paths() {

@@ -1,0 +1,17 @@
+# Requirement check for RelicDig's own Docker tests: docker/compose.nocov.yaml
+# builds the image without coverage.py, so the agent stops the app with one
+# clear line and the run exits with code 3.
+#   relicdig -c relicdig.docker-nocov.yaml run
+version: 1
+project: shop-python-nocov
+frontend: { root: frontend/src }
+backend:
+  name: api
+  root: app
+  runtime: python
+  routes: [/api]
+  docker: { service: api, port: 8000, path_map: { /srv: . } }
+docker: { compose: [compose.yaml, docker/compose.nocov.yaml] }
+e2e: { root: tests }
+exclude: ["**/crash_drill.py"]
+report: { out: .relicdig-docker-nocov }

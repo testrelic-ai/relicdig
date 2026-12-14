@@ -3,10 +3,13 @@
 
 //! `relicdig`: per-test frontend and backend coverage for end-to-end suites.
 
+mod approve;
 mod cli;
 mod commands;
+mod docker;
 mod embedded;
 mod exit;
+mod gitsrc;
 mod logging;
 mod output;
 mod project;
