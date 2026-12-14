@@ -69,6 +69,13 @@ pub fn code_of(err: &anyhow::Error) -> Code {
         if cause.downcast_ref::<rd_config::ConfigError>().is_some() {
             return Code::Usage;
         }
+        if let Some(g) = cause.downcast_ref::<rd_git::Error>() {
+            return match g {
+                // A repository or ref that does not exist is a config error.
+                rd_git::Error::Usage(_) | rd_git::Error::NotFound { .. } => Code::Usage,
+                _ => Code::Environment,
+            };
+        }
     }
     Code::Environment
 }

@@ -1,0 +1,21 @@
+# RelicDig example in Docker: the same shop with its FastAPI backend in a
+# Compose service (compose.yaml), plus a Postgres dependency per worker.
+#   relicdig -c relicdig.docker.yaml run
+# RelicDig layers its own override over compose.yaml: it publishes the app and
+# its Python agent on 127.0.0.1 only, mounts the agent read-only and puts it on
+# PYTHONPATH. Where the code lives in the container (/srv, the image's WORKDIR,
+# built from this folder) is detected; `path_map: { /srv: . }` would say the same.
+version: 1
+project: shop-python
+frontend: { root: frontend/src }
+backend:
+  name: api
+  root: app
+  runtime: python
+  routes: [/api]
+  docker: { service: api, port: 8000 }
+docker: { compose: [compose.yaml] }
+e2e: { root: tests }
+# The crash drill is only for RelicDig's own tests.
+exclude: ["**/crash_drill.py"]
+report: { out: .relicdig-docker }

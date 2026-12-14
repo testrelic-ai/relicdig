@@ -274,6 +274,10 @@ fn starter_configs_load() {
         routes: vec!["/api".into()],
         e2e_root: "tests".into(),
         runner: RunnerKind::Playwright,
+        sources: Vec::new(),
+        frontend_source: None,
+        backend_source: None,
+        e2e_source: None,
     };
     let y = load_text(
         dir.path(),
@@ -321,6 +325,63 @@ fn starter_configs_load() {
                 "Development".to_string()
             )]
         );
+        loaded.push(comparable(c));
+    }
+    assert_eq!(loaded[0], loaded[1]);
+    assert_eq!(loaded[0], loaded[2]);
+}
+
+#[test]
+fn starter_configs_with_git_sources_load() {
+    // `init --from-git`: one repository per role, the same in all formats.
+    let dir = tempfile::tempdir().unwrap();
+    let src = |name: &str, provider, host: Option<&str>, repo: &str| starter::StarterSource {
+        name: name.into(),
+        provider,
+        host: host.map(String::from),
+        repo: repo.into(),
+        git_ref: Some("main".into()),
+    };
+    let spec = starter::StarterSpec {
+        sources: vec![
+            src("web", ProviderKind::Github, None, "acme/web"),
+            src(
+                "api",
+                ProviderKind::Gitlab,
+                Some("gitlab.acme.io"),
+                "platform/sub/api",
+            ),
+            src("qa", ProviderKind::Azure, None, "acme/Shop Tests/e2e"),
+        ],
+        frontend_source: Some("web".into()),
+        backend_source: Some("api".into()),
+        e2e_source: Some("qa".into()),
+        ..starter::StarterSpec::local(
+            "acme-shop".into(),
+            Some("src".into()),
+            Some("src".into()),
+            Runtime::Node,
+            Some("src/server.js".into()),
+            None,
+            "tests".into(),
+            RunnerKind::Playwright,
+        )
+    };
+    let mut loaded = Vec::new();
+    for (name, fmt) in [
+        ("relicdig.yaml", Format::Yaml),
+        ("relicdig.json", Format::Json),
+        ("relicdig.txt", Format::Txt),
+    ] {
+        let c = load_text(dir.path(), name, &starter::render(&spec, fmt)).unwrap();
+        assert_eq!(c.sources.len(), 3, "{name}");
+        assert_eq!(c.frontend.as_ref().unwrap().source, "web");
+        assert_eq!(c.backends[0].source, "api");
+        assert_eq!(c.e2e.source, "qa");
+        match &c.sources.iter().find(|s| s.name == "qa").unwrap().spec {
+            SourceSpec::Git(g) => assert_eq!(g.repo, "acme/Shop Tests/e2e"),
+            other => panic!("{other:?}"),
+        }
         loaded.push(comparable(c));
     }
     assert_eq!(loaded[0], loaded[1]);
@@ -467,6 +528,49 @@ backend:
     entry: backend/Program.cs
     routes: [/b]
 e2e: { root: tests, runner: dotnet, command: dotnet test --no-build, project: tests.sln }
+";
+    insta::assert_snapshot!(problems(dir.path(), "relicdig.yaml", text));
+}
+
+#[test]
+fn docker_roles_load_with_defaults() {
+    let dir = project();
+    let text = "version: 1
+frontend: { root: frontend/src, mode: proxy, docker: { service: web, port: 5173 }, proxy: { ready: /health } }
+backend:
+  - { name: api, root: backend/src, runtime: node, routes: [/api], docker: { service: api, port: 4000, path_map: { /app: . } } }
+  - { name: py, root: backend/src, runtime: python, routes: [/py], docker: { service: py, port: 8000 } }
+docker: { compose: [docker-compose.yml, docker-compose.test.yml] }
+e2e: { root: tests }
+";
+    let c = load_text(dir.path(), "relicdig.yaml", text).unwrap();
+    let d = c.docker.unwrap();
+    assert_eq!(d.compose, ["docker-compose.yml", "docker-compose.test.yml"]);
+    assert_eq!(d.cli, DockerCli::Docker);
+    assert!(!d.keep && d.build);
+    let f = c.frontend.unwrap();
+    assert_eq!(f.docker.unwrap().port, 5173);
+    assert_eq!(f.proxy.unwrap().ready, "/health");
+    let api = c.backends[0].docker.as_ref().unwrap();
+    assert_eq!((api.service.as_str(), api.port), ("api", 4000));
+    assert_eq!(api.path_map.get("/app").map(String::as_str), Some("."));
+    assert!(c.backends[1].docker.as_ref().unwrap().path_map.is_empty());
+}
+
+#[test]
+fn docker_errors_name_the_fix() {
+    let dir = project();
+    let text = "version: 1
+frontend: { root: frontend/src, docker: { service: web, port: 5173 }, proxy: { upstream: http://127.0.0.1:5173 } }
+backend:
+  - name: api
+    root: backend/src
+    runtime: node
+    port: 4000
+    entry: backend/src/server.js
+    routes: [/api]
+    docker: { service: api, port: 4000, path_map: { app: . } }
+e2e: { root: tests }
 ";
     insta::assert_snapshot!(problems(dir.path(), "relicdig.yaml", text));
 }

@@ -1,0 +1,6 @@
+# Used only by relicdig.docker-stale.yaml: an older coupons.js in the
+# container. Paths are relative to the first Compose file's folder.
+services:
+  api:
+    volumes:
+      - ./docker/stale-coupons.js:/app/src/coupons.js:ro

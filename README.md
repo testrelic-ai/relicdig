@@ -114,6 +114,18 @@ $ relicdig run
       report:  .relicdig/runs/20261213T220007Z-48a19d/report/index.html
 ```
 
+### Dev servers (Vite, Next.js, webpack)
+
+With `mode: proxy` RelicDig starts your dev server and sits in front of it. It maps the bundler's output back to your `.tsx`, `.ts` and `.jsx` files through the source maps the dev server already serves, and HMR keeps working through it. [`examples/shop-vite`](examples/shop-vite) is the shop as a Vite + React + TypeScript app, with a TypeScript backend started by `tsx`:
+
+```yaml
+frontend:
+  root: frontend/src
+  mode: proxy
+  proxy: { start: npx vite frontend --port ${PORT} --strictPort, upstream: http://127.0.0.1:${PORT} }
+backend: { name: api, root: backend/src, runtime: node, start: npx tsx backend/src/server.ts, routes: [/api] }
+```
+
 ### C# and .NET
 
 For an ASP.NET Core (or any .NET) backend, point `entry` at its project; for C# tests, use `runner: dotnet`. RelicDig builds the backend once with a probe at the start of every method, lambda and branch, into its own folder (your files, `bin/` and `obj/` stay untouched), then runs each C# test alone with `dotnet test`. You need the .NET SDK 8 or later. [`examples/shop-dotnet`](examples/shop-dotnet) is the same shop as an ASP.NET Core minimal API with Playwright for .NET tests on NUnit:
@@ -231,6 +243,7 @@ Around every test:
 | `rd-model` | `results.json` and `suggestions.json` types and schemas. |
 | `rd-report` | HTML, LCOV, Cobertura and Markdown. |
 | `rd-suggest` | AI-suggested tests: prompt, providers, answer checks. |
+| `rd-git` | GitHub, GitLab, Bitbucket and Azure DevOps clients, credentials (keychain), the clone cache and worktrees. |
 
 The full architecture covers the system and sequence diagrams, how raw V8 ranges become per-test lines, the data contracts and the security model: **[docs/architecture.md](docs/architecture.md)**.
 
@@ -241,17 +254,17 @@ RelicDig v1 is being built in [ten milestones](docs/status.md). M0 to M3 are don
 | Area | Works today | Planned |
 | --- | --- | --- |
 | Test runner | Playwright (JavaScript, TypeScript); Playwright for .NET on NUnit, MSTest or xUnit (C#, `dotnet test`) | |
-| Backend | Node.js: JavaScript and TypeScript through `tsx`. .NET: C#, such as ASP.NET Core | Python (M5) |
-| Frontend | Static frontends served by RelicDig (`serve` mode) | Dev servers in proxy mode, source maps, CSP, HMR (M4) |
-| Reports | HTML, `results.json`, LCOV, Cobertura, Markdown, AI-suggested tests | `impact` and PR comments (M8) |
-| Sources | Local folders | Cloud Git (M6) |
-| Scale | Spawn mode, one worker | Workers, Docker, `--repeat` (M7) |
+| Backend | Node.js: JavaScript and TypeScript through `tsx`. .NET: C#, such as ASP.NET Core. Python, such as FastAPI, through coverage.py | |
+| Frontend | Static frontends served by RelicDig (`serve` mode); dev and preview servers such as Vite, Next.js and webpack (`proxy` mode), mapped back to your `.ts`/`.tsx` files through source maps, with HMR | |
+| Reports | HTML, `results.json`, LCOV, Cobertura, Markdown, AI-suggested tests; `impact` (tests a change needs) and the pull request comment from `publish` | |
+| Sources | Local folders; Git repositories on GitHub (and Enterprise Server), GitLab (and self-managed), Bitbucket Cloud and Azure DevOps, fetched by ref into worktrees | Bitbucket Data Center, Azure DevOps Server (v1.x) |
+| Scale | Parallel stacks (`--workers N`), fixture mode with `@relicdig/playwright`, `--repeat N`, backends and frontends in Docker Compose services | |
 | Platforms | Windows, macOS, Linux (CI runs on all three) | |
 | Install | One-line installers and prebuilt executables for Linux, macOS and Windows; or from source with `cargo install` | Code signing, Homebrew and winget (M9) |
 
 ## Install
 
-RelicDig is one self-contained executable written in Rust. Installing it needs no Rust, Node or Python; your suite still needs whatever it needs (for Playwright, Node and its browsers; for a .NET backend or C# tests, the .NET SDK).
+RelicDig is one self-contained executable written in Rust. Installing it needs no Rust, Node or Python; your suite still needs whatever it needs (for Playwright, Node and its browsers; for a .NET backend or C# tests, the .NET SDK; for a Python backend, `coverage>=7.4` in its environment).
 
 **Linux and macOS**
 
@@ -295,7 +308,7 @@ No. RelicDig starts your backend under its coverage collector and puts a gateway
 
 ### Which languages and frameworks are supported?
 
-Today: Playwright suites in JavaScript, TypeScript or C# (Playwright for .NET on NUnit, MSTest or xUnit); Node.js backends in JavaScript or TypeScript run through `tsx`; .NET backends in C#, such as ASP.NET Core; static frontends served by RelicDig. The scanner also reads Python. Python backends and dev-server frontends are next on the [milestone plan](docs/status.md).
+Today: Playwright suites in JavaScript, TypeScript or C# (Playwright for .NET on NUnit, MSTest or xUnit); Node.js backends in JavaScript or TypeScript run through `tsx`; .NET backends in C#, such as ASP.NET Core; Python backends, such as FastAPI, measured with coverage.py; static frontends served by RelicDig. Dev-server frontends are next on the [milestone plan](docs/status.md).
 
 ### Does RelicDig support C# and ASP.NET Core?
 
@@ -303,7 +316,7 @@ Yes. Set `runtime: dotnet` and `entry: path/to/App.csproj` for the backend, and 
 
 ### Does RelicDig send my code anywhere?
 
-Not by default: a run only talks to processes on `127.0.0.1`. The one outbound call it can make is the optional model call for suggested tests, to the provider you configured. The prompt is saved for you to read, `send: outline` sends no code, and `--dry-run` sends nothing. API keys are read from an environment variable and never written to disk.
+No: a run only talks to processes on `127.0.0.1`. The outbound calls it can make are fetching your Git sources from your own Git provider, and the optional model call for suggested tests, to the provider you configured. The prompt is saved for you to read, `send: outline` sends no code, and `--dry-run` sends nothing. API keys are read from an environment variable and never written to disk.
 
 ### Which AI models can suggest missing tests? Can I use a local model?
 
@@ -312,6 +325,10 @@ Ostra, Claude, OpenAI, Ollama, OpenRouter, or any OpenAI-compatible router or ga
 ### How does it attribute background work that finishes after the response?
 
 Each test ends with a settle window. RelicDig waits until no request is in flight and nothing has happened for `settle_ms` (capped by `max_settle_ms`), so a receipt sent 50 ms after the response is credited to the test that caused it. The report's telemetry shows the settle time per run and any late requests.
+
+### Can the code come from GitHub, GitLab, Bitbucket or Azure DevOps?
+
+Yes. Each of the frontend, backend and tests can be a local folder or a Git repository at a branch, tag or commit, on GitHub (and GitHub Enterprise Server), GitLab (and self-managed GitLab), Bitbucket Cloud or Azure DevOps. Log in once with `relicdig auth login github` (the token goes to your OS keychain), or give CI its token in `RELICDIG_GITHUB_TOKEN`; GitHub Actions' `GITHUB_TOKEN` and Azure Pipelines' `SYSTEM_ACCESSTOKEN` work as they are. RelicDig keeps one partial clone per repository, checks out each commit as a worktree, records the commit in `results.json`, and never writes a token into a log, a command line or `.git/config`. See [Git providers](docs/providers.md).
 
 ### Does it work in CI?
 
@@ -329,6 +346,7 @@ The guides live in [`docs/`](docs/) and are also published to the **[wiki](https
 - [Install](docs/install.md)
 - [Configuration](docs/configuration.md)
 - [Commands](docs/commands.md)
+- [Git providers](docs/providers.md)
 - [Changelog](CHANGELOG.md)
 - [Build status by milestone](docs/status.md)
 - [Design decisions](docs/decisions/)

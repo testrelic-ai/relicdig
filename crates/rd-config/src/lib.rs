@@ -166,6 +166,7 @@ pub struct Proxy {
     pub start: Option<String>,
     pub upstream: Option<String>,
     pub ready: String,
+    pub ready_timeout_s: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -911,6 +912,7 @@ fn validate(
             start: p.start.clone(),
             upstream: p.upstream.clone(),
             ready: p.ready.clone().unwrap_or_else(|| "/".into()),
+            ready_timeout_s: p.ready_timeout_s,
         });
         Frontend {
             source,
@@ -1218,6 +1220,27 @@ fn validate(
             }
             FrontendMode::Serve => {}
         }
+        if f.docker.is_some() {
+            if f.mode != FrontendMode::Proxy {
+                push(
+                    "frontend.docker",
+                    "a frontend in Docker is fronted in proxy mode".into(),
+                    "add `mode: proxy`: the gateway fronts the service's dev or preview server"
+                        .into(),
+                );
+            }
+            if f.proxy
+                .as_ref()
+                .is_some_and(|p| p.start.is_some() || p.upstream.is_some())
+            {
+                push(
+                    "frontend.proxy",
+                    "a frontend has either `docker` or `proxy.start`/`proxy.upstream`, never both"
+                        .into(),
+                    "remove `proxy.start` and `proxy.upstream` (`proxy.ready` still names the path polled), or remove `docker`".into(),
+                );
+            }
+        }
     }
     for (i, b) in backends.iter().enumerate() {
         check_dir(
@@ -1227,6 +1250,23 @@ fn validate(
             "backend root",
             &mut push,
         );
+        if let Some(d) = &b.docker {
+            if b.port.is_some() {
+                push(
+                    &format!("backend[{i}].port"),
+                    "`port` is for backends RelicDig starts itself".into(),
+                    "remove it: in Docker the app's port inside the container is `docker.port`"
+                        .into(),
+                );
+            }
+            for k in d.path_map.keys().filter(|k| !k.starts_with('/')) {
+                push(
+                    &format!("backend[{i}].docker.path_map"),
+                    format!("`{k}` is not an absolute container path"),
+                    "map container folders from the root to folders relative to the config, e.g. `path_map: { /app: . }`".into(),
+                );
+            }
+        }
         if let (Some(entry), Some(base)) = (&b.entry, local_dir(&b.source)) {
             let p = normalize(&base.join(entry));
             if !p.is_file() {

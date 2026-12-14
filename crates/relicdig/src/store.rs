@@ -202,6 +202,15 @@ pub struct History {
     pub durations_ms: BTreeMap<String, u64>,
 }
 
+/// Durations (ms) of each test's last run, by test ID; empty when there is no history.
+pub fn read_history(out_dir: &Path) -> BTreeMap<String, u64> {
+    std::fs::read(out_dir.join("history.json"))
+        .ok()
+        .and_then(|d| serde_json::from_slice::<History>(&d).ok())
+        .map(|h| h.durations_ms)
+        .unwrap_or_default()
+}
+
 pub fn update_history(out_dir: &Path, results: &Results) -> Result<()> {
     let path = out_dir.join("history.json");
     let mut h: History = std::fs::read(&path)

@@ -1,0 +1,18 @@
+# RelicDig example: a Vite + React + TypeScript frontend under `vite dev`
+# (proxy mode, mapped back to the .tsx files through Vite's source maps) and a
+# TypeScript backend started with `tsx` (no build step).
+version: 1
+project: shop-vite
+frontend:
+  root: frontend/src
+  mode: proxy
+  proxy:
+    start: npx vite frontend --port ${PORT} --strictPort --bypass-lock
+    upstream: http://127.0.0.1:${PORT}
+backend:
+  name: api
+  root: backend/src
+  runtime: node
+  start: npx tsx backend/src/server.ts
+  routes: [/api]
+e2e: { root: tests }

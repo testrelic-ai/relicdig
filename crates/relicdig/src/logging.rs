@@ -28,9 +28,8 @@ static PATTERNS: LazyLock<Regex> = LazyLock::new(|| {
 
 static SECRETS: LazyLock<RwLock<Vec<String>>> = LazyLock::new(|| RwLock::new(Vec::new()));
 
-/// Redact this exact value from every log line from now on. Provider clients
-/// register every token they load (milestone M6).
-#[cfg_attr(not(test), allow(dead_code))]
+/// Redact this exact value from every log line from now on. Every Git
+/// token RelicDig loads is registered (see `gitsrc::register`).
 pub fn register_secret(secret: &str) {
     if secret.len() >= 6 {
         if let Ok(mut s) = SECRETS.write() {

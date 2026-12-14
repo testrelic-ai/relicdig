@@ -65,6 +65,32 @@ pub trait Runner: Send + Sync {
         timeout: Duration,
         log: &Path,
     ) -> Result<Outcome>;
+
+    /// Fixture mode: run `tests` in one process against `base_url`, each
+    /// `repeat_each` times, with `env` added. The tests report themselves to
+    /// RelicDig through the fixture; this returns the process's exit code
+    /// (`None` when it ran past `timeout` and was stopped).
+    async fn run_batch(
+        &self,
+        tests: &[TestCase],
+        base_url: &str,
+        env: &[(String, String)],
+        repeat_each: u32,
+        timeout: Duration,
+        log: &Path,
+    ) -> Result<Option<i32>> {
+        let _ = (tests, base_url, env, repeat_each, timeout, log);
+        Err(RunnerError::Spawn(format!(
+            "fixture mode needs the Playwright runner, not `{}`",
+            self.name()
+        )))
+    }
+
+    /// Tell the runner how many stacks run tests side by side, so it can keep
+    /// their output apart.
+    fn set_workers(&self, workers: u32) {
+        let _ = workers;
+    }
 }
 
 /// Remove ANSI escape sequences.

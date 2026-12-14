@@ -1,0 +1,15 @@
+---
+source: crates/rd-config/src/tests.rs
+expression: "problems(dir.path(), \"relicdig.yaml\", text)"
+---
+relicdig.yaml has 5 problems:
+  relicdig.yaml:2  frontend.docker: a frontend in Docker is fronted in proxy mode
+      fix: add `mode: proxy`: the gateway fronts the service's dev or preview server
+  relicdig.yaml:2  frontend.proxy: a frontend has either `docker` or `proxy.start`/`proxy.upstream`, never both
+      fix: remove `proxy.start` and `proxy.upstream` (`proxy.ready` still names the path polled), or remove `docker`
+  relicdig.yaml:4  backend[0]: a backend has either `docker` or `entry`/`start`, never both
+      fix: remove `entry`/`start`, or remove `docker`
+  relicdig.yaml:7  backend[0].port: `port` is for backends RelicDig starts itself
+      fix: remove it: in Docker the app's port inside the container is `docker.port`
+  relicdig.yaml:10  backend[0].docker.path_map: `app` is not an absolute container path
+      fix: map container folders from the root to folders relative to the config, e.g. `path_map: { /app: . }`

@@ -133,12 +133,19 @@ fn init_writes_a_config_that_scans() {
 }
 
 #[test]
-fn later_milestones_are_reported_not_faked() {
-    bin()
-        .arg("publish")
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("milestone M8"));
+fn publish_and_impact_need_a_config() {
+    let tmp = tempfile::tempdir().unwrap();
+    for cmd in [
+        vec!["publish", "--dry-run"],
+        vec!["impact", "--base", "HEAD"],
+    ] {
+        bin()
+            .current_dir(tmp.path())
+            .args(&cmd)
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains("relicdig.yaml"));
+    }
 }
 
 // ---- relicdig suggest (against a stored run and a mock provider) ----
@@ -283,4 +290,121 @@ fn suggest_with_a_mock_provider_writes_suggestions_and_the_report() {
             "no key configured, none sent"
         );
     }
+}
+
+// ---- cloud Git commands that need no server ----
+
+/// A binary with its config and cache folders in `dir` and no Git tokens.
+fn git_bin(dir: &std::path::Path) -> Command {
+    let mut c = bin();
+    c.env("RELICDIG_CONFIG_DIR", dir.join("config"))
+        .env("RELICDIG_CACHE_DIR", dir.join("cache"))
+        .env("RELICDIG_NO_KEYRING", "1");
+    for v in [
+        "RELICDIG_GITHUB_TOKEN",
+        "RELICDIG_GITLAB_TOKEN",
+        "RELICDIG_BITBUCKET_TOKEN",
+        "RELICDIG_AZURE_TOKEN",
+        "GITHUB_TOKEN",
+        "CI_JOB_TOKEN",
+        "SYSTEM_ACCESSTOKEN",
+    ] {
+        c.env_remove(v);
+    }
+    c
+}
+
+#[test]
+fn init_from_git_needs_a_terminal() {
+    let tmp = tempfile::tempdir().unwrap();
+    git_bin(tmp.path())
+        .current_dir(tmp.path())
+        .args(["init", "--from-git"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("needs a terminal"));
+    assert!(!tmp.path().join("relicdig.yaml").exists());
+}
+
+#[test]
+fn repos_list_without_a_credential_says_how_to_log_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    git_bin(tmp.path())
+        .args(["repos", "list", "gitlab", "--host", "gitlab.acme.io"])
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains(
+            "relicdig auth login gitlab --host gitlab.acme.io",
+        ));
+    git_bin(tmp.path())
+        .args(["repos", "list", "azure", "--host", "tfs.acme.io"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("not supported in v1"));
+}
+
+#[test]
+fn bitbucket_login_needs_a_token() {
+    let tmp = tempfile::tempdir().unwrap();
+    git_bin(tmp.path())
+        .args(["auth", "login", "bitbucket", "--insecure-storage"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("--with-token"));
+}
+
+#[test]
+fn cache_clean_removes_clones_and_old_runs() {
+    let tmp = tempfile::tempdir().unwrap();
+    git_bin(tmp.path())
+        .args(["cache", "clean"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("--repos"));
+
+    let mirror = tmp
+        .path()
+        .join("cache/repos/github/github.com/acme/web.git");
+    std::fs::create_dir_all(&mirror).unwrap();
+    git_bin(tmp.path())
+        .args(["cache", "clean", "--repos"])
+        .assert()
+        .success();
+    assert!(!tmp.path().join("cache/repos").exists());
+
+    // Three runs; keep the newest one. Its worktree stays, the others go.
+    let out = tmp.path().join("out");
+    let work = out.join("work");
+    for (id, wt) in [
+        ("20261201T000000Z-aaaaaa", "web@111111111111"),
+        ("20261202T000000Z-bbbbbb", "web@222222222222"),
+        ("20261203T000000Z-cccccc", "web@333333333333"),
+    ] {
+        let dir = out.join("runs").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(work.join(wt)).unwrap();
+        let results = serde_json::json!({
+            "schema_version": 1,
+            "tool": { "name": "relicdig", "version": "0" },
+            "run": { "id": id, "project": "p", "started_at": "x", "wall_ms": 0, "workers": 1, "mode": "spawn", "config_sha256": "" },
+            "sources": [{ "name": "web", "kind": "git", "path": work.join(wt).display().to_string() }],
+            "files": [], "tests": [], "warnings": []
+        });
+        std::fs::write(dir.join("results.json"), results.to_string()).unwrap();
+    }
+    std::fs::write(out.join("latest"), "20261203T000000Z-cccccc").unwrap();
+    git_bin(tmp.path())
+        .current_dir(tmp.path())
+        .arg("--run-dir")
+        .arg(&out)
+        .args(["cache", "clean", "--runs", "--keep", "1"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Removed 2 old runs and 2 unused worktrees",
+        ));
+    assert!(out.join("runs/20261203T000000Z-cccccc").is_dir());
+    assert!(!out.join("runs/20261201T000000Z-aaaaaa").exists());
+    assert!(work.join("web@333333333333").is_dir());
+    assert!(!work.join("web@111111111111").exists());
 }

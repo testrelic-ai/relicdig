@@ -306,22 +306,34 @@ pub struct SuggestArgs {
 
 #[derive(Args, Debug)]
 pub struct ImpactArgs {
-    #[arg(long, value_name = "REF")]
+    /// The ref the change is compared with, e.g. origin/main
+    #[arg(long, value_name = "REF", env = "RELICDIG_BASE")]
     pub base: String,
-    #[arg(long, value_name = "REF")]
+    /// The ref with the change (default: the working tree, uncommitted changes included)
+    #[arg(long, value_name = "REF", env = "RELICDIG_HEAD")]
     pub head: Option<String>,
-    #[arg(long, value_name = "ID")]
+    /// The run whose coverage decides: a run ID, `latest`, or a results.json file
+    #[arg(long, value_name = "ID|FILE", env = "RELICDIG_RUN")]
     pub run: Option<String>,
+    /// What to print: a Playwright --grep pattern, file:line per test, or JSON
     #[arg(long, value_enum, default_value_t = ImpactPrint::Grep)]
     pub print: ImpactPrint,
 }
 
 #[derive(Args, Debug)]
 pub struct PublishArgs {
-    #[arg(long, value_name = "N")]
+    /// Pull or merge request number (default: the CI job's)
+    #[arg(long, value_name = "N", env = "RELICDIG_PR")]
     pub pr: Option<u64>,
-    #[arg(long, value_name = "ID")]
+    /// The run to summarise: a run ID, `latest`, or a results.json file
+    #[arg(long, value_name = "ID|FILE", env = "RELICDIG_RUN")]
     pub run: Option<String>,
+    /// The target branch to compare with (default: the CI job's, as origin/<branch>)
+    #[arg(long, value_name = "REF", env = "RELICDIG_BASE")]
+    pub base: Option<String>,
+    /// Print the comment instead of posting it
+    #[arg(long, env = "RELICDIG_DRY_RUN")]
+    pub dry_run: bool,
 }
 
 #[derive(Subcommand, Debug)]

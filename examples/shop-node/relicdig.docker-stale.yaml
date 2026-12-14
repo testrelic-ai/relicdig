@@ -1,0 +1,16 @@
+# Image check for RelicDig's own Docker tests: docker/compose.stale.yaml mounts
+# an older coupons.js over the one in the image, so the code in the container
+# is not the code in the repo and the run must stop (exit code 3).
+#   relicdig -c relicdig.docker-stale.yaml run
+version: 1
+project: shop-node-stale
+frontend: { root: frontend/src }
+backend:
+  name: api
+  root: backend/src
+  runtime: node
+  routes: [/api]
+  docker: { service: api, port: 4000 }
+docker: { compose: [compose.yaml, docker/compose.stale.yaml] }
+e2e: { root: tests }
+report: { out: .relicdig-docker-stale }

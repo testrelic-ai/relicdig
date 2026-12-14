@@ -1,0 +1,146 @@
+# CI and pull requests
+
+In CI, `relicdig run` gates the build through its [exit codes](commands.md#exit-codes) and thresholds, `relicdig publish` keeps one up-to-date summary comment on the pull or merge request, and `relicdig impact` picks the tests a change needs.
+
+## Gate the build
+
+```sh
+relicdig run --yes --fail-on tests,threshold --min-frontend-blocks 60 --min-backend-blocks 70
+```
+
+`--fail-on tests` (the default) exits 1 when a test fails; adding `threshold` exits 4 when a tier reaches fewer blocks than its minimum (`thresholds:` in the config, or the flags). `--yes` runs the install and start commands of Git sources without asking. Keep `.relicdig/latest/` as an artifact: `report/` is the HTML report, `results.json` the data, `lcov.info` and `cobertura.xml` the coverage files your CI's coverage widget reads.
+
+## Comment on the pull request
+
+`relicdig publish` posts the run's summary on the pull or merge request the CI job runs for, and on later runs edits that same comment (it carries a hidden `<!-- relicdig:summary -->` marker) instead of adding another. The comment has:
+
+1. one line with the result, for example `5 tests · 4 passed · 1 failed · frontend 9/10 blocks · backend 11/19 blocks`;
+2. **Changed code covered by E2E**: of the code lines the pull request adds or changes under the frontend and backend roots, how many a test ran, and up to 10 changed blocks no test reaches, linked to their lines;
+3. **Tests that exercise this change**: up to 15 titles;
+4. the failed tests, each with the tier the failure points to and its first error line;
+5. a link to the report when `RELICDIG_REPORT_URL` is set.
+
+The comment never contains source code, only names, paths and line numbers.
+
+`publish` finds the pull request, the repository and the target branch in the CI system's variables:
+
+| CI | Pull request | Repository and host | Token |
+| --- | --- | --- | --- |
+| GitHub Actions | the event's `pull_request.number` | `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL` | `GITHUB_TOKEN` with `pull-requests: write` |
+| GitLab CI | `CI_MERGE_REQUEST_IID` | `CI_PROJECT_PATH`, `CI_SERVER_URL` | `RELICDIG_GITLAB_TOKEN` (a project or group access token with `api`; `CI_JOB_TOKEN` cannot post notes) |
+| Bitbucket Pipelines | `BITBUCKET_PR_ID` | `BITBUCKET_WORKSPACE`, `BITBUCKET_REPO_SLUG` | `RELICDIG_BITBUCKET_TOKEN` (and `RELICDIG_BITBUCKET_EMAIL` for an API token) |
+| Azure Pipelines | `SYSTEM_PULLREQUEST_PULLREQUESTID` | `SYSTEM_COLLECTIONURI`, `SYSTEM_TEAMPROJECT`, `BUILD_REPOSITORY_NAME` | `SYSTEM_ACCESSTOKEN` |
+
+Outside CI, `relicdig publish --pr 42` posts on pull request 42 of the repository your `origin` remote points at, with a stored credential (`relicdig auth login`). `--dry-run` prints the comment instead of posting it. The changed-code sections compare `HEAD` with `origin/<target branch>`, so the checkout needs the target branch: GitHub's `actions/checkout` with `fetch-depth: 0`, or `git fetch origin main` before `publish`. Without it the comment says so and lists the rest. See [Git providers](providers.md) for tokens and self-hosted servers.
+
+## Run only the tests a change needs
+
+```sh
+relicdig impact --base origin/main --run baseline/results.json
+```
+
+`impact` compares `--base` with `--head` (default: the working tree, uncommitted changes included) in every source's repository, maps the changed lines to blocks with the scanner on the head version, and selects every test whose coverage in the baseline run includes a changed block. Block IDs are built from names, not line numbers, so a baseline from the main branch still names the same functions. The baseline is `--run`: a run ID, `latest`, or a `results.json` file, typically the artifact saved by the last run on the main branch.
+
+It is safe by default:
+
+- a changed line at module level (imports, top-level constants, route registration) selects every test that ran code in that file;
+- a changed test file selects its own tests; another changed file in the test folder (a helper, fixture or config) selects every test;
+- a new code file, or any other changed file in a source (configuration, migrations, assets) selects every test, and says why;
+- documentation and images (`*.md`, `*.png`, `LICENSE`, …) select nothing.
+
+`--print grep` (the default) prints a Playwright `--grep` pattern, `.` when every test is selected and `$^` when none is; `--print files` prints `file:line` per test; `--print json` the whole answer, with the changed blocks, the reasons each test was picked, and the changed blocks no test covers. With a stored run, `impact` also writes `impact.json` into the run folder and adds the **Impact** view to its HTML report.
+
+```sh
+npx playwright test --grep "$(relicdig impact --base origin/main --run baseline/results.json)"
+```
+
+## GitHub Actions
+
+```yaml
+name: e2e-coverage
+on: [pull_request]
+permissions: { contents: read, pull-requests: write }
+jobs:
+  relicdig:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }          # publish compares with the target branch
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: curl -fsSL https://is.gd/relicdig | sh
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: tests
+      - run: relicdig run --yes --fail-on tests,threshold
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: relicdig-report, path: .relicdig/latest/ }
+      - if: always()
+        run: relicdig publish
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+```
+
+Pull requests from forks get a read-only `GITHUB_TOKEN`, so `publish` cannot comment on them; run it in a `pull_request_target` or `workflow_run` job if you need that, and never check out and run the fork's code there.
+
+## GitLab CI
+
+```yaml
+relicdig:
+  image: mcr.microsoft.com/playwright:v1.61.1-noble   # match your suite's Playwright version
+  script:
+    - curl -fsSL https://is.gd/relicdig | sh
+    - export PATH="$HOME/.relicdig/bin:$PATH"
+    - (cd tests && npm ci)
+    - git fetch origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+    - relicdig run --yes
+  after_script:
+    - export PATH="$HOME/.relicdig/bin:$PATH"
+    - relicdig publish
+  variables:
+    RELICDIG_GITLAB_TOKEN: $RELICDIG_GITLAB_TOKEN   # a masked project access token with `api`
+  artifacts:
+    when: always
+    paths: [.relicdig/latest/]
+    reports:
+      coverage_report: { coverage_format: cobertura, path: .relicdig/latest/cobertura.xml }
+  rules: [{ if: $CI_PIPELINE_SOURCE == "merge_request_event" }]
+```
+
+## Bitbucket Pipelines
+
+```yaml
+pipelines:
+  pull-requests:
+    '**':
+      - step:
+          image: mcr.microsoft.com/playwright:v1.61.1-noble
+          script:
+            - curl -fsSL https://is.gd/relicdig | sh
+            - export PATH="$HOME/.relicdig/bin:$PATH"
+            - (cd tests && npm ci)
+            - git fetch origin "$BITBUCKET_PR_DESTINATION_BRANCH"
+            - relicdig run --yes
+          after-script:
+            - export PATH="$HOME/.relicdig/bin:$PATH"
+            - relicdig publish        # RELICDIG_BITBUCKET_TOKEN as a secured repository variable
+          artifacts: [.relicdig/latest/**]
+```
+
+## Azure Pipelines
+
+```yaml
+pr: [main]
+pool: { vmImage: ubuntu-latest }
+steps:
+  - checkout: self
+    fetchDepth: 0
+  - script: curl -fsSL https://is.gd/relicdig | sh && echo "##vso[task.prependpath]$HOME/.relicdig/bin"
+  - script: cd tests && npm ci && npx playwright install --with-deps chromium
+  - script: relicdig run --yes
+  - script: relicdig publish
+    condition: always()
+    env: { SYSTEM_ACCESSTOKEN: $(System.AccessToken) }   # the build service needs "Contribute to pull requests"
+  - task: PublishCodeCoverageResults@2
+    condition: always()
+    inputs: { summaryFileLocation: .relicdig/latest/cobertura.xml }
+```

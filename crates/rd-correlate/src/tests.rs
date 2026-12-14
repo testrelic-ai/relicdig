@@ -156,10 +156,130 @@ fn frontend_lines_follow_their_block() {
 fn python_lines() {
     let text = "import os\n\ndef total(items):\n    if not items:\n        return 0\n    return sum(items)\n\nX = 1\n";
     let file = scan_source("api", "app.py", Lang::Python, text).unwrap();
-    let cov = correlate_lines(&file, &[3, 4, 6]);
+    // What coverage.py reports for `total([1])` after a reset: the `def` line
+    // ran at import, not now, and still reads hit because `total` ran.
+    let cov = correlate_lines(&file, &[4, 6], &[1, 3, 4, 5, 6, 8]);
     assert_eq!(names(&file, &cov), ["total()"]);
     assert_eq!(cov.lines_hit, [3, 4, 6]);
     assert_eq!(cov.lines_miss, [5]);
+    // Only the import ran (module-level code and `def` lines): nothing to show.
+    assert!(correlate_lines(&file, &[1, 3, 8], &[1, 3, 4, 5, 6, 8]).is_empty());
+}
+
+// ---- Python: what the agent reported for calls into testdata/lines.py ----
+// Recorded with testdata/record_lines.py (coverage.py 7.18 on CPython 3.14;
+// the sys.monitoring, C and Python tracers reported the same lines).
+
+const LINES_PY: &str = include_str!("testdata/lines.py");
+const LINES_PAYLOADS: &str = include_str!("testdata/lines.payloads.json");
+
+/// (call, blocks hit, lines hit, lines missed)
+type Step = (String, Vec<String>, Vec<u32>, Vec<u32>);
+
+/// Every recorded call, correlated.
+fn python_steps() -> Vec<Step> {
+    let file = scan_source("api", "lines.py", Lang::Python, LINES_PY).unwrap();
+    let rec: serde_json::Value = serde_json::from_str(LINES_PAYLOADS).unwrap();
+    rec["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| {
+            let nums = |k: &str| -> Vec<u32> {
+                step[k]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_u64().unwrap() as u32)
+                    .collect()
+            };
+            let cov = correlate_lines(&file, &nums("executed"), &nums("executable"));
+            (
+                step["call"].as_str().unwrap().to_string(),
+                names(&file, &cov),
+                cov.lines_hit,
+                cov.lines_miss,
+            )
+        })
+        .collect()
+}
+
+fn step<'a>(steps: &'a [Step], call: &str) -> &'a Step {
+    steps.iter().find(|s| s.0 == call).unwrap()
+}
+
+/// The lines from `lo` to `hi`.
+fn within(lines: &[u32], lo: u32, hi: u32) -> Vec<u32> {
+    lines
+        .iter()
+        .copied()
+        .filter(|l| (lo..=hi).contains(l))
+        .collect()
+}
+
+/// Per call, the source of every top-level function it touched, each line
+/// marked `+` hit, `-` missed or blank for neutral.
+#[test]
+fn python_agent_payloads() {
+    let file = scan_source("api", "lines.py", Lang::Python, LINES_PY).unwrap();
+    let src: Vec<&str> = LINES_PY.lines().collect();
+    let mut out = String::new();
+    for (call, blocks, hit, miss) in python_steps() {
+        out.push_str(&format!("{call}: [{}]\n", blocks.join(", ")));
+        for b in file.blocks.iter().filter(|b| b.parent.is_none()) {
+            let (lo, hi) = (b.start_line, b.end_line);
+            if within(&hit, lo, hi).is_empty() {
+                continue;
+            }
+            for l in lo..=hi {
+                let mark = if hit.contains(&l) {
+                    '+'
+                } else if miss.contains(&l) {
+                    '-'
+                } else {
+                    ' '
+                };
+                out.push_str(&format!("  {mark} {l:>2} {}\n", src[l as usize - 1]));
+            }
+        }
+    }
+    insta::assert_snapshot!(out);
+}
+
+#[test]
+fn python_header_and_clause_lines() {
+    let steps = python_steps();
+    // `def decorated(x):` (L11) is hit because the function ran, though
+    // coverage.py reports `def` lines only when the definition runs. The
+    // docstring (L12), `else:` (L15) and `finally:` (L21) follow the next
+    // line that ran; `except ValueError:` (L19) is a statement that did not run.
+    let (_, blocks, hit, miss) = step(&steps, "decorated(1)");
+    assert_eq!(blocks, &["decorated()", "if (x)"]);
+    assert_eq!(
+        within(hit, 10, 26),
+        [11, 12, 13, 14, 15, 17, 18, 21, 22, 23, 24, 25]
+    );
+    assert_eq!(within(miss, 10, 26), [16, 19, 20]);
+    // Running `outer` runs the `def inner()` statement, not `inner`.
+    let (_, blocks, _, miss) = step(&steps, "outer()");
+    assert_eq!(blocks, &["outer()"]);
+    assert_eq!(within(miss, 29, 32), [30, 31]);
+    assert_eq!(step(&steps, "outer()()").1, ["outer()", "inner()"]);
+    // A one-line function runs on its header line.
+    assert_eq!(step(&steps, "one()").1, ["one()"]);
+    // A lambda on the line that creates it counts as run with that line
+    // (line coverage can't tell them apart), even when it was never called.
+    assert_eq!(
+        step(&steps, "uses_lambda([])").1,
+        ["uses_lambda()", "key()"]
+    );
+    // After an early return, a continuation line coverage.py does not report
+    // (L52) follows the next statement, which did not run.
+    let (_, _, hit, miss) = step(&steps, "early(True)");
+    assert_eq!(within(hit, 47, 54), [47, 48, 49]);
+    assert_eq!(within(miss, 47, 54), [50, 51, 52, 54]);
+    let (_, blocks, hit, _) = step(&steps, "nothing");
+    assert!(blocks.is_empty() && hit.is_empty());
 }
 
 // ---- transpiled backends (TypeScript through tsx and similar) ----
