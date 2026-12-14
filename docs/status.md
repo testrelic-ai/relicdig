@@ -12,7 +12,7 @@ The v1 build plan has ten milestones in strict order (see the build spec). This 
 | M5 Python and TypeScript backends | Done |
 | M6 Cloud Git | Done (wiremock suites and the token-leak test; not yet run against the real providers, see below) |
 | M7 Scale (workers, Docker, fixture mode, `--repeat`) | Started: parallel stacks, scheduling from history, fixture mode and `@relicdig/playwright`, `--repeat` and `serve` done; Docker Compose stacks in progress |
-| M8 CI and PRs (`publish`, `impact`) | Not started |
+| M8 CI and PRs (`publish`, `impact`) | Done (GitHub checked live on this repository's pull requests; GitLab, Bitbucket and Azure DevOps through mocks until test accounts exist) |
 | M9 Release (`doctor`, cargo-dist, docs) | Started: cargo-dist release pipeline and one-line installers (v0.1.0 as RelicStratum; v0.2.0 renamed RelicDig, with the `trdig` alias; v0.3.0 adds C# and .NET); `doctor`, code signing and package managers remain |
 
 ## How the acceptance checks were met
@@ -37,6 +37,8 @@ The v1 build plan has ten milestones in strict order (see the build spec). This 
 
 **M7 (parallel stacks, fixture mode, repeats).** `--workers 4` gives the same per-test results as one worker, checked against the same golden files, on shop-node and shop-vite (`RELICDIG_E2E=1`), shop-python (`RELICDIG_E2E_PYTHON=1`) and shop-dotnet (`RELICDIG_E2E_DOTNET=1`). Fixture mode on shop-node (`relicdig.fixture.yaml`, the same tests importing `@relicdig/playwright`) matches the golden file with one and with two stacks, and its measured overhead is about 15 ms per test against the 150 ms budget (the test asserts the budget). `--repeat 2` on two workers matches the golden file and flags no nondeterministic block on shop-node; unit tests cover the merge (union, first failure, flagged blocks, infra errors left out), longest-first scheduling and dealing tests to stacks ([decision 0015](decisions/0015-parallel-stacks-and-fixture-mode.md)).
 
+**M8.** `impact` selects exactly the expected tests for scripted diffs on a Git copy of shop-node against a recorded run (`crates/relicdig/tests/impact.rs`): a changed backend branch selects only "reject expired coupon", a changed frontend branch only "empty card number blocked", a change to `refund()` selects nothing and lists it as uncovered, the same change committed and compared with `--head`, a changed spec selects its own two tests, and a new code file or `package.json` selects all five with the reason while a Markdown file selects none. Its grep pattern is checked as text and its rules by unit tests (`rd-publish`). `publish` is tested against a mock GitHub API: the first run creates the comment, the next ones edit the same comment in place, the token never appears in the output, and a missing token names the variable to set (exit 3); a dry run shows the change sections (changed lines run, the uncovered `refund()` linked at the head commit, the tests that exercise the change, the failed test and its tier). CI detection is unit-tested for GitHub Actions, GitLab CI, Bitbucket Pipelines and Azure Pipelines, and the provider clients' comment upserts have wiremock suites (M6). Live: RelicDig's own CI publishes its shop-node run on each of its pull requests and edits that comment on re-runs ([decision 0016](decisions/0016-impact-and-publish.md), [CI guide](ci.md)).
+
 ## Added outside the milestone plan (2026-12-13)
 
 **Primer report redesign.** The HTML report was rebuilt from the approved mockups (GitHub Primer look, light and dark themes, the RelicDig 7.4 logo, "Built and maintained by TestRelic AI." in the footer): an Overview with run telemetry, a paginated Tests table, Test detail, a full-width Coverage view with code search (`Ctrl F`, match case, whole word, regex, lines run or missed, this file or all files), Gaps with the suggested test per gap, and Suggested tests. `results.json` gained optional run fields for it (`runner`, `frontend_mode`, `backends`, `max_settle_ms`, `telemetry`). `tests/report/check.cjs` walks every view in both themes with no console errors or network requests; the 2,000-test × 3,000-file synthetic report still opens in about 1.0 s.
@@ -56,7 +58,7 @@ The v1 build plan has ten milestones in strict order (see the build spec). This 
 
 ## Known limits of this build
 
-- `publish` and `impact` report the milestone that delivers them (M8). Git sources have not run against the real providers yet (see M6 above).
+- Git sources and `publish` have not run against GitLab, Bitbucket or Azure DevOps for real yet (see M6 and M8 above).
 - Inline `<script>` blocks in HTML are not instrumented, and webpack's `eval` devtools cannot be (decision 0011).
 - Node, .NET and Python backends. `@relicdig/playwright` is not on npm yet.
 - Python backends run as one process (one worker, no reloader). A lambda that shares its line with other code counts as run when that line ran. gevent and eventlet apps are not tested yet.

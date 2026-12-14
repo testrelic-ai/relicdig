@@ -50,8 +50,15 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      # `relicdig publish` comments on this repository's own pull requests.
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          # publish compares the pull request with its target branch.
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -94,6 +101,14 @@ jobs:
           # lcov.info paths are relative to the project root, where genhtml reads the sources
           (cd examples/shop-node && genhtml "$RUN/lcov.info" --branch-coverage --function-coverage -o "$RUNNER_TEMP/genhtml")
           xmllint --noout --dtdvalid crates/rd-report/tests/coverage-04.dtd "$RUN/cobertura.xml"
+      - name: publish the run's summary on this pull request (updated in place on re-runs)
+        if: runner.os == 'Linux' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        working-directory: examples/shop-node
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELICDIG_REPORT_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: cargo run -q -p relicdig -- publish --run "$RUN/results.json"
       - name: proxy mode reports (shop-vite) open cleanly and validate
         shell: bash
         run: |

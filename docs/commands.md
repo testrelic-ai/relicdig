@@ -19,8 +19,8 @@ All commands print human-readable output by default and an NDJSON event stream w
 | `report [--run ID\|latest] [--format ...] [--redact-source]` | ✅ | Rebuilds outputs from a stored run; `--format markdown` also prints the summary |
 | `suggest [--run ID\|latest] [--dry-run] [--provider P] [--model M] [--base-url URL] [--open] [--redact-source]` | ✅ | Asks a model for the tests a stored run is missing and rebuilds its HTML report; `--dry-run` saves the prompt and sends nothing; the flags override the `ai` block for one call |
 | `serve` | ✅ | Starts one stack with no runner and records everything you do in the browser through the gateway as one "manual session"; press Enter (or Ctrl+C) to stop and write the reports |
-| `impact --base REF [--head REF] [--run ID] [--print grep\|files\|json]` | M8 | Tests whose coverage touches changed blocks |
-| `publish [--pr N] [--run ID]` | M8 | Posts or updates the PR/MR summary comment |
+| `impact --base REF [--head REF] [--run ID\|latest\|FILE] [--print grep\|files\|json]` | ✅ | Tests whose recorded coverage touches the blocks changed between two refs (or a ref and the working tree), as a Playwright `--grep` pattern, `file:line` list or JSON; anything it cannot map selects every test and says why ([CI and pull requests](ci.md#run-only-the-tests-a-change-needs)) |
+| `publish [--pr N] [--run ID\|latest\|FILE] [--base REF] [--dry-run]` | ✅ | Posts the run's summary on the pull or merge request (GitHub, GitLab, Bitbucket, Azure DevOps; CI detected automatically) and edits that same comment on later runs ([CI and pull requests](ci.md#comment-on-the-pull-request)) |
 | `auth login PROVIDER [--host H] [--with-token] [--client-id ID] [--insecure-storage]` | ✅ | Logs in to `github`, `gitlab`, `bitbucket` or `azure`: device flow, or a token read from stdin with `--with-token`; stored in the OS keychain, or with `--insecure-storage` in a file only you can read |
 | `auth status` | ✅ | Provider, host, login, scopes, expiry and storage of each credential, and the variables that override them; never prints a token |
 | `auth logout PROVIDER [--host H]` | ✅ | Removes the stored logins for that host |

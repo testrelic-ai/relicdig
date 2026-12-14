@@ -29,6 +29,7 @@ const MAIN = [
   ['install.md', 'Install', 'The one-line installers, release archives, uninstalling, building from source and what your project needs.'],
   ['configuration.md', 'Configuration', 'relicdig.yaml in its short and full form, every field, AI-suggested tests and validation.'],
   ['commands.md', 'Commands', 'Every command and its options, the exit codes, the run folder and the HTML report.'],
+  ['ci.md', 'CI-and-pull-requests', 'Gating a build, the pull request comment from relicdig publish, test selection with relicdig impact, and CI examples for GitHub, GitLab, Bitbucket and Azure.'],
   ['providers.md', 'Git-providers', 'Code from GitHub, GitLab, Bitbucket and Azure DevOps: logins, CI tokens, self-hosted servers, the clone cache and the OAuth apps.'],
   ['architecture.md', 'Architecture', 'How a run works: crates, diagrams, data contracts and the security model.'],
   ['status.md', 'Build-status', 'What works today, milestone by milestone.'],
