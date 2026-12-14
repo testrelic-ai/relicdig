@@ -298,6 +298,7 @@ Yes. RelicDig is free and open source under **GPL-3.0-or-later**. The code it pl
 - [Build status by milestone](docs/status.md)
 - [Design decisions](docs/decisions/)
 - [`results.json` schema](schema/results.v1.json)
+- [Security policy](SECURITY.md): report vulnerabilities privately to security@testrelic.ai or through GitHub
 
 ## License
 
