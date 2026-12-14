@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 TestRelic AI and RelicStratum contributors
-// Example shop frontend used by RelicStratum's end-to-end tests.
+// Copyright (C) 2026 TestRelic AI and RelicDig contributors
+// Example shop frontend used by RelicDig's end-to-end tests.
 
 const state = { subtotal: 100, discount: 0 };
 const totalEl = document.querySelector('#total');

@@ -1,8 +1,10 @@
 # Commands
 
+The command is `relicdig`; the installers also add `trdig`, a short alias for it, so `trdig run` is `relicdig run`.
+
 All commands print human-readable output by default and an NDJSON event stream with `--json` (`run_started`, `source_resolved`, `scan_done`, `stack_ready`, `test_started`, `test_finished`, `suggest_started`, `suggest_finished`, `report_written`, `run_finished`, `error`).
 
-**Global flags:** `-c, --config PATH` · `-v` / `-q` · `--color auto|always|never` · `--json` · `--run-dir PATH` · `--log-file PATH`. Every flag can also be set with an environment variable: `RELICSTRATUM_` plus the flag name in upper case (`RELICSTRATUM_WORKERS=2`).
+**Global flags:** `-c, --config PATH` · `-v` / `-q` · `--color auto|always|never` · `--json` · `--run-dir PATH` · `--log-file PATH`. Every flag can also be set with an environment variable: `RELICDIG_` plus the flag name in upper case (`RELICDIG_WORKERS=2`).
 
 | Command | Status | What it does |
 | --- | --- | --- |
@@ -40,13 +42,13 @@ Commands from later milestones exit with code 2 and say which milestone delivers
 ## The run folder
 
 ```text
-.relicstratum/
+.relicdig/
 ├─ runs/<run-id>/              # run-id = UTC timestamp + 6 hex
 │  ├─ results.json             # the contract for every report and integration
 │  ├─ run.json                 # header written at start; results.json is assembled from it
 │  ├─ tests/<test-id>.json     # written as each test finishes
 │  ├─ raw/                     # only with --keep-raw
-│  ├─ logs/backend-<name>-w0.log  logs/gateway.log  logs/runner-<test-id>.log  logs/relicstratum.log
+│  ├─ logs/backend-<name>-w0.log  logs/gateway.log  logs/runner-<test-id>.log  logs/relicdig.log
 │  ├─ suggestions.json         # with `suggest` or `run --suggest`
 │  ├─ suggestions/prompt.md  suggestions/response.json
 │  ├─ report/index.html  report/data.js
@@ -56,7 +58,7 @@ Commands from later milestones exit with code 2 and say which milestone delivers
 └─ cache/scan/                 # scan cache by content hash
 ```
 
-`results.json` follows `schema/results.v1.json` (`relicstratum schema` prints it). A run that stops early keeps every finished test; `relicstratum report --run <id>` rebuilds `results.json` from `tests/`.
+`results.json` follows `schema/results.v1.json` (`relicdig schema` prints it). A run that stops early keeps every finished test; `relicdig report --run <id>` rebuilds `results.json` from `tests/`.
 
 ## The HTML report
 
@@ -67,7 +69,7 @@ Open `report/index.html` straight from disk, a CI artifact or any static host; i
 - **Test detail**: the error (with the call log on demand), backend requests with `traceparent`, the files the test ran with block chips and a code view.
 - **Coverage**: the union over all tests, full width, with a file tree. Select a line to see which tests ran it. Search the code with `Ctrl F`: match case, whole word, regular expressions, a filter for lines run or missed, this file or all files, and match marks down the side.
 - **Gaps**: blocks no test reached, largest first, with the suggested test for each (copy as Markdown).
-- **Suggested tests**: the missing tests a model proposed (`relicstratum suggest`): why each is needed, the gaps it reaches, the draft with **Copy test**, the estimated gain, what was sent, and anything dropped. Copy them all as Markdown or as a prompt for a coding agent.
+- **Suggested tests**: the missing tests a model proposed (`relicdig suggest`): why each is needed, the gaps it reaches, the draft with **Copy test**, the estimated gain, what was sent, and anything dropped. Copy them all as Markdown or as a prompt for a coding agent.
 - **Impact** (from `impact`, M8).
 
 Links are URL hashes such as `#test=t_3be0…&file=f_7c1e…&line=28`. Keys: `j`/`k` next or previous test, `/` filter tests, `Enter` open, `[`/`]` previous or next missed line, `Ctrl F` search code. Hit lines show `1×` (or `Nt` for N tests), missed lines `0`, so nothing depends on colour alone.

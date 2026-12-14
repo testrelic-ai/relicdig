@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 TestRelic AI and RelicStratum contributors
+// Copyright (C) 2026 TestRelic AI and RelicDig contributors
 //
 // A local stand-in for an OpenAI-compatible model provider: every POST gets
 // the given answer streamed back as Chat Completions chunks. Used in CI to
 // build a report with suggested tests.
 //   node mock-provider.cjs tests/golden/suggest-answer.json 47811
-//   relicstratum suggest --provider openai-compatible --model mock-model --base-url http://127.0.0.1:47811/v1
+//   relicdig suggest --provider openai-compatible --model mock-model --base-url http://127.0.0.1:47811/v1
 'use strict';
 
 const http = require('node:http');

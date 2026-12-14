@@ -1,0 +1,7 @@
+---
+source: crates/rd-config/src/tests.rs
+expression: "problems(dir.path(), \"relicdig.yaml\", text)"
+---
+relicdig.yaml has 1 problem:
+  relicdig.yaml:2  frontend.rot: unknown field `rot`
+      fix: did you mean `root`?

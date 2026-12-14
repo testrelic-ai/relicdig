@@ -1,5 +1,5 @@
-<!-- relicstratum:summary -->
-### RelicStratum · shop-node
+<!-- relicdig:summary -->
+### RelicDig · shop-node
 
 **5 tests · 4 passed · 1 failed · frontend 9/10 blocks · backend 11/19 blocks**
 
@@ -21,4 +21,4 @@
 - `backend/src/server.js:32` if (req.method === 'POST' &amp;&amp; req.url ==…) (backend)
 - `backend/src/server.js:40` catch (backend)
 
-<sub>run 20261213T220007Z-48a19d · RelicStratum 0.1.0</sub>
+<sub>run 20261213T220007Z-48a19d · RelicDig 0.1.0</sub>

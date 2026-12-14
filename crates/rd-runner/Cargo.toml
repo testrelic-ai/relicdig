@@ -1,0 +1,25 @@
+[package]
+name = "rd-runner"
+description = "Test runner adapters (Playwright) for RelicDig"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+process-wrap.workspace = true
+regex.workspace = true
+rd-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true

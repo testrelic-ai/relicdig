@@ -12,7 +12,7 @@ Every commit needs a `Signed-off-by:` trailer certifying the [Developer Certific
 
   ```rust
   // SPDX-License-Identifier: GPL-3.0-or-later
-  // Copyright (C) 2026 TestRelic AI and RelicStratum contributors
+  // Copyright (C) 2026 TestRelic AI and RelicDig contributors
   ```
 
 - Code under `agents/` and `assets/report/` runs inside users' apps and reports, and is MIT. Those files start with `SPDX-License-Identifier: MIT`.
@@ -31,9 +31,9 @@ End-to-end tests need Node and the example suites installed:
 
 ```sh
 (cd examples/shop-node/tests && npm ci && npx playwright install chromium)
-RELICSTRATUM_E2E=1 cargo test -p relicstratum --test examples
+RELICDIG_E2E=1 cargo test -p relicdig --test examples
 ```
 
-Golden files change only on purpose: regenerate with `RELICSTRATUM_BLESS=1` and review every changed line by hand. Snapshot tests use `insta`; review `.snap.new` files with `cargo insta review` (or rerun with `INSTA_UPDATE=always` and read the diff).
+Golden files change only on purpose: regenerate with `RELICDIG_BLESS=1` and review every changed line by hand. Snapshot tests use `insta`; review `.snap.new` files with `cargo insta review` (or rerun with `INSTA_UPDATE=always` and read the diff).
 
 Record any decision the build spec leaves open in `docs/decisions/NNNN-title.md` (context, decision, consequences).

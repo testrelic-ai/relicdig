@@ -1,7 +1,0 @@
----
-source: crates/rs-config/src/tests.rs
-expression: "problems(dir.path(), \"relicstratum.txt\", \"version = 1\\nfrontend root\\n\")"
----
-relicstratum.txt has 1 problem:
-  relicstratum.txt:2  expected `section.key = value`, found `frontend root`
-      fix: write one `section.key = value` per line

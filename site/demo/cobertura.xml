@@ -1,6 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE coverage SYSTEM "http://cobertura.sourceforge.net/xml/coverage-04.dtd">
-<coverage line-rate="0.7778" branch-rate="0.5294" lines-covered="77" lines-valid="99" branches-covered="9" branches-valid="17" complexity="0" version="relicstratum 0.1.0" timestamp="1797199223">
+<coverage line-rate="0.7778" branch-rate="0.5294" lines-covered="77" lines-valid="99" branches-covered="9" branches-valid="17" complexity="0" version="relicdig 0.1.0" timestamp="1797199223">
   <sources>
     <source>examples/shop-node</source>
   </sources>

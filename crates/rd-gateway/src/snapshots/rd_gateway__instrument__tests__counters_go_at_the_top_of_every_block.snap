@@ -1,0 +1,13 @@
+---
+source: crates/rd-gateway/src/instrument.rs
+expression: instrumented(src)
+---
+'use strict';;P;
+
+function f(a) {__rd(7,0);
+  if (a) {__rd(7,1);g();}
+  else {__rd(7,2); h(); }
+  const d = (x) => (__rd(7,3),x * 2);
+  switch (a) { case 1:__rd(7,4); return 1; default:__rd(7,5); }
+  try { k(); } catch (e) {__rd(7,6); m(); }
+}

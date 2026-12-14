@@ -24,7 +24,7 @@ confidence-threshold = 0.93
 # Our own workspace crates are GPL-3.0-or-later and unpublished.
 private = { ignore = true }
 # Mozilla's root certificate list, pulled in by reqwest's rustls-platform-verifier
-# (used by `relicstratum suggest`): a permissive data license, scoped to that crate.
+# (used by `relicdig suggest`): a permissive data license, scoped to that crate.
 exceptions = [
   { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
 ]

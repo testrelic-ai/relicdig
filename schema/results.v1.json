@@ -141,7 +141,7 @@
           "minimum": 0
         },
         "telemetry": {
-          "description": "Counters RelicStratum measured during the run.",
+          "description": "Counters RelicDig measured during the run.",
           "anyOf": [
             {
               "$ref": "#/$defs/Telemetry"

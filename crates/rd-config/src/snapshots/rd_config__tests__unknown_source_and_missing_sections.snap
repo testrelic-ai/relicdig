@@ -1,0 +1,9 @@
+---
+source: crates/rd-config/src/tests.rs
+expression: "problems(dir.path(), \"relicdig.json\", text)"
+---
+relicdig.json has 2 problems:
+  relicdig.json:3  frontend.source: unknown source `wbe`
+      fix: add it under `sources:` or remove `source` to use the config folder
+  relicdig.json  the config needs an `e2e` section
+      fix: add `e2e: { root: tests }`

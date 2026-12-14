@@ -18,7 +18,7 @@
       "kind": "api",
       "file": "refunds.spec.js",
       "new_file": true,
-      "why": "No test calls POST /api/refunds, so the whole refund path is unreached. The shop has no refund button, so the draft drives the API through the gateway; RelicStratum still credits the backend blocks to this test.",
+      "why": "No test calls POST /api/refunds, so the whole refund path is unreached. The shop has no refund button, so the draft drives the API through the gateway; RelicDig still credits the backend blocks to this test.",
       "code": "const { test, expect } = require('@playwright/test');\n\ntest('refund an order once, then reject a second refund', async ({ request }) => {\n  const paid = await request.post('/api/checkout', {\n    data: { card: '4242424242424242', total: 100 },\n  });\n  expect(paid.status()).toBe(201);\n  const { orderId } = await paid.json();\n\n  const first = await request.post('/api/refunds', { data: { orderId } });\n  expect(first.status()).toBe(200);\n  expect(await first.json()).toEqual({ refunded: orderId });\n\n  const second = await request.post('/api/refunds', { data: { orderId } });\n  expect(second.status()).toBe(409);\n  expect(await second.json()).toEqual({ error: 'Already refunded' });\n});\n",
       "gaps": [
         "g1",

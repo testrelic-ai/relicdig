@@ -1,0 +1,9 @@
+---
+source: crates/rd-scan/src/tests.rs
+expression: "render(&f, TSX)"
+---
+function CheckoutForm()                     L1-9 probe L2 counter after "{" | qual CheckoutForm #0 | parent -
+callback handlePay()                        L2-7 probe L3 counter after "{" | qual CheckoutForm/handlePay #0 | parent CheckoutForm()
+branch   if (!number)                       L3-5 probe L4 counter after "{" | qual CheckoutForm/handlePay/if (!number) #0 | parent handlePay()
+callback onSubmit callback                  L8-8 probe L8 counter after "{" | qual CheckoutForm/onSubmit callback #0 | parent CheckoutForm()
+lines: 1:H0 2:H1 3:1 4:2 5:· 6:1 7:· 8:H3 9:·

@@ -1,0 +1,6 @@
+# RelicDig example: static frontend (serve mode), Node backend, Playwright tests.
+version: 1
+project: shop-node
+frontend: { root: frontend/src }
+backend:  { name: api, root: backend/src, runtime: node, entry: backend/src/server.js, routes: [/api] }
+e2e:      { root: tests }

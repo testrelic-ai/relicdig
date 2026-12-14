@@ -1,8 +1,8 @@
 # Configuration
 
-One config file describes where the three codebases are (frontend source, backend source, end-to-end tests) and how to start them. It can be YAML, JSON or plain text; all three load into the same typed model. RelicStratum looks for `relicstratum.yaml`, `.yml`, `.json` or `.txt` in the current folder, or takes `-c PATH`.
+One config file describes where the three codebases are (frontend source, backend source, end-to-end tests) and how to start them. It can be YAML, JSON or plain text; all three load into the same typed model. RelicDig looks for `relicdig.yaml`, `.yml`, `.json` or `.txt` in the current folder, or takes `-c PATH`.
 
-Precedence: command-line flags, then `RELICSTRATUM_*` environment variables, then the file, then defaults.
+Precedence: command-line flags, then `RELICDIG_*` environment variables, then the file, then defaults.
 
 ## Short form
 
@@ -82,7 +82,7 @@ e2e:
   base_url_env: E2E_BASE_URL
 
 run: { workers: 1, mode: spawn, settle_ms: 300, max_settle_ms: 5000, test_timeout_s: 120 }
-report: { out: .relicstratum, formats: [html, json, lcov, cobertura, markdown] }
+report: { out: .relicdig, formats: [html, json, lcov, cobertura, markdown] }
 thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 ```
 
@@ -107,15 +107,15 @@ thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 | `backend[].start` | command | | Any start command; Node uses the bootloader |
 | `backend[].port` | int | allocated | Exposed as `${PORT}` |
 | `backend[].routes` | list | `[/api]` | Path prefixes forwarded to this backend, matched on whole segments (`/api` never matches `/api.js`) |
-| `backend[].env` | map | | Extra env vars; `${RS_WORKER}` is the worker index |
+| `backend[].env` | map | | Extra env vars; `${RD_WORKER}` is the worker index |
 | `e2e.runner` / `.command` / `.install` | enum / command / command | `playwright` / `npx playwright test` / none | |
 | `e2e.project` | string | first project | Playwright project to run |
 | `e2e.base_url_env` | string | `E2E_BASE_URL` | Env var the suite reads its base URL from |
 | `run.workers` / `.mode` / `.settle_ms` / `.max_settle_ms` / `.test_timeout_s` | | 1 / spawn / 300 / 5000 / 120 | |
 | `include` / `exclude` | globs | | Applied to the frontend and backend roots |
-| `report.out` / `.formats` | path / list | `.relicstratum` / all | |
+| `report.out` / `.formats` | path / list | `.relicdig` / all | |
 | `thresholds.frontend_blocks` / `.backend_blocks` | percent | none | Used with `--fail-on threshold` |
-| `ai.provider` | `testrelic` \| `anthropic` \| `openai` \| `ollama` \| `openrouter` \| `openai-compatible` | none | The model `relicstratum suggest` asks for missing tests ([below](#ai-suggested-tests)) |
+| `ai.provider` | `testrelic` \| `anthropic` \| `openai` \| `ollama` \| `openrouter` \| `openai-compatible` | none | The model `relicdig suggest` asks for missing tests ([below](#ai-suggested-tests)) |
 | `ai.model` | string | per provider | `ostra-pro` for `testrelic`, `claude-opus-5-5` for `anthropic`; required for the rest |
 | `ai.api_key_env` | env var name | per provider | Variable the key is read from; never the key itself |
 | `ai.base_url` | URL | per provider | API root; required for `openai-compatible` |
@@ -126,7 +126,7 @@ Defaults always exclude `node_modules`, `dist`, `build`, `.next`, `coverage`, `*
 
 ## AI-suggested tests
 
-An `ai` block lets `relicstratum suggest` (or `relicstratum run --suggest`) ask a model you choose which end-to-end tests are missing. The block alone sends nothing: only those two commands call a model.
+An `ai` block lets `relicdig suggest` (or `relicdig run --suggest`) ask a model you choose which end-to-end tests are missing. The block alone sends nothing: only those two commands call a model.
 
 ```yaml
 ai:
@@ -148,28 +148,28 @@ ai:
 | OpenRouter | `openrouter` | Chat Completions | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | required: a `vendor/model` id |
 | Any other router or gateway (LiteLLM, vLLM, LM Studio, Azure OpenAI, Groq, Together…) | `openai-compatible` | Chat Completions | `base_url` required | the variable you name in `api_key_env` (none: no key is sent) | required |
 
-What is sent: each gap (a block no test reached) with a few lines of context, numbered `g1`, `g2`, …; the run's test files; and the backend routes the run saw. Never sent: environment variables, `.env` files, files outside the configured sources, other runs. The exact prompt is saved as `suggestions/prompt.md` in the run folder and shown in the report; `relicstratum suggest --dry-run` writes it without sending anything.
+What is sent: each gap (a block no test reached) with a few lines of context, numbered `g1`, `g2`, …; the run's test files; and the backend routes the run saw. Never sent: environment variables, `.env` files, files outside the configured sources, other runs. The exact prompt is saved as `suggestions/prompt.md` in the run folder and shown in the report; `relicdig suggest --dry-run` writes it without sending anything.
 
-What comes back is checked before anyone sees it: it must match `schema/suggestions.v1.json`, and a suggestion that points at a gap the run doesn't have is dropped (and listed). RelicStratum counts each suggestion's gain from the gap ids itself. The drafts are never run or written into your test folder. A failure (missing key, network, provider error) never changes a run's exit code. Requests go out over plain HTTPS from the single `relicstratum` binary: no SDK, no Node or Python.
+What comes back is checked before anyone sees it: it must match `schema/suggestions.v1.json`, and a suggestion that points at a gap the run doesn't have is dropped (and listed). RelicDig counts each suggestion's gain from the gap ids itself. The drafts are never run or written into your test folder. A failure (missing key, network, provider error) never changes a run's exit code. Requests go out over plain HTTPS from the single `relicdig` binary: no SDK, no Node or Python.
 
 Claude requests use the Messages API with adaptive thinking, `effort: high`, structured output and server-side refusal fallbacks (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`) on the models that support them. Ostra requests send `x-ostra-session` (one value per run) and `reasoning_effort: medium`.
 
 ## Environment variables in values
 
-`${VAR}` is replaced from the environment; `${VAR:-default}` supplies a default; `$${` writes a literal `${`. An unset variable without a default is an error. `${PORT}` and `${RS_WORKER}` are filled in per stack at run time.
+`${VAR}` is replaced from the environment; `${VAR:-default}` supplies a default; `$${` writes a literal `${`. An unset variable without a default is an error. `${PORT}` and `${RD_WORKER}` are filled in per stack at run time.
 
 ## Validation
 
 Every problem is listed at once, each with file, line and a fix:
 
 ```text
-relicstratum.yaml has 3 problems:
-  relicstratum.yaml:2  frontend.rot: unknown field `rot`
+relicdig.yaml has 3 problems:
+  relicdig.yaml:2  frontend.rot: unknown field `rot`
       fix: did you mean `root`?
-  relicstratum.yaml:5  backend[0]: Node backends need exactly one of `entry` or `start`
+  relicdig.yaml:5  backend[0]: Node backends need exactly one of `entry` or `start`
       fix: use `entry: path/to/server.js` (started as `node --inspect-brk`), or `start: <command>`
-  relicstratum.yaml:9  backend[0].env.TOKEN: this value looks like a token or secret; secrets never go in the config file
+  relicdig.yaml:9  backend[0].env.TOKEN: this value looks like a token or secret; secrets never go in the config file
       fix: put it in an environment variable and write `${MY_TOKEN}` here
 ```
 
-Checks include: every role points at an existing source and root; exactly one of `entry`/`start` per Node backend and `start` for Python; routes don't overlap or use `/__relicstratum/`; proxy mode has `upstream`; serve mode has an index file; no typed-in tokens (`ghp_`, `glpat-`, JWTs, long base64); every `${VAR}` is set.
+Checks include: every role points at an existing source and root; exactly one of `entry`/`start` per Node backend and `start` for Python; routes don't overlap or use `/__relicdig/`; proxy mode has `upstream`; serve mode has an index file; no typed-in tokens (`ghp_`, `glpat-`, JWTs, long base64); every `${VAR}` is set.

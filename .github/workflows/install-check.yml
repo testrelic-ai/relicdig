@@ -28,12 +28,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - name: curl -fsSL https://is.gd/relicstratum | sh
-        run: curl -fsSL https://is.gd/relicstratum | sh
+      - name: curl -fsSL https://is.gd/relicdig | sh
+        run: curl -fsSL https://is.gd/relicdig | sh
       - name: run the installed binary
         run: |
-          "$HOME/.relicstratum/bin/relicstratum" --version
-          "$HOME/.relicstratum/bin/relicstratum" about --json > about.json
+          "$HOME/.relicdig/bin/relicdig" --version
+          "$HOME/.relicdig/bin/trdig" --version
+          "$HOME/.relicdig/bin/relicdig" about --json > about.json
           grep -q THIRD_PARTY_LICENSES about.json
 
   windows:
@@ -42,11 +43,13 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
-      - name: irm https://is.gd/relicstratum_ps | iex
+      - name: irm https://is.gd/relicdig_ps | iex
         shell: powershell
-        run: irm https://is.gd/relicstratum_ps | iex
+        run: irm https://is.gd/relicdig_ps | iex
       - name: run the installed binary
         shell: powershell
         run: |
-          & "$env:USERPROFILE\.relicstratum\bin\relicstratum.exe" --version
+          & "$env:USERPROFILE\.relicdig\bin\relicdig.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:USERPROFILE\.relicdig\bin\trdig.exe" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

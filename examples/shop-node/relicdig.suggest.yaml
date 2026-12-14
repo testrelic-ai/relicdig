@@ -1,0 +1,14 @@
+# Suggested-tests check for RelicDig's own end-to-end tests: the same
+# project, with an `ai` block that points at a local mock provider.
+#   RD_MOCK_AI_URL=http://127.0.0.1:PORT/v1 relicdig -c relicdig.suggest.yaml run --suggest
+# crates/relicdig/tests/examples.rs starts the mock and sets RD_MOCK_AI_URL.
+version: 1
+project: shop-node
+frontend: { root: frontend/src }
+backend:  { name: api, root: backend/src, runtime: node, entry: backend/src/server.js, routes: [/api] }
+e2e:      { root: tests }
+report:   { out: .relicdig-suggest }
+ai:
+  provider: openai-compatible
+  base_url: ${RD_MOCK_AI_URL}
+  model: mock-model

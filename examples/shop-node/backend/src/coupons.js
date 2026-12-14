@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 TestRelic AI and RelicStratum contributors
+// Copyright (C) 2026 TestRelic AI and RelicDig contributors
 
 const COUPONS = {
   SAVE10: { percent: 10, expires: '2099-12-31' },

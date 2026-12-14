@@ -1279,6 +1279,174 @@ dependencies = [
 ]
 
 [[package]]
+name = "rd-collect"
+version = "0.2.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "process-wrap",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "url",
+ "which",
+]
+
+[[package]]
+name = "rd-config"
+version = "0.2.0"
+dependencies = [
+ "hex",
+ "insta",
+ "regex",
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "serde_path_to_error",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "rd-correlate"
+version = "0.2.0"
+dependencies = [
+ "insta",
+ "rd-collect",
+ "rd-model",
+ "rd-scan",
+ "serde_json",
+]
+
+[[package]]
+name = "rd-gateway"
+version = "0.2.0"
+dependencies = [
+ "axum",
+ "bytes",
+ "hex",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "insta",
+ "rd-model",
+ "rd-scan",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rd-git"
+version = "0.2.0"
+dependencies = [
+ "async-trait",
+ "secrecy",
+ "serde",
+ "thiserror",
+ "url",
+]
+
+[[package]]
+name = "rd-model"
+version = "0.2.0"
+dependencies = [
+ "hex",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "time",
+ "uuid",
+]
+
+[[package]]
+name = "rd-publish"
+version = "0.2.0"
+dependencies = [
+ "rd-git",
+ "thiserror",
+]
+
+[[package]]
+name = "rd-report"
+version = "0.2.0"
+dependencies = [
+ "insta",
+ "quick-xml",
+ "rd-model",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "time",
+]
+
+[[package]]
+name = "rd-runner"
+version = "0.2.0"
+dependencies = [
+ "async-trait",
+ "process-wrap",
+ "rd-model",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rd-scan"
+version = "0.2.0"
+dependencies = [
+ "globset",
+ "hex",
+ "ignore",
+ "insta",
+ "rayon",
+ "rd-model",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tracing",
+ "tree-sitter",
+ "tree-sitter-javascript",
+ "tree-sitter-python",
+ "tree-sitter-typescript",
+]
+
+[[package]]
+name = "rd-suggest"
+version = "0.2.0"
+dependencies = [
+ "insta",
+ "rd-config",
+ "rd-model",
+ "reqwest",
+ "rustls",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "ref-cast"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1328,8 +1496,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
-name = "relicstratum"
-version = "0.1.0"
+name = "relicdig"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -1337,18 +1505,18 @@ dependencies = [
  "clap_complete",
  "hex",
  "predicates",
+ "rd-collect",
+ "rd-config",
+ "rd-correlate",
+ "rd-gateway",
+ "rd-git",
+ "rd-model",
+ "rd-publish",
+ "rd-report",
+ "rd-runner",
+ "rd-scan",
+ "rd-suggest",
  "regex",
- "rs-collect",
- "rs-config",
- "rs-correlate",
- "rs-gateway",
- "rs-git",
- "rs-model",
- "rs-publish",
- "rs-report",
- "rs-runner",
- "rs-scan",
- "rs-suggest",
  "rustls",
  "serde",
  "serde_json",
@@ -1410,174 +1578,6 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "rs-collect"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "futures-util",
- "process-wrap",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
- "tokio-tungstenite",
- "tracing",
- "url",
- "which",
-]
-
-[[package]]
-name = "rs-config"
-version = "0.1.0"
-dependencies = [
- "hex",
- "insta",
- "regex",
- "serde",
- "serde-saphyr",
- "serde_json",
- "serde_path_to_error",
- "sha2",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "rs-correlate"
-version = "0.1.0"
-dependencies = [
- "insta",
- "rs-collect",
- "rs-model",
- "rs-scan",
- "serde_json",
-]
-
-[[package]]
-name = "rs-gateway"
-version = "0.1.0"
-dependencies = [
- "axum",
- "bytes",
- "hex",
- "http-body-util",
- "hyper",
- "hyper-util",
- "insta",
- "rs-model",
- "rs-scan",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "rs-git"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "secrecy",
- "serde",
- "thiserror",
- "url",
-]
-
-[[package]]
-name = "rs-model"
-version = "0.1.0"
-dependencies = [
- "hex",
- "schemars",
- "serde",
- "serde_json",
- "sha2",
- "time",
- "uuid",
-]
-
-[[package]]
-name = "rs-publish"
-version = "0.1.0"
-dependencies = [
- "rs-git",
- "thiserror",
-]
-
-[[package]]
-name = "rs-report"
-version = "0.1.0"
-dependencies = [
- "insta",
- "quick-xml",
- "rs-model",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
- "time",
-]
-
-[[package]]
-name = "rs-runner"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "process-wrap",
- "regex",
- "rs-model",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "rs-scan"
-version = "0.1.0"
-dependencies = [
- "globset",
- "hex",
- "ignore",
- "insta",
- "rayon",
- "rs-model",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror",
- "tracing",
- "tree-sitter",
- "tree-sitter-javascript",
- "tree-sitter-python",
- "tree-sitter-typescript",
-]
-
-[[package]]
-name = "rs-suggest"
-version = "0.1.0"
-dependencies = [
- "insta",
- "reqwest",
- "rs-config",
- "rs-model",
- "rustls",
- "secrecy",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
- "tracing",
 ]
 
 [[package]]
