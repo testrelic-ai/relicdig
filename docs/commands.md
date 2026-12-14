@@ -12,7 +12,7 @@ All commands print human-readable output by default and an NDJSON event stream w
 | `init --from-git [--format yaml\|json\|txt]` | ✅ | Lists the repositories of a logged-in provider, asks which one holds the frontend, the backend and the tests (numbered prompts; needs a terminal), fetches them and guesses the folders in each |
 | `scan` | ✅ | Validates the config, resolves sources and lists files, blocks and tests; runs nothing from your project (`-v` lists every block) |
 | `run [--filter TEXT] [--open] [--fail-on tests,threshold] [--min-frontend-blocks PCT] [--min-backend-blocks PCT] [--settle-ms N] [--keep-raw] [--no-report] [--redact-source] [--yes]` | ✅ | Runs the suite with coverage and writes all reports |
-| `run --workers N`, `--mode fixture`, `--repeat N` | M7 | Parallel stacks, the Playwright fixture, repeat runs |
+| `run --workers N`, `--mode spawn\|fixture`, `--repeat N` | ✅ | N stacks side by side, tests dealt longest first; one Playwright process per stack with [`@relicdig/playwright`](configuration.md#parallel-stacks-fixture-mode-and-repeats); every test N times, with blocks that differ between runs flagged |
 | `run --ref SOURCE=REF` | ✅ | Checks out another branch, tag or SHA of one Git source for this run (repeatable) |
 | `run --yes` | ✅ | Runs the install, start and test commands of Git sources without asking (for CI); see [running code from a repository](providers.md#how-repositories-are-fetched) |
 | `run --suggest` | ✅ | After the run, asks the config's `ai` model for missing tests and puts them in the report (a failure only warns) |

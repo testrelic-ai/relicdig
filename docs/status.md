@@ -11,7 +11,7 @@ The v1 build plan has ten milestones in strict order (see the build spec). This 
 | M4 Real frontends (proxy mode, source maps, CSP, HMR) | Done |
 | M5 Python and TypeScript backends | Done |
 | M6 Cloud Git | Done (wiremock suites and the token-leak test; not yet run against the real providers, see below) |
-| M7 Scale (workers, Docker, fixture mode, `--repeat`) | Not started |
+| M7 Scale (workers, Docker, fixture mode, `--repeat`) | Started: parallel stacks, scheduling from history, fixture mode and `@relicdig/playwright`, `--repeat` and `serve` done; Docker Compose stacks in progress |
 | M8 CI and PRs (`publish`, `impact`) | Not started |
 | M9 Release (`doctor`, cargo-dist, docs) | Started: cargo-dist release pipeline and one-line installers (v0.1.0 as RelicStratum; v0.2.0 renamed RelicDig, with the `trdig` alias; v0.3.0 adds C# and .NET); `doctor`, code signing and package managers remain |
 
@@ -35,6 +35,8 @@ The v1 build plan has ten milestones in strict order (see the build spec). This 
 - **No token appears in logs, argv or `.git/config`** (`crates/relicdig/tests/git_sources.rs`). A local server plays GitHub: its API and Git smart HTTP (`git http-backend` as CGI) both refuse requests without the right `Authorization` header. `relicdig -vv --log-file … sources sync` with a fake token in `RELICDIG_GITHUB_TOKEN` succeeds; the server saw the API's `Bearer` and Git's `Basic` header; and neither the token nor its Base64 form appears in the log file (which does hold every `git` argv at debug level), stdout, stderr, the raw argv of every `git` RelicDig ran (`RELICDIG_TEST_GIT_ARGV_LOG`), or any file in the mirror and the worktree. The same tests check `scan`'s source record (provider, host, repo, ref, commit, worktree), `--with-token` login into the 0600 file, `auth status` and `logout`, a refused non-interactive `run` without `--yes`, an unknown `--ref` (exit 2) and a missing credential (exit 3, with the login command).
 - **Not yet verified live.** The nightly `.github/workflows/live.yml` runs one smoke test per provider and shop-node end to end from three private repositories (GitHub, GitLab, Azure DevOps), and skips each part until its secrets and variables exist; no test accounts or repositories exist yet. TestRelic's OAuth apps are not registered, so `auth login` uses `--with-token` or `--client-id` until their client IDs are compiled in.
 
+**M7 (parallel stacks, fixture mode, repeats).** `--workers 4` gives the same per-test results as one worker, checked against the same golden files, on shop-node and shop-vite (`RELICDIG_E2E=1`), shop-python (`RELICDIG_E2E_PYTHON=1`) and shop-dotnet (`RELICDIG_E2E_DOTNET=1`). Fixture mode on shop-node (`relicdig.fixture.yaml`, the same tests importing `@relicdig/playwright`) matches the golden file with one and with two stacks, and its measured overhead is about 15 ms per test against the 150 ms budget (the test asserts the budget). `--repeat 2` on two workers matches the golden file and flags no nondeterministic block on shop-node; unit tests cover the merge (union, first failure, flagged blocks, infra errors left out), longest-first scheduling and dealing tests to stacks ([decision 0015](decisions/0015-parallel-stacks-and-fixture-mode.md)).
+
 ## Added outside the milestone plan (2026-12-13)
 
 **Primer report redesign.** The HTML report was rebuilt from the approved mockups (GitHub Primer look, light and dark themes, the RelicDig 7.4 logo, "Built and maintained by TestRelic AI." in the footer): an Overview with run telemetry, a paginated Tests table, Test detail, a full-width Coverage view with code search (`Ctrl F`, match case, whole word, regex, lines run or missed, this file or all files), Gaps with the suggested test per gap, and Suggested tests. `results.json` gained optional run fields for it (`runner`, `frontend_mode`, `backends`, `max_settle_ms`, `telemetry`). `tests/report/check.cjs` walks every view in both themes with no console errors or network requests; the 2,000-test × 3,000-file synthetic report still opens in about 1.0 s.
@@ -56,7 +58,7 @@ The v1 build plan has ten milestones in strict order (see the build spec). This 
 
 - `publish` and `impact` report the milestone that delivers them (M8). Git sources have not run against the real providers yet (see M6 above).
 - Inline `<script>` blocks in HTML are not instrumented, and webpack's `eval` devtools cannot be (decision 0011).
-- Node, .NET and Python backends; one worker; spawn mode only.
+- Node, .NET and Python backends. `@relicdig/playwright` is not on npm yet.
 - Python backends run as one process (one worker, no reloader). A lambda that shares its line with other code counts as run when that line ran. gevent and eventlet apps are not tested yet.
 - .NET backends are block-precise (a line takes the status of the block that owns it, as on the frontend); VB.NET, F# and Razor files are not measured; `dotnet test` runs in VSTest mode, not the Microsoft.Testing.Platform mode.
 - Report size budget: a synthetic 2,000-test × 3,000-file report (25 MB `data.js`) opened in 1.1 s in headless Chromium on a 32-thread desktop, with every view working; it has not been measured on a typical laptop.

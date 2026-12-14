@@ -141,7 +141,7 @@ thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 | `e2e.runner` / `.command` / `.install` | enum / command / command | `playwright` / `npx playwright test` / none | `runner: dotnet` runs C# tests with `dotnet test`, one at a time, and takes no `command` |
 | `e2e.project` | string | first project | Playwright project to run. With `runner: dotnet`, the test project's `.csproj` (relative to `root`); by default the only one in `root` |
 | `e2e.base_url_env` | string | `E2E_BASE_URL` | Env var the suite reads its base URL from |
-| `run.workers` / `.mode` / `.settle_ms` / `.max_settle_ms` / `.test_timeout_s` | | 1 / spawn / 300 / 5000 / 120 | |
+| `run.workers` / `.mode` / `.settle_ms` / `.max_settle_ms` / `.test_timeout_s` | | 1 / spawn / 300 / 5000 / 120 | Stacks side by side ([parallel stacks](#parallel-stacks-fixture-mode-and-repeats)); `spawn` (one runner process per test, zero changes) or `fixture` (one per stack, needs `@relicdig/playwright`); settle timing; per-test timeout |
 | `include` / `exclude` | globs | | Applied to the frontend and backend roots |
 | `report.out` / `.formats` | path / list | `.relicdig` / all | |
 | `thresholds.frontend_blocks` / `.backend_blocks` | percent | none | Used with `--fail-on threshold` |
@@ -177,6 +177,27 @@ frontend:
 - **Inline `<script>` blocks** in HTML are not instrumented; code in modules is.
 
 `relicdig serve` starts the same stack with no tests: use the app in a browser through the gateway and press Enter to write a report of everything you did. [`examples/shop-vite`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-vite) is a Vite + React + TypeScript frontend with a TypeScript backend run by `tsx`; see [decision 0011](decisions/0011-proxy-mode.md).
+
+## Parallel stacks, fixture mode and repeats
+
+**`--workers N`** (or `run.workers`) starts N independent stacks side by side, each with its own gateway, backends, dev server and ports, and runs tests on all of them. Each stack still runs one test at a time, so every test's coverage is exactly the code it caused. Tests are dealt longest first, from the durations of the previous run in `.relicdig/history.json` (tests with no history first, alphabetically).
+
+- Shared state is yours to split: `${RD_WORKER}` (0, 1, …) is set in every backend's `env` and the dev server's environment, for example `env: { DATABASE_URL: "postgres://localhost/shop_${RD_WORKER}" }`.
+- A fixed `backend[].port` cannot be shared, so it is refused with more than one worker; use `${PORT}`.
+- Dev servers that keep caches in the project need one per worker. Vite: add `--bypass-lock` to the start command and ``cacheDir: process.env.RD_WORKER ? `node_modules/.vite-w${process.env.RD_WORKER}` : undefined`` to `vite.config` (as [`examples/shop-vite`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-vite) does).
+- If a stack's backend crashes twice, that worker stops and the others take its remaining tests.
+
+**Fixture mode** (`--mode fixture` or `run.mode: fixture`) runs each stack's tests in one Playwright process instead of one per test, which saves Playwright's start-up (about 1.5–2 s) on every test. It needs one change to the suite: import `test` (and `expect`) from the MIT [`@relicdig/playwright`](https://github.com/testrelic-ai/relicdig/tree/main/agents/playwright) package instead of `@playwright/test`. Before and after each test its fixture waits while RelicDig resets and reads the backends, through the gateway. Outside fixture mode the fixture does nothing. [`examples/shop-node`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-node) has the same suite in `tests-fixture/` and `relicdig.fixture.yaml`.
+
+```js
+const { test, expect } = require('@relicdig/playwright');
+```
+
+Until the package is on npm, install it from a clone of RelicDig: `npm install --install-links --save-dev path/to/relicdig/agents/playwright` (`--install-links` copies it, so it finds your `@playwright/test`).
+
+**`--repeat N`** runs every test N times. The report shows one result per test: its coverage is the union of the runs, its status the first failure if any (`repeat_statuses` has each run's), and `nondeterministic` lists the blocks that some runs hit and others did not. In fixture mode the repeats run through Playwright's `--repeat-each`.
+
+`results.json` records each test's `worker`, and `run.telemetry.overhead_ms` RelicDig's own time per test (reset, read, correlate, write; with Playwright's start-up in spawn mode).
 
 ## Python backends
 
