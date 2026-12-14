@@ -25,6 +25,8 @@ pub struct Project {
     pub out_dir: PathBuf,
     /// The Git sources, as checked out.
     pub git: BTreeMap<String, Resolved>,
+    /// Where gateways listen: loopback, unless `run --gateway-host` says otherwise.
+    pub gateway_host: std::net::IpAddr,
 }
 
 pub struct ProjectScan {
@@ -104,7 +106,7 @@ impl Project {
         }
     }
 
-    fn load_config(global: &Global) -> Result<(Config, PathBuf)> {
+    pub fn load_config(global: &Global) -> Result<(Config, PathBuf)> {
         let cwd = std::env::current_dir().context("cannot read the current folder")?;
         let lookup = |name: &str| std::env::var(name).ok();
         let cfg = rd_config::load(global.config.as_deref(), &cwd, &lookup)?;
@@ -152,6 +154,7 @@ impl Project {
             source_dirs,
             out_dir,
             git,
+            gateway_host: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
         };
         project.check_git_roots()?;
         Ok(project)

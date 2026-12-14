@@ -6,6 +6,7 @@
 mod about;
 mod auth;
 mod cache;
+mod doctor;
 pub mod impact;
 mod init;
 mod publish;
@@ -21,7 +22,7 @@ use clap::CommandFactory;
 pub use run::now_rfc3339;
 
 use crate::cli::{AuthCommand, CacheCommand, Cli, Command, ReposCommand, SourcesCommand};
-use crate::exit::{Code, not_yet};
+use crate::exit::Code;
 use crate::output::Out;
 
 /// "1 file", "3 files": a count with its noun in the right number.
@@ -83,6 +84,6 @@ pub async fn dispatch(cli: Cli, out: &Out) -> Result<Code> {
         Command::Cache(CacheCommand::Clean { repos, runs, keep }) => {
             cache::clean(&cli.global, repos, runs, keep, out)
         }
-        Command::Doctor => Err(not_yet("`doctor`", "M9 (release)")),
+        Command::Doctor(args) => doctor::run(&cli.global, &args, out).await,
     }
 }

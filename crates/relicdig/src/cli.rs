@@ -146,7 +146,7 @@ pub enum Command {
     #[command(subcommand)]
     Cache(CacheCommand),
     /// Check git, node, python, browsers, ports, credentials and config, and print fixes
-    Doctor,
+    Doctor(DoctorArgs),
     /// License, warranty notice, source URL and third-party notices
     About,
     /// Print shell completions
@@ -234,6 +234,10 @@ pub struct RunArgs {
     /// After the run, ask the model in the config's `ai` block for the tests that are missing
     #[arg(long, env = "RELICDIG_SUGGEST")]
     pub suggest: bool,
+    /// Address the gateway listens on (default 127.0.0.1); 0.0.0.0 lets a browser
+    /// in a container reach it, and anyone else who can reach this machine
+    #[arg(long, value_name = "IP", env = "RELICDIG_GATEWAY_HOST")]
+    pub gateway_host: Option<std::net::IpAddr>,
 }
 
 #[derive(Args, Debug)]
@@ -318,6 +322,13 @@ pub struct ImpactArgs {
     /// What to print: a Playwright --grep pattern, file:line per test, or JSON
     #[arg(long, value_enum, default_value_t = ImpactPrint::Grep)]
     pub print: ImpactPrint,
+}
+
+#[derive(Args, Debug)]
+pub struct DoctorArgs {
+    /// Also start the stack once (backends, dev server, gateway) and stop it
+    #[arg(long, env = "RELICDIG_DOCTOR_START")]
+    pub start: bool,
 }
 
 #[derive(Args, Debug)]

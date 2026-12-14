@@ -98,7 +98,7 @@ pub fn check_supported(project: &Project) -> Result<()> {
 
 /// The user's Compose files: `docker.compose`, or the files Compose itself
 /// would read (`compose.yaml`, ..., and its `.override` file).
-fn compose_files(cfg: &Config) -> Result<Vec<PathBuf>> {
+pub fn compose_files(cfg: &Config) -> Result<Vec<PathBuf>> {
     let listed = cfg
         .docker
         .as_ref()

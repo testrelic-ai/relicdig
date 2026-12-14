@@ -135,7 +135,10 @@ fn init_writes_a_config_that_scans() {
 #[test]
 fn publish_and_impact_need_a_config() {
     let tmp = tempfile::tempdir().unwrap();
-    for cmd in [vec!["publish", "--dry-run"], vec!["impact", "--base", "HEAD"]] {
+    for cmd in [
+        vec!["publish", "--dry-run"],
+        vec!["impact", "--base", "HEAD"],
+    ] {
         bin()
             .current_dir(tmp.path())
             .args(&cmd)
@@ -404,4 +407,30 @@ fn cache_clean_removes_clones_and_old_runs() {
     assert!(!out.join("runs/20261201T000000Z-aaaaaa").exists());
     assert!(work.join("web@333333333333").is_dir());
     assert!(!work.join("web@111111111111").exists());
+}
+
+#[test]
+fn doctor_checks_the_tools_without_a_config() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = bin()
+        .current_dir(tmp.path())
+        .arg("doctor")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    // 0 when git and node are installed, 3 when one is missing.
+    assert!(matches!(out.status.code(), Some(0 | 3)), "{text}");
+    assert!(text.contains("no relicdig.yaml here"), "{text}");
+    assert!(text.contains("git"), "{text}");
+}
+
+#[test]
+fn doctor_reports_an_invalid_config_as_a_usage_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        tmp.path().join("relicdig.yaml"),
+        "version: 1\nfrontend: { root: nope }\n",
+    )
+    .unwrap();
+    bin().current_dir(tmp.path()).arg("doctor").assert().code(2);
 }
