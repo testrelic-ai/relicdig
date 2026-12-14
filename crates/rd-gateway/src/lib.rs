@@ -589,10 +589,10 @@ async fn hits(
 async fn test_begin(
     State(inner): State<Arc<Inner>>,
     AxPath(nonce): AxPath<String>,
-    body: Bytes,
+    body: Result<axum::Json<TestBegin>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    match serde_json::from_slice::<TestBegin>(&body) {
-        Ok(b) => fixture_call(&inner, &nonce, FixtureCall::Begin(b)).await,
+    match body {
+        Ok(axum::Json(b)) => fixture_call(&inner, &nonce, FixtureCall::Begin(b)).await,
         Err(e) => (StatusCode::BAD_REQUEST, format!("bad test-begin body: {e}")).into_response(),
     }
 }
@@ -600,10 +600,10 @@ async fn test_begin(
 async fn test_end(
     State(inner): State<Arc<Inner>>,
     AxPath(nonce): AxPath<String>,
-    body: Bytes,
+    body: Result<axum::Json<TestEnd>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    match serde_json::from_slice::<TestEnd>(&body) {
-        Ok(e) => fixture_call(&inner, &nonce, FixtureCall::End(e)).await,
+    match body {
+        Ok(axum::Json(e)) => fixture_call(&inner, &nonce, FixtureCall::End(e)).await,
         Err(e) => (StatusCode::BAD_REQUEST, format!("bad test-end body: {e}")).into_response(),
     }
 }
