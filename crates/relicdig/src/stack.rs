@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use rd_collect::{
-    CollectError, Collector, DotnetApp, DotnetCollector, Launch, NodeCollector, RawBackendCoverage,
-    StackCtx,
+    CollectError, Collector, DotnetApp, DotnetCollector, Launch, NodeCollector, PythonCollector,
+    RawBackendCoverage, StackCtx,
 };
 use rd_config::{FrontendMode, Runtime};
 use rd_gateway::{BackendRoute, Gateway, GatewayConfig, ServeConfig};
@@ -50,20 +50,12 @@ pub fn check_supported(project: &Project) -> Result<()> {
             ));
         }
     }
-    for b in &cfg.backends {
-        if b.runtime == Runtime::Python {
-            return Err(not_yet(
-                &format!("Python backend `{}`", b.name),
-                "M5 (Python and TypeScript backends)",
-            ));
-        }
-    }
     Ok(())
 }
 
 fn collect_error_code(e: &CollectError) -> Code {
     match e {
-        CollectError::ToolMissing(_) => Code::Environment,
+        CollectError::ToolMissing(_) | CollectError::Requirement(_) => Code::Environment,
         _ => Code::Environment,
     }
 }
@@ -91,6 +83,18 @@ impl Stack {
                     fail(Code::Usage, format!("backend `{}` was not built", b.name))
                 })?;
                 Box::new(DotnetCollector::new(app.clone()))
+            } else if b.runtime == Runtime::Python {
+                let cmd = b.start.as_deref().ok_or_else(|| {
+                    fail(
+                        Code::Usage,
+                        format!("Python backend `{}` has no start command", b.name),
+                    )
+                })?;
+                Box::new(PythonCollector::new(rd_config::fill_runtime(
+                    cmd,
+                    Some(port),
+                    worker,
+                )))
             } else {
                 let launch = match (&b.entry, &b.start) {
                     (Some(entry), _) => {
