@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,11 +7,11 @@
 <meta name="description" content="RelicDig is an open-source CLI by TestRelic AI that runs your Playwright end-to-end suite (JavaScript, TypeScript or C#) and records, for every test, which frontend and backend code it executed, for Node.js and .NET backends. Find untested code, triage failures, and let AI draft the missing tests.">
 <meta name="keywords" content="per-test coverage, end-to-end test coverage, E2E code coverage, Playwright coverage, C# coverage, .NET coverage, ASP.NET Core coverage, full-stack coverage, frontend and backend coverage, test gap analysis, AI test generation, LCOV, Cobertura, Rust CLI">
 <meta name="author" content="TestRelic AI">
-<meta name="theme-color" content="#0d1117" media="(prefers-color-scheme: dark)">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#073B35">
 <link rel="canonical" href="https://testrelic-ai.github.io/relicdig/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="alternate" type="text/plain" href="llms.txt" title="RelicDig for language models">
+<link rel="preload" href="fonts/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RelicDig by TestRelic AI">
 <meta property="og:title" content="RelicDig: see exactly what each end-to-end test ran">
@@ -25,14 +25,6 @@
 <meta name="twitter:title" content="RelicDig: see exactly what each end-to-end test ran">
 <meta name="twitter:description" content="Per-test frontend and backend coverage for Playwright suites, Node.js and .NET, in one Rust executable. Open source, by TestRelic AI.">
 <meta name="twitter:image" content="https://testrelic-ai.github.io/relicdig/og.png">
-<script>
-  (function () {
-    var t = null;
-    try { t = localStorage.getItem('relicdig-theme'); } catch (e) {}
-    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-    document.documentElement.setAttribute('data-theme', t);
-  })();
-</script>
 <link rel="stylesheet" href="site.css">
 <script type="application/ld+json">
 {
@@ -97,508 +89,177 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
-<header class="top">
-  <div class="wrap">
-    <a class="brand" href="./" aria-label="RelicDig home">
-      <svg class="mark" width="22" height="34" viewBox="18 4 60 92" aria-hidden="true"><rect class="lf" x="22" y="8" width="52" height="38" rx="9"/><path class="ls" d="M36 8V16M48 8V18M60 8V16" stroke-width="4" stroke-linecap="round"/><path class="lc" d="M28 30Q36 23 44 30Q36 37 28 30ZM52 30Q60 23 68 30Q60 37 52 30Z"/><circle class="ll" cx="36" cy="30" r="2.4"/><circle class="ll" cx="60" cy="30" r="2.4"/><rect class="ll" x="22" y="50" width="52" height="12" rx="6"/><rect class="ll" x="22" y="66" width="52" height="12" rx="6"/><rect class="ll" x="22" y="82" width="52" height="12" rx="6"/><rect class="lc" x="45" y="52" width="6" height="8" rx="3"/></svg>
+<header class="green">
+  <div class="wrap top">
+    <a class="brand" href="./">
+      <svg width="20" height="31" viewBox="18 4 60 92" aria-hidden="true"><rect x="22" y="8" width="52" height="38" rx="9" fill="#03B79C"/><path d="M36 8V16M48 8V18M60 8V16" stroke="#073B35" stroke-width="4" stroke-linecap="round"/><path d="M28 30Q36 23 44 30Q36 37 28 30ZM52 30Q60 23 68 30Q60 37 52 30Z" fill="#073B35"/><circle cx="36" cy="30" r="2.4" fill="#84F3AA"/><circle cx="60" cy="30" r="2.4" fill="#84F3AA"/><rect x="22" y="50" width="52" height="12" rx="6" fill="#84F3AA"/><rect x="22" y="66" width="52" height="12" rx="6" fill="#84F3AA"/><rect x="22" y="82" width="52" height="12" rx="6" fill="#84F3AA"/><rect x="45" y="52" width="6" height="8" rx="3" fill="#073B35"/></svg>
       RelicDig
-      <span class="by">by TestRelic AI</span>
     </a>
     <nav class="nav" aria-label="Sections">
-      <a class="hide-sm" href="#answers">Features</a>
-      <a class="hide-sm" href="#demo">Report</a>
-      <a class="hide-sm" href="#how">How it works</a>
-      <a class="hide-sm" href="#ai">AI tests</a>
-      <a class="hide-sm" href="#faq">FAQ</a>
-      <a class="hide-sm" href="#start">Get started</a>
-      <a class="icon-btn" href="https://github.com/testrelic-ai/relicdig">GitHub
-        <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 3h8.5v8.5h-1.5V5.56l-7.47 7.47-1.06-1.06 7.47-7.47H4.5z"/></svg></a>
-      <button class="icon-btn" id="theme" type="button" aria-label="Switch to dark theme">
-        <svg id="theme-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.6 1.2a6.8 6.8 0 1 0 5.2 9.4 5.6 5.6 0 0 1-5.2-9.4z"/></svg>
-      </button>
+      <a href="#report">Report</a>
+      <a href="#how">How it works</a>
+      <a href="#ai">AI tests</a>
+      <a href="#faq">FAQ</a>
+      <a class="btn-gh" href="https://github.com/testrelic-ai/relicdig"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>GitHub</a>
     </nav>
   </div>
 </header>
 
 <main id="main">
-
-<div class="hero">
-  <div class="wrap">
-    <svg class="mark" viewBox="18 4 60 92" role="img" aria-label="RelicDig logo"><rect class="lf" x="22" y="8" width="52" height="38" rx="9"/><path class="ls" d="M36 8V16M48 8V18M60 8V16" stroke-width="4" stroke-linecap="round"/><path class="lc" d="M28 30Q36 23 44 30Q36 37 28 30ZM52 30Q60 23 68 30Q60 37 52 30Z"/><circle class="ll" cx="36" cy="30" r="2.4"/><circle class="ll" cx="60" cy="30" r="2.4"/><rect class="ll" x="22" y="50" width="52" height="12" rx="6"/><rect class="ll" x="22" y="66" width="52" height="12" rx="6"/><rect class="ll" x="22" y="82" width="52" height="12" rx="6"/><rect class="lc" x="45" y="52" width="6" height="8" rx="3"/></svg>
-    <div class="eyebrow"><b>Open source</b> · one Rust executable · developed by <a href="https://testrelic.ai">TestRelic AI</a></div>
-    <h1>See exactly what <span class="accent">each <span class="nowrap">end-to-end</span> test</span> ran, in the browser and on the server</h1>
-    <p class="lede">RelicDig runs your Playwright suite (JavaScript, TypeScript or C#) and records, for every single test, which frontend and backend code it executed. Find the code no test reaches, see where a failing test went wrong, and let a model you choose draft the tests that are missing. No changes to your app or your tests.</p>
-    <div class="cta">
-      <a class="btn primary" href="demo/report/">Open the live demo report
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8.2 2.5 13.7 8l-5.5 5.5-1.06-1.06 3.69-3.69H2.5v-1.5h8.33L7.14 3.56z"/></svg></a>
-      <a class="btn" href="#start">Get started</a>
-      <a class="btn" href="https://github.com/testrelic-ai/relicdig">View on GitHub</a>
+<section class="green" aria-labelledby="hero-title">
+  <div class="wrap hero">
+    <div class="hero-text">
+      <p class="eyebrow">Per-test end-to-end coverage · open source</p>
+      <h1 id="hero-title">Dig through every layer your tests touch.</h1>
+      <p class="lede">RelicDig runs your Playwright suite one test at a time and records the browser and backend code each test ran. No changes to your app or your tests.</p>
     </div>
     <div class="install">
-      <!-- OS logos: Apple and Tux from Simple Icons (CC0-1.0); the Windows mark is drawn here. -->
-      <div class="os-switch" role="group" aria-label="Your operating system">
-        <button type="button" data-os-pick="mac" aria-pressed="true"><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>macOS</button>
-        <button type="button" data-os-pick="linux" aria-pressed="false"><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.504 0c-.155 0-.315.008-.48.021-4.226.333-3.105 4.807-3.17 6.298-.076 1.092-.3 1.953-1.05 3.02-.885 1.051-2.127 2.75-2.716 4.521-.278.832-.41 1.684-.287 2.489a.424.424 0 00-.11.135c-.26.268-.45.6-.663.839-.199.199-.485.267-.797.4-.313.136-.658.269-.864.68-.09.189-.136.394-.132.602 0 .199.027.4.055.536.058.399.116.728.04.97-.249.68-.28 1.145-.106 1.484.174.334.535.47.94.601.81.2 1.91.135 2.774.6.926.466 1.866.67 2.616.47.526-.116.97-.464 1.208-.946.587-.003 1.23-.269 2.26-.334.699-.058 1.574.267 2.577.2.025.134.063.198.114.333l.003.003c.391.778 1.113 1.132 1.884 1.071.771-.06 1.592-.536 2.257-1.306.631-.765 1.683-1.084 2.378-1.503.348-.199.629-.469.649-.853.023-.4-.2-.811-.714-1.376v-.097l-.003-.003c-.17-.2-.25-.535-.338-.926-.085-.401-.182-.786-.492-1.046h-.003c-.059-.054-.123-.067-.188-.135a.357.357 0 00-.19-.064c.431-1.278.264-2.55-.173-3.694-.533-1.41-1.465-2.638-2.175-3.483-.796-1.005-1.576-1.957-1.56-3.368.026-2.152.236-6.133-3.544-6.139zm.529 3.405h.013c.213 0 .396.062.584.198.19.135.33.332.438.533.105.259.158.459.166.724 0-.02.006-.04.006-.06v.105a.086.086 0 01-.004-.021l-.004-.024a1.807 1.807 0 01-.15.706.953.953 0 01-.213.335.71.71 0 00-.088-.042c-.104-.045-.198-.064-.284-.133a1.312 1.312 0 00-.22-.066c.05-.06.146-.133.183-.198.053-.128.082-.264.088-.402v-.02a1.21 1.21 0 00-.061-.4c-.045-.134-.101-.2-.183-.333-.084-.066-.167-.132-.267-.132h-.016c-.093 0-.176.03-.262.132a.8.8 0 00-.205.334 1.18 1.18 0 00-.09.4v.019c.002.089.008.179.02.267-.193-.067-.438-.135-.607-.202a1.635 1.635 0 01-.018-.2v-.02a1.772 1.772 0 01.15-.768c.082-.22.232-.406.43-.533a.985.985 0 01.594-.2zm-2.962.059h.036c.142 0 .27.048.399.135.146.129.264.288.344.465.09.199.14.4.153.667v.004c.007.134.006.2-.002.266v.08c-.03.007-.056.018-.083.024-.152.055-.274.135-.393.2.012-.09.013-.18.003-.267v-.015c-.012-.133-.04-.2-.082-.333a.613.613 0 00-.166-.267.248.248 0 00-.183-.064h-.021c-.071.006-.13.04-.186.132a.552.552 0 00-.12.27.944.944 0 00-.023.33v.015c.012.135.037.2.08.334.046.134.098.2.166.268.01.009.02.018.034.024-.07.057-.117.07-.176.136a.304.304 0 01-.131.068 2.62 2.62 0 01-.275-.402 1.772 1.772 0 01-.155-.667 1.759 1.759 0 01.08-.668 1.43 1.43 0 01.283-.535c.128-.133.26-.2.418-.2zm1.37 1.706c.332 0 .733.065 1.216.399.293.2.523.269 1.052.468h.003c.255.136.405.266.478.399v-.131a.571.571 0 01.016.47c-.123.31-.516.643-1.063.842v.002c-.268.135-.501.333-.775.465-.276.135-.588.292-1.012.267a1.139 1.139 0 01-.448-.067 3.566 3.566 0 01-.322-.198c-.195-.135-.363-.332-.612-.465v-.005h-.005c-.4-.246-.616-.512-.686-.71-.07-.268-.005-.47.193-.6.224-.135.38-.271.483-.336.104-.074.143-.102.176-.131h.002v-.003c.169-.202.436-.47.839-.601.139-.036.294-.065.466-.065zm2.8 2.142c.358 1.417 1.196 3.475 1.735 4.473.286.534.855 1.659 1.102 3.024.156-.005.33.018.513.064.646-1.671-.546-3.467-1.089-3.966-.22-.2-.232-.335-.123-.335.59.534 1.365 1.572 1.646 2.757.13.535.16 1.104.021 1.67.067.028.135.06.205.067 1.032.534 1.413.938 1.23 1.537v-.043c-.06-.003-.12 0-.18 0h-.016c.151-.467-.182-.825-1.065-1.224-.915-.4-1.646-.336-1.77.465-.008.043-.013.066-.018.135-.068.023-.139.053-.209.064-.43.268-.662.669-.793 1.187-.13.533-.17 1.156-.205 1.869v.003c-.02.334-.17.838-.319 1.35-1.5 1.072-3.58 1.538-5.348.334a2.645 2.645 0 00-.402-.533 1.45 1.45 0 00-.275-.333c.182 0 .338-.03.465-.067a.615.615 0 00.314-.334c.108-.267 0-.697-.345-1.163-.345-.467-.931-.995-1.788-1.521-.63-.4-.986-.87-1.15-1.396-.165-.534-.143-1.085-.015-1.645.245-1.07.873-2.11 1.274-2.763.107-.065.037.135-.408.974-.396.751-1.14 2.497-.122 3.854a8.123 8.123 0 01.647-2.876c.564-1.278 1.743-3.504 1.836-5.268.048.036.217.135.289.202.218.133.38.333.59.465.21.201.477.335.876.335.039.003.075.006.11.006.412 0 .73-.134.997-.268.29-.134.52-.334.74-.4h.005c.467-.135.835-.402 1.044-.7zm2.185 8.958c.037.6.343 1.245.882 1.377.588.134 1.434-.333 1.791-.765l.211-.01c.315-.007.577.01.847.268l.003.003c.208.199.305.53.391.876.085.4.154.78.409 1.066.486.527.645.906.636 1.14l.003-.007v.018l-.003-.012c-.015.262-.185.396-.498.595-.63.401-1.746.712-2.457 1.57-.618.737-1.37 1.14-2.036 1.191-.664.053-1.237-.2-1.574-.898l-.005-.003c-.21-.4-.12-1.025.056-1.69.176-.668.428-1.344.463-1.897.037-.714.076-1.335.195-1.814.12-.465.308-.797.641-.984l.045-.022zm-10.814.049h.01c.053 0 .105.005.157.014.376.055.706.333 1.023.752l.91 1.664.003.003c.243.533.754 1.064 1.189 1.637.434.598.77 1.131.729 1.57v.006c-.057.744-.48 1.148-1.125 1.294-.645.135-1.52.002-2.395-.464-.968-.536-2.118-.469-2.857-.602-.369-.066-.61-.2-.723-.4-.11-.2-.113-.602.123-1.23v-.004l.002-.003c.117-.334.03-.752-.027-1.118-.055-.401-.083-.71.043-.94.16-.334.396-.4.69-.533.294-.135.64-.202.915-.47h.002v-.002c.256-.268.445-.601.668-.838.19-.201.38-.336.663-.336zm7.159-9.074c-.435.201-.945.535-1.488.535-.542 0-.97-.267-1.28-.466-.154-.134-.28-.268-.373-.335-.164-.134-.144-.333-.074-.333.109.016.129.134.199.2.096.066.215.2.36.333.292.2.68.467 1.167.467.485 0 1.053-.267 1.398-.466.195-.135.445-.334.648-.467.156-.136.149-.267.279-.267.128.016.034.134-.147.332a8.097 8.097 0 01-.69.468zm-1.082-1.583V5.64c-.006-.02.013-.042.029-.05.074-.043.18-.027.26.004.063 0 .16.067.15.135-.006.049-.085.066-.135.066-.055 0-.092-.043-.141-.068-.052-.018-.146-.008-.163-.065zm-.551 0c-.02.058-.113.049-.166.066-.047.025-.086.068-.14.068-.05 0-.13-.02-.136-.068-.01-.066.088-.133.15-.133.08-.031.184-.047.259-.005.019.009.036.03.03.05v.02h.003z"/></svg>Linux</button>
-        <button type="button" data-os-pick="win" aria-pressed="false"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 1h10.5v10.5H1zM12.5 1H23v10.5H12.5zM1 12.5h10.5V23H1zM12.5 12.5H23V23H12.5z"/></svg>Windows</button>
+      <!-- OS logos: Apple and Tux from Simple Icons (CC0-1.0); the Windows mark is drawn here. The GitHub mark is from Simple Icons too. -->
+      <div class="os" role="group" aria-label="Your operating system">
+        <button type="button" data-os-pick="mac" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>macOS</button>
+        <button type="button" data-os-pick="linux" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.504 0c-.155 0-.315.008-.48.021-4.226.333-3.105 4.807-3.17 6.298-.076 1.092-.3 1.953-1.05 3.02-.885 1.051-2.127 2.75-2.716 4.521-.278.832-.41 1.684-.287 2.489a.424.424 0 00-.11.135c-.26.268-.45.6-.663.839-.199.199-.485.267-.797.4-.313.136-.658.269-.864.68-.09.189-.136.394-.132.602 0 .199.027.4.055.536.058.399.116.728.04.97-.249.68-.28 1.145-.106 1.484.174.334.535.47.94.601.81.2 1.91.135 2.774.6.926.466 1.866.67 2.616.47.526-.116.97-.464 1.208-.946.587-.003 1.23-.269 2.26-.334.699-.058 1.574.267 2.577.2.025.134.063.198.114.333l.003.003c.391.778 1.113 1.132 1.884 1.071.771-.06 1.592-.536 2.257-1.306.631-.765 1.683-1.084 2.378-1.503.348-.199.629-.469.649-.853.023-.4-.2-.811-.714-1.376v-.097l-.003-.003c-.17-.2-.25-.535-.338-.926-.085-.401-.182-.786-.492-1.046h-.003c-.059-.054-.123-.067-.188-.135a.357.357 0 00-.19-.064c.431-1.278.264-2.55-.173-3.694-.533-1.41-1.465-2.638-2.175-3.483-.796-1.005-1.576-1.957-1.56-3.368.026-2.152.236-6.133-3.544-6.139zm.529 3.405h.013c.213 0 .396.062.584.198.19.135.33.332.438.533.105.259.158.459.166.724 0-.02.006-.04.006-.06v.105a.086.086 0 01-.004-.021l-.004-.024a1.807 1.807 0 01-.15.706.953.953 0 01-.213.335.71.71 0 00-.088-.042c-.104-.045-.198-.064-.284-.133a1.312 1.312 0 00-.22-.066c.05-.06.146-.133.183-.198.053-.128.082-.264.088-.402v-.02a1.21 1.21 0 00-.061-.4c-.045-.134-.101-.2-.183-.333-.084-.066-.167-.132-.267-.132h-.016c-.093 0-.176.03-.262.132a.8.8 0 00-.205.334 1.18 1.18 0 00-.09.4v.019c.002.089.008.179.02.267-.193-.067-.438-.135-.607-.202a1.635 1.635 0 01-.018-.2v-.02a1.772 1.772 0 01.15-.768c.082-.22.232-.406.43-.533a.985.985 0 01.594-.2zm-2.962.059h.036c.142 0 .27.048.399.135.146.129.264.288.344.465.09.199.14.4.153.667v.004c.007.134.006.2-.002.266v.08c-.03.007-.056.018-.083.024-.152.055-.274.135-.393.2.012-.09.013-.18.003-.267v-.015c-.012-.133-.04-.2-.082-.333a.613.613 0 00-.166-.267.248.248 0 00-.183-.064h-.021c-.071.006-.13.04-.186.132a.552.552 0 00-.12.27.944.944 0 00-.023.33v.015c.012.135.037.2.08.334.046.134.098.2.166.268.01.009.02.018.034.024-.07.057-.117.07-.176.136a.304.304 0 01-.131.068 2.62 2.62 0 01-.275-.402 1.772 1.772 0 01-.155-.667 1.759 1.759 0 01.08-.668 1.43 1.43 0 01.283-.535c.128-.133.26-.2.418-.2zm1.37 1.706c.332 0 .733.065 1.216.399.293.2.523.269 1.052.468h.003c.255.136.405.266.478.399v-.131a.571.571 0 01.016.47c-.123.31-.516.643-1.063.842v.002c-.268.135-.501.333-.775.465-.276.135-.588.292-1.012.267a1.139 1.139 0 01-.448-.067 3.566 3.566 0 01-.322-.198c-.195-.135-.363-.332-.612-.465v-.005h-.005c-.4-.246-.616-.512-.686-.71-.07-.268-.005-.47.193-.6.224-.135.38-.271.483-.336.104-.074.143-.102.176-.131h.002v-.003c.169-.202.436-.47.839-.601.139-.036.294-.065.466-.065zm2.8 2.142c.358 1.417 1.196 3.475 1.735 4.473.286.534.855 1.659 1.102 3.024.156-.005.33.018.513.064.646-1.671-.546-3.467-1.089-3.966-.22-.2-.232-.335-.123-.335.59.534 1.365 1.572 1.646 2.757.13.535.16 1.104.021 1.67.067.028.135.06.205.067 1.032.534 1.413.938 1.23 1.537v-.043c-.06-.003-.12 0-.18 0h-.016c.151-.467-.182-.825-1.065-1.224-.915-.4-1.646-.336-1.77.465-.008.043-.013.066-.018.135-.068.023-.139.053-.209.064-.43.268-.662.669-.793 1.187-.13.533-.17 1.156-.205 1.869v.003c-.02.334-.17.838-.319 1.35-1.5 1.072-3.58 1.538-5.348.334a2.645 2.645 0 00-.402-.533 1.45 1.45 0 00-.275-.333c.182 0 .338-.03.465-.067a.615.615 0 00.314-.334c.108-.267 0-.697-.345-1.163-.345-.467-.931-.995-1.788-1.521-.63-.4-.986-.87-1.15-1.396-.165-.534-.143-1.085-.015-1.645.245-1.07.873-2.11 1.274-2.763.107-.065.037.135-.408.974-.396.751-1.14 2.497-.122 3.854a8.123 8.123 0 01.647-2.876c.564-1.278 1.743-3.504 1.836-5.268.048.036.217.135.289.202.218.133.38.333.59.465.21.201.477.335.876.335.039.003.075.006.11.006.412 0 .73-.134.997-.268.29-.134.52-.334.74-.4h.005c.467-.135.835-.402 1.044-.7zm2.185 8.958c.037.6.343 1.245.882 1.377.588.134 1.434-.333 1.791-.765l.211-.01c.315-.007.577.01.847.268l.003.003c.208.199.305.53.391.876.085.4.154.78.409 1.066.486.527.645.906.636 1.14l.003-.007v.018l-.003-.012c-.015.262-.185.396-.498.595-.63.401-1.746.712-2.457 1.57-.618.737-1.37 1.14-2.036 1.191-.664.053-1.237-.2-1.574-.898l-.005-.003c-.21-.4-.12-1.025.056-1.69.176-.668.428-1.344.463-1.897.037-.714.076-1.335.195-1.814.12-.465.308-.797.641-.984l.045-.022zm-10.814.049h.01c.053 0 .105.005.157.014.376.055.706.333 1.023.752l.91 1.664.003.003c.243.533.754 1.064 1.189 1.637.434.598.77 1.131.729 1.57v.006c-.057.744-.48 1.148-1.125 1.294-.645.135-1.52.002-2.395-.464-.968-.536-2.118-.469-2.857-.602-.369-.066-.61-.2-.723-.4-.11-.2-.113-.602.123-1.23v-.004l.002-.003c.117-.334.03-.752-.027-1.118-.055-.401-.083-.71.043-.94.16-.334.396-.4.69-.533.294-.135.64-.202.915-.47h.002v-.002c.256-.268.445-.601.668-.838.19-.201.38-.336.663-.336zm7.159-9.074c-.435.201-.945.535-1.488.535-.542 0-.97-.267-1.28-.466-.154-.134-.28-.268-.373-.335-.164-.134-.144-.333-.074-.333.109.016.129.134.199.2.096.066.215.2.36.333.292.2.68.467 1.167.467.485 0 1.053-.267 1.398-.466.195-.135.445-.334.648-.467.156-.136.149-.267.279-.267.128.016.034.134-.147.332a8.097 8.097 0 01-.69.468zm-1.082-1.583V5.64c-.006-.02.013-.042.029-.05.074-.043.18-.027.26.004.063 0 .16.067.15.135-.006.049-.085.066-.135.066-.055 0-.092-.043-.141-.068-.052-.018-.146-.008-.163-.065zm-.551 0c-.02.058-.113.049-.166.066-.047.025-.086.068-.14.068-.05 0-.13-.02-.136-.068-.01-.066.088-.133.15-.133.08-.031.184-.047.259-.005.019.009.036.03.03.05v.02h.003z"/></svg>Linux</button>
+        <button type="button" data-os-pick="win" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 1h10.5v10.5H1zM12.5 1H23v10.5H12.5zM1 12.5h10.5V23H1zM12.5 12.5H23V23H12.5z"/></svg>Windows</button>
       </div>
-      <div class="install-line" data-os-line="mac linux">
-        <span class="prompt">$</span>
-        <code>curl -fsSL https://is.gd/relicdig | sh</code>
-        <button class="btn copy" type="button" data-copy="curl -fsSL https://is.gd/relicdig | sh">Copy</button>
+      <div class="cmd" data-os-line="mac linux"><code><span class="p">$ </span>curl -fsSL https://is.gd/relicdig | sh</code><button class="copy" type="button" data-copy="curl -fsSL https://is.gd/relicdig | sh">Copy</button></div>
+      <div class="cmd" data-os-line="win"><code><span class="p">PS&gt; </span>irm https://is.gd/relicdig_ps | iex</code><button class="copy" type="button" data-copy="irm https://is.gd/relicdig_ps | iex">Copy</button></div>
+      <p class="install-note">No Rust needed: installs <code>relicdig</code> and its alias <code>trdig</code> · <a href="https://github.com/testrelic-ai/relicdig/blob/main/docs/install.md">other ways to install</a></p>
+      <div class="ctas">
+        <a class="btn btn-mint" href="demo/report/">Open the live demo</a>
+        <a class="btn btn-line" href="#start">Get started</a>
       </div>
-      <div class="install-line" data-os-line="win">
-        <span class="prompt">PS&gt;</span>
-        <code>irm https://is.gd/relicdig_ps | iex</code>
-        <button class="btn copy" type="button" data-copy="irm https://is.gd/relicdig_ps | iex">Copy</button>
-      </div>
-    </div>
-    <p class="install-note">No Rust needed: installs <code>relicdig</code> and its short alias <code>trdig</code> into <code>~/.relicdig/bin</code> · <a href="https://github.com/testrelic-ai/relicdig/blob/main/docs/install.md">other ways to install</a></p>
-    <div class="shot">
-      <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="url">.relicdig/runs/20261213T220007Z-48a19d/report/index.html</span></div>
-      <img class="theme-img-light" src="images/overview.png" width="1920" height="1770" alt="RelicDig report overview for the shop-node example: 1 of 5 tests failed and the failure points to the frontend; run telemetry with 16.5 s wall time, 80% pass rate, 90% of frontend blocks and 57.9% of backend blocks reached; time per test and run signals">
-      <img class="theme-img-dark" src="images/overview-dark.png" width="1920" height="1770" alt="The same RelicDig report overview in the dark theme">
     </div>
   </div>
+
+  <div class="wrap matrix-wrap">
+    <figure class="matrix">
+      <div class="scroll">
+<!-- matrix:start -->
+<div class="mx" role="img" aria-label="Per-test coverage of examples/shop-node: 5 tests by 29 code blocks, 10 in the frontend and 19 in the backend. Each square shows whether a test ran a block. 9 blocks, 1 in the frontend and 8 in the backend, are reached by no test.">
+<div class="mx-r mx-tier"><span></span><span style="grid-column: 2 / span 10">Frontend</span><span style="grid-column: 13 / span 19">Backend</span></div>
+<div class="mx-r mx-files"><span></span><span class="mx-file" style="grid-column: 2 / span 10">app.js</span><span class="mx-file" style="grid-column: 13 / span 9">checkout.js</span><span class="mx-file" style="grid-column: 22 / span 4">coupons.js</span><span class="mx-file" style="grid-column: 26 / span 6">server.js</span><span class="mx-meta" style="grid-column: 32">fe · be · time</span></div>
+<div class="mx-r"><span class="mx-t"><span class="chip pass">pass</span><span class="mx-name">checkout › guest pays with card</span></span><i class="h" title="app.js · render() · ran"></i><i title="app.js · applyCoupon() · not run by this test"></i><i title="app.js · if (!res.ok) · not run by this test"></i><i title="app.js · else of if (!res.ok) · not run by this test"></i><i title="app.js · couponForm.addEventListener 'submit' callback · not run by this test"></i><i class="h" title="app.js · payForm.addEventListener 'submit' callback · ran"></i><i title="app.js · if (!number) · not run by this test"></i><i title="app.js · if (!res.ok) · not run by this test"></i><i class="h" title="app.js · else of if (!res.ok) · ran"></i><i class="g" title="app.js · catch · no test reaches it"></i><b></b><i class="h" title="checkout.js · chargeCard() · ran"></i><i class="h" title="checkout.js · sendReceipt() · ran"></i><i class="h" title="checkout.js · checkout() · ran"></i><i class="g" title="checkout.js · if (!card) · no test reaches it"></i><i title="checkout.js · if (!charge.ok) · not run by this test"></i><i class="h" title="checkout.js · setTimeout callback · ran"></i><i class="g" title="checkout.js · refund() · no test reaches it"></i><i class="g" title="checkout.js · if (!order) · no test reaches it"></i><i class="g" title="checkout.js · if (order.refunded) · no test reaches it"></i><i title="coupons.js · applyCoupon() · not run by this test"></i><i class="g" title="coupons.js · if (!coupon) · no test reaches it"></i><i title="coupons.js · if (new Date(coupon.expires) &lt; new Date…) · not run by this test"></i><i class="g" title="coupons.js · if (coupon.minSubtotal &amp;&amp; subtotal &lt; co…) · no test reaches it"></i><i class="h" title="server.js · readJson() · ran"></i><i class="h" title="server.js · http.createServer callback · ran"></i><i title="server.js · if (req.method === 'POST' &amp;&amp; req.url ==…) · not run by this test"></i><i class="h" title="server.js · if (req.method === 'POST' &amp;&amp; req.url ==…) · ran"></i><i class="g" title="server.js · if (req.method === 'POST' &amp;&amp; req.url ==…) · no test reaches it"></i><i class="g" title="server.js · catch · no test reaches it"></i><span class="mx-meta">3/10 · 7/19 · 311 ms</span></div>
+<div class="mx-r"><span class="mx-t"><span class="chip fail">fail</span><span class="mx-name">checkout › declined card shows error</span></span><i class="h" title="app.js · render() · ran"></i><i title="app.js · applyCoupon() · not run by this test"></i><i title="app.js · if (!res.ok) · not run by this test"></i><i title="app.js · else of if (!res.ok) · not run by this test"></i><i title="app.js · couponForm.addEventListener 'submit' callback · not run by this test"></i><i class="h" title="app.js · payForm.addEventListener 'submit' callback · ran"></i><i title="app.js · if (!number) · not run by this test"></i><i class="h" title="app.js · if (!res.ok) · ran"></i><i title="app.js · else of if (!res.ok) · not run by this test"></i><i class="g" title="app.js · catch · no test reaches it"></i><b></b><i class="h" title="checkout.js · chargeCard() · ran"></i><i title="checkout.js · sendReceipt() · not run by this test"></i><i class="h" title="checkout.js · checkout() · ran"></i><i class="g" title="checkout.js · if (!card) · no test reaches it"></i><i class="h" title="checkout.js · if (!charge.ok) · ran"></i><i title="checkout.js · setTimeout callback · not run by this test"></i><i class="g" title="checkout.js · refund() · no test reaches it"></i><i class="g" title="checkout.js · if (!order) · no test reaches it"></i><i class="g" title="checkout.js · if (order.refunded) · no test reaches it"></i><i title="coupons.js · applyCoupon() · not run by this test"></i><i class="g" title="coupons.js · if (!coupon) · no test reaches it"></i><i title="coupons.js · if (new Date(coupon.expires) &lt; new Date…) · not run by this test"></i><i class="g" title="coupons.js · if (coupon.minSubtotal &amp;&amp; subtotal &lt; co…) · no test reaches it"></i><i class="h" title="server.js · readJson() · ran"></i><i class="h" title="server.js · http.createServer callback · ran"></i><i title="server.js · if (req.method === 'POST' &amp;&amp; req.url ==…) · not run by this test"></i><i class="h" title="server.js · if (req.method === 'POST' &amp;&amp; req.url ==…) · ran"></i><i class="g" title="server.js · if (req.method === 'POST' &amp;&amp; req.url ==…) · no test reaches it"></i><i class="g" title="server.js · catch · no test reaches it"></i><span class="mx-meta">3/10 · 6/19 · 2224 ms</span></div>
+<div class="mx-r"><span class="mx-t"><span class="chip pass">pass</span><span class="mx-name">checkout › empty card number blocked</span></span><i class="h" title="app.js · render() · ran"></i><i title="app.js · applyCoupon() · not run by this test"></i><i title="app.js · if (!res.ok) · not run by this test"></i><i title="app.js · else of if (!res.ok) · not run by this test"></i><i title="app.js · couponForm.addEventListener 'submit' callback · not run by this test"></i><i class="h" title="app.js · payForm.addEventListener 'submit' callback · ran"></i><i class="h" title="app.js · if (!number) · ran"></i><i title="app.js · if (!res.ok) · not run by this test"></i><i title="app.js · else of if (!res.ok) · not run by this test"></i><i class="g" title="app.js · catch · no test reaches it"></i><b></b><i title="checkout.js · chargeCard() · not run by this test"></i><i title="checkout.js · sendReceipt() · not run by this test"></i><i title="checkout.js · checkout() · not run by this test"></i><i class="g" title="checkout.js · if (!card) · no test reaches it"></i><i title="checkout.js · if (!charge.ok) · not run by this test"></i><i title="checkout.js · setTimeout callback · not run by this test"></i><i class="g" title="checkout.js · refund() · no test reaches it"></i><i class="g" title="checkout.js · if (!order) · no test reaches it"></i><i class="g" title="checkout.js · if (order.refunded) · no test reaches it"></i><i title="coupons.js · applyCoupon() · not run by this test"></i><i class="g" title="coupons.js · if (!coupon) · no test reaches it"></i><i title="coupons.js · if (new Date(coupon.expires) &lt; new Date…) · not run by this test"></i><i class="g" title="coupons.js · if (coupon.minSubtotal &amp;&amp; subtotal &lt; co…) · no test reaches it"></i><i title="server.js · readJson() · not run by this test"></i><i title="server.js · http.createServer callback · not run by this test"></i><i title="server.js · if (req.method === 'POST' &amp;&amp; req.url ==…) · not run by this test"></i><i title="server.js · if (req.method === 'POST' &amp;&amp; req.url ==…) · not run by this test"></i><i class="g" title="server.js · if (req.method === 'POST' &amp;&amp; req.url ==…) · no test reaches it"></i><i class="g" title="server.js · catch · no test reaches it"></i><span class="mx-meta">3/10 · 0/19 · 211 ms</span></div>
+<div class="mx-r"><span class="mx-t"><span class="chip pass">pass</span><span class="mx-name">coupon › apply valid coupon</span></span><i class="h" title="app.js · render() · ran"></i><i class="h" title="app.js · applyCoupon() · ran"></i><i title="app.js · if (!res.ok) · not run by this test"></i><i class="h" title="app.js · else of if (!res.ok) · ran"></i><i class="h" title="app.js · couponForm.addEventListener 'submit' callback · ran"></i><i title="app.js · payForm.addEventListener 'submit' callback · not run by this test"></i><i title="app.js · if (!number) · not run by this test"></i><i title="app.js · if (!res.ok) · not run by this test"></i><i title="app.js · else of if (!res.ok) · not run by this test"></i><i class="g" title="app.js · catch · no test reaches it"></i><b></b><i title="checkout.js · chargeCard() · not run by this test"></i><i title="checkout.js · sendReceipt() · not run by this test"></i><i title="checkout.js · checkout() · not run by this test"></i><i class="g" title="checkout.js · if (!card) · no test reaches it"></i><i title="checkout.js · if (!charge.ok) · not run by this test"></i><i title="checkout.js · setTimeout callback · not run by this test"></i><i class="g" title="checkout.js · refund() · no test reaches it"></i><i class="g" title="checkout.js · if (!order) · no test reaches it"></i><i class="g" title="checkout.js · if (order.refunded) · no test reaches it"></i><i class="h" title="coupons.js · applyCoupon() · ran"></i><i class="g" title="coupons.js · if (!coupon) · no test reaches it"></i><i title="coupons.js · if (new Date(coupon.expires) &lt; new Date…) · not run by this test"></i><i class="g" title="coupons.js · if (coupon.minSubtotal &amp;&amp; subtotal &lt; co…) · no test reaches it"></i><i class="h" title="server.js · readJson() · ran"></i><i class="h" title="server.js · http.createServer callback · ran"></i><i class="h" title="server.js · if (req.method === 'POST' &amp;&amp; req.url ==…) · ran"></i><i title="server.js · if (req.method === 'POST' &amp;&amp; req.url ==…) · not run by this test"></i><i class="g" title="server.js · if (req.method === 'POST' &amp;&amp; req.url ==…) · no test reaches it"></i><i class="g" title="server.js · catch · no test reaches it"></i><span class="mx-meta">4/10 · 4/19 · 242 ms</span></div>
+<div class="mx-r"><span class="mx-t"><span class="chip pass">pass</span><span class="mx-name">coupon › reject expired coupon</span></span><i class="h" title="app.js · render() · ran"></i><i class="h" title="app.js · applyCoupon() · ran"></i><i class="h" title="app.js · if (!res.ok) · ran"></i><i title="app.js · else of if (!res.ok) · not run by this test"></i><i class="h" title="app.js · couponForm.addEventListener 'submit' callback · ran"></i><i title="app.js · payForm.addEventListener 'submit' callback · not run by this test"></i><i title="app.js · if (!number) · not run by this test"></i><i title="app.js · if (!res.ok) · not run by this test"></i><i title="app.js · else of if (!res.ok) · not run by this test"></i><i class="g" title="app.js · catch · no test reaches it"></i><b></b><i title="checkout.js · chargeCard() · not run by this test"></i><i title="checkout.js · sendReceipt() · not run by this test"></i><i title="checkout.js · checkout() · not run by this test"></i><i class="g" title="checkout.js · if (!card) · no test reaches it"></i><i title="checkout.js · if (!charge.ok) · not run by this test"></i><i title="checkout.js · setTimeout callback · not run by this test"></i><i class="g" title="checkout.js · refund() · no test reaches it"></i><i class="g" title="checkout.js · if (!order) · no test reaches it"></i><i class="g" title="checkout.js · if (order.refunded) · no test reaches it"></i><i class="h" title="coupons.js · applyCoupon() · ran"></i><i class="g" title="coupons.js · if (!coupon) · no test reaches it"></i><i class="h" title="coupons.js · if (new Date(coupon.expires) &lt; new Date…) · ran"></i><i class="g" title="coupons.js · if (coupon.minSubtotal &amp;&amp; subtotal &lt; co…) · no test reaches it"></i><i class="h" title="server.js · readJson() · ran"></i><i class="h" title="server.js · http.createServer callback · ran"></i><i class="h" title="server.js · if (req.method === 'POST' &amp;&amp; req.url ==…) · ran"></i><i title="server.js · if (req.method === 'POST' &amp;&amp; req.url ==…) · not run by this test"></i><i class="g" title="server.js · if (req.method === 'POST' &amp;&amp; req.url ==…) · no test reaches it"></i><i class="g" title="server.js · catch · no test reaches it"></i><span class="mx-meta">4/10 · 5/19 · 274 ms</span></div>
 </div>
+<!-- matrix:end -->
+      </div>
+      <figcaption>
+        <ul class="legend" aria-label="Legend">
+          <li><span class="sw h" aria-hidden="true"></span>The test ran this block</li>
+          <li><span class="sw" aria-hidden="true"></span>It did not</li>
+          <li><span class="sw g" aria-hidden="true"></span>No test reaches it: a gap</li>
+        </ul>
+        <span>The real run of <code>examples/shop-node</code>: 5 tests × 29 blocks. Hover a square for its block, or read the run's <a href="demo/results.json">results.json</a>.</span>
+      </figcaption>
+    </figure>
+  </div>
 
-<section id="answers">
-  <div class="wrap">
-    <p class="kicker">What it answers</p>
-    <h2>Coverage that knows which test ran what</h2>
-    <p class="sub">Unit-test coverage tells you a line ran at some point. RelicDig tells you which end-to-end test ran it, in which tier, and what no test reaches at all.</p>
-    <div class="cards">
-      <div class="card">
-        <div class="ic blue"><svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 2 14 5 8 8 2 5Z"/><path d="M2 8l6 3 6-3M2 11l6 3 6-3"/></svg></div>
-        <h3>What did this test touch?</h3>
-        <p>Every frontend and backend block (function, method, callback, branch) and every line each test executed.</p>
-      </div>
-      <div class="card">
-        <div class="ic yellow"><svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6" stroke-dasharray="2.4 2.2"/><circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none"/></svg></div>
-        <h3>What does no E2E test reach?</h3>
-        <p>Blocks that no test ran, across both tiers, grouped by file and largest first: the Gaps view.</p>
-      </div>
-      <div class="card">
-        <div class="ic red"><svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="5"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3"/></svg></div>
-        <h3>Where did this failing test go wrong?</h3>
-        <p>Frontend or backend, from the code each tier ran and the responses the backend gave: "points to frontend · backend answered 402".</p>
-      </div>
-      <div class="card">
-        <div class="ic purple"><svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 1.5 9.5 6.5 14.5 8 9.5 9.5 8 14.5 6.5 9.5 1.5 8 6.5 6.5Z"/></svg></div>
-        <h3>Which tests are missing?</h3>
-        <p>Optionally, a model you choose drafts the tests that would reach the gaps, and RelicDig checks every draft against the run.</p>
-      </div>
-      <div class="card">
-        <div class="ic green"><svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="3.5" r="1.8"/><circle cx="4" cy="12.5" r="1.8"/><circle cx="12" cy="5" r="1.8"/><path d="M4 5.3v5.4M12 6.8c0 3-4 2.5-6.6 4.6"/></svg></div>
-        <h3>Which tests should run for this change?</h3>
-        <p>Changed blocks map to the tests that ran them; <code>results.json</code> holds the per-test block lists today, and the <code>impact</code> command arrives with milestone M8.</p>
-      </div>
-      <div class="card">
-        <div class="ic blue"><svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5 13.5 3.5v4c0 3.3-2.3 6-5.5 7-3.2-1-5.5-3.7-5.5-7v-4Z"/><path d="m5.5 8 1.8 1.8L10.8 6.3"/></svg></div>
-        <h3>No changes to your app</h3>
-        <p>Your app and tests stay as they are. The only contract: the suite reads its base URL from <code>E2E_BASE_URL</code>.</p>
-      </div>
-    </div>
+  <div class="wrap layers" id="how">
+    <h2 class="sr-only">How it works</h2>
+    <p class="layer layer-1"><strong>Browser</strong><span>a counter at the top of every block your pages run</span></p>
+    <p class="layer layer-2"><strong>Gateway</strong><span>one window per test · a W3C traceparent on every request</span></p>
+    <p class="layer layer-3"><strong>Backend</strong><span>V8 or .NET probes, reset and read around every test</span></p>
+    <p class="layers-note">One process, one test at a time: reset the counters, run the test, let late work settle, read both tiers. <a href="https://github.com/testrelic-ai/relicdig/blob/main/docs/architecture.md">The full architecture</a></p>
   </div>
 </section>
 
-<section id="demo" class="tint">
-  <div class="wrap">
-    <p class="kicker">The report</p>
-    <h2>One offline report, every view a question</h2>
-    <p class="sub">Every run writes a static HTML report in GitHub's Primer style, light and dark. It opens from <code>file://</code>, makes no network requests and needs no server. These views are from <a href="https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-node">examples/shop-node</a>.</p>
-
-    <div class="tabs" role="tablist" aria-label="Report views">
-      <button class="tab" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true">Overview</button>
-      <button class="tab" role="tab" id="tab-suggested" aria-controls="panel-suggested" aria-selected="false" tabindex="-1">Suggested tests</button>
-      <button class="tab" role="tab" id="tab-coverage" aria-controls="panel-coverage" aria-selected="false" tabindex="-1">Coverage and search</button>
-      <button class="tab" role="tab" id="tab-test" aria-controls="panel-test" aria-selected="false" tabindex="-1">Test detail</button>
-      <button class="tab" role="tab" id="tab-gaps" aria-controls="panel-gaps" aria-selected="false" tabindex="-1">Gaps</button>
-      <button class="tab" role="tab" id="tab-tests" aria-controls="panel-tests" aria-selected="false" tabindex="-1">Tests</button>
-    </div>
-
-    <div class="panel" role="tabpanel" id="panel-overview" aria-labelledby="tab-overview">
-      <div class="shot">
-        <img class="theme-img-light" src="images/overview.png" width="1920" height="1770" loading="lazy" alt="Overview view: run summary, failure pointer, run telemetry and time per test">
-        <img class="theme-img-dark" src="images/overview-dark.png" width="1920" height="1770" loading="lazy" alt="Overview view in the dark theme">
-      </div>
-      <aside>
-        <h3>Overview</h3>
-        <p>The run at a glance, built to answer "is this run healthy, and what broke?"</p>
-        <ul>
-          <li>Where the failing test points: frontend or backend</li>
-          <li>Run telemetry: wall time, pass rate, blocks reached, backend requests</li>
-          <li>Time per test and signals about the run's health</li>
-          <li>Coverage by file and the largest gaps</li>
-        </ul>
-        <a class="btn" href="demo/report/">Open in the live demo</a>
-      </aside>
-    </div>
-
-    <div class="panel" role="tabpanel" id="panel-suggested" aria-labelledby="tab-suggested" hidden>
-      <div class="shot"><img src="images/suggested-tests.png" width="1920" height="1950" loading="lazy" alt="Suggested tests view: 8 drafts from Ostra Pro that together would reach all 9 gaps; backend coverage would go from 57.9% to 100%"></div>
-      <aside>
-        <h3>Suggested tests</h3>
-        <p>Missing end-to-end tests drafted by the model you choose, for this run's gaps.</p>
-        <ul>
-          <li>Each draft names the gaps it reaches; RelicDig works out the gain</li>
-          <li>Priority and kind (browser or API test) for every draft</li>
-          <li>The exact prompt that was sent, one click away</li>
-          <li>Copy one test, all as Markdown, or as a prompt for your coding agent</li>
-        </ul>
-        <a class="btn" href="demo/report/#suggestions">Open in the live demo</a>
-      </aside>
-    </div>
-
-    <div class="panel" role="tabpanel" id="panel-coverage" aria-labelledby="tab-coverage" hidden>
-      <div class="shot"><img src="images/coverage-search.png" width="2160" height="1710" loading="lazy" alt="Coverage view of backend/src/server.js with per-line test counts, a search for writeHead, and the tests that ran line 20"></div>
-      <aside>
-        <h3>Coverage and code search</h3>
-        <p>The union over all tests, with a file tree and the number of tests that ran each line.</p>
-        <ul>
-          <li>Select a line to see which tests ran it</li>
-          <li>Search with <kbd>Ctrl</kbd>+<kbd>F</kbd>: match case, whole word, regex</li>
-          <li>Only run lines or only missed lines; this file or all files</li>
-          <li>A ruler marks every match in the file</li>
-        </ul>
-        <a class="btn" href="demo/report/#coverage">Open in the live demo</a>
-      </aside>
-    </div>
-
-    <div class="panel" role="tabpanel" id="panel-test" aria-labelledby="tab-test" hidden>
-      <div class="shot"><img src="images/test-detail.png" width="1920" height="1500" loading="lazy" alt="Test detail for 'declined card shows error': the assertion error, the backend request that answered 402 with its traceparent, and the code this test ran"></div>
-      <aside>
-        <h3>Test detail</h3>
-        <p>Everything about one test, so a failure can be read without rerunning it.</p>
-        <ul>
-          <li>The error, and whether it points to the frontend or the backend</li>
-          <li>Backend requests with status, timing and <code>traceparent</code></li>
-          <li>The code this test ran, per file and per tier</li>
-          <li>The command to run just this test again</li>
-        </ul>
-        <a class="btn" href="demo/report/#tests">Open in the live demo</a>
-      </aside>
-    </div>
-
-    <div class="panel" role="tabpanel" id="panel-gaps" aria-labelledby="tab-gaps" hidden>
-      <div class="shot"><img src="images/gaps.png" width="1920" height="1470" loading="lazy" alt="Gaps view: 9 blocks no test reached, grouped by file, each with the suggested test that would reach it"></div>
-      <aside>
-        <h3>Gaps</h3>
-        <p>The blocks no end-to-end test reached, grouped by file, largest first.</p>
-        <ul>
-          <li>Kind and lines of every unreached block</li>
-          <li>The suggested test that would reach it</li>
-          <li>Frontend and backend filters</li>
-          <li>Copy the list as Markdown for an issue or a PR</li>
-        </ul>
-        <a class="btn" href="demo/report/#gaps">Open in the live demo</a>
-      </aside>
-    </div>
-
-    <div class="panel" role="tabpanel" id="panel-tests" aria-labelledby="tab-tests" hidden>
-      <div class="shot"><img src="images/tests.png" width="1920" height="1050" loading="lazy" alt="Tests view: five Playwright tests with status, duration, frontend and backend blocks reached and backend requests"></div>
-      <aside>
-        <h3>Tests</h3>
-        <p>Every test with its status, duration, the blocks it reached in each tier and its backend requests.</p>
-        <ul>
-          <li>Filter and sort; pages through thousands of tests</li>
-          <li>Keyboard: <kbd>j</kbd> / <kbd>k</kbd> to move, <kbd>Enter</kbd> to open</li>
-          <li>A 2,000-test report opens in about a second</li>
-        </ul>
-        <a class="btn" href="demo/report/#tests">Open in the live demo</a>
-      </aside>
-    </div>
-
-    <div class="demo-note">
-      <p><b>The live demo is a real run.</b> It is the report RelicDig wrote for <code>examples/shop-node</code>: a small Node checkout app with five Playwright tests, one failing on purpose, and eight suggested tests from Ostra Pro. The <a href="demo/results.json">results.json</a>, <a href="demo/lcov.info">lcov.info</a>, <a href="demo/cobertura.xml">cobertura.xml</a> and <a href="demo/summary.md">summary.md</a> from the same run are there too.</p>
-      <a class="btn primary" href="demo/report/">Open the live demo report</a>
-    </div>
+<section class="wrap section" id="report" aria-labelledby="report-title">
+  <div class="report-head">
+    <h2 id="report-title">The report, from a real run.</h2>
+    <a class="link-strong" href="demo/report/">Open the live demo report</a>
   </div>
+  <p class="sub">What RelicDig wrote for <code>examples/shop-node</code>: five Playwright tests, one failing on purpose. It opens from file://, with no server and no network.</p>
+  <img class="shot" src="images/overview.png" width="1920" height="1770" loading="lazy" alt="RelicDig report overview: 1 of 5 tests failed, the failure points to the frontend, run telemetry with 16.5 s wall time, 80% pass rate, 90% of frontend blocks and 57.9% of backend blocks reached">
 </section>
 
-<section id="how">
-  <div class="wrap">
-    <p class="kicker">How it works</p>
-    <h2>One process, one test at a time</h2>
-    <p class="sub">There is no daemon and nothing to install in your app. <code>relicdig run</code> starts what it needs, runs the suite, writes the run folder and stops everything again.</p>
-
-    <div class="diagram">
-      <svg viewBox="0 0 1100 450" role="img" aria-labelledby="dg-t dg-d">
-        <title id="dg-t">RelicDig architecture</title>
-        <desc id="dg-d">Inside one Rust executable, the runner runs one test at a time (Playwright, or dotnet test for C#) against the gateway. The gateway serves the frontend with instrumented JavaScript to the browser and forwards API calls with a traceparent to your Node.js or .NET backend; the collector reads V8 precise coverage from Node.js, or the probes RelicDig builds into a .NET app. The scanner reads your source code into blocks and lines. The correlator turns gateway hits and backend coverage into per-test blocks and lines and writes results.json, the HTML report, LCOV, Cobertura and a Markdown summary. Optionally, after the run, a model you choose drafts the missing tests.</desc>
-        <defs>
-          <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker>
-        </defs>
-        <rect class="group" x="290" y="16" width="520" height="428" rx="14"/>
-        <text class="gl" x="310" y="40">RELICDIG · ONE RUST EXECUTABLE</text>
-
-        <rect class="box yours" x="24" y="56" width="220" height="62" rx="10"/>
-        <text class="t" x="40" y="82">Your Playwright suite</text>
-        <text class="s" x="40" y="102">E2E_BASE_URL = the gateway</text>
-        <rect class="box yours" x="24" y="170" width="220" height="62" rx="10"/>
-        <text class="t" x="40" y="196">Browser</text>
-        <text class="s" x="40" y="216">runs the instrumented JS</text>
-
-        <rect class="box core" x="310" y="56" width="230" height="62" rx="10"/>
-        <text class="t" x="326" y="82">Runner</text>
-        <text class="s" x="326" y="102">one test at a time</text>
-        <rect class="box core" x="560" y="56" width="230" height="62" rx="10"/>
-        <text class="t" x="576" y="82">Scanner</text>
-        <text class="s" x="576" y="102">tree-sitter: blocks and lines</text>
-        <rect class="box core" x="310" y="160" width="230" height="80" rx="10"/>
-        <text class="t" x="326" y="186">Gateway</text>
-        <text class="s" x="326" y="206">serves instrumented frontend JS</text>
-        <text class="s" x="326" y="224">proxies the API with traceparent</text>
-        <rect class="box core" x="560" y="270" width="230" height="62" rx="10"/>
-        <text class="t" x="576" y="296">Collector</text>
-        <text class="s" x="576" y="316">V8 or .NET probes, per test</text>
-        <rect class="box core" x="310" y="366" width="480" height="62" rx="10"/>
-        <text class="t" x="326" y="392">Correlator</text>
-        <text class="s" x="326" y="412">per-test blocks and lines · TypeScript through source maps</text>
-
-        <rect class="box yours" x="856" y="56" width="220" height="62" rx="10"/>
-        <text class="t" x="872" y="82">Your source code</text>
-        <text class="s" x="872" y="102">read, never changed</text>
-        <rect class="box yours" x="856" y="160" width="220" height="80" rx="10"/>
-        <text class="t" x="872" y="186">Your backend</text>
-        <text class="s" x="872" y="206">Node.js under the inspector,</text>
-        <text class="s" x="872" y="224">or .NET built with probes</text>
-        <rect class="box" x="856" y="270" width="220" height="72" rx="10"/>
-        <text class="t" x="872" y="296">Outputs</text>
-        <text class="s" x="872" y="316">results.json · HTML report</text>
-        <text class="s" x="872" y="333">LCOV · Cobertura · summary.md</text>
-        <rect class="box ai" x="856" y="370" width="220" height="62" rx="10"/>
-        <text class="t" x="872" y="396">Model you choose</text>
-        <text class="s" x="872" y="416">optional: drafts missing tests</text>
-
-        <path class="edge" d="M310 87H248" marker-end="url(#ah)"/>
-        <text class="n" x="270" y="80">2</text>
-        <path class="edge" d="M134 118V166" marker-end="url(#ah)"/>
-        <path class="edge" d="M244 201H306" marker-end="url(#ah)" marker-start="url(#ah)"/>
-        <text class="n" x="270" y="194">3</text>
-        <path class="edge" d="M540 200H852" marker-end="url(#ah)"/>
-        <text class="n" x="560" y="192">4</text>
-        <text class="s" x="680" y="192">API calls + traceparent</text>
-        <path class="edge" d="M856 87H794" marker-end="url(#ah)"/>
-        <path class="edge" d="M790 290H826V228H852" marker-end="url(#ah)" marker-start="url(#ah)"/>
-        <text class="s" x="712" y="262">CDP · probe</text>
-        <path class="edge" d="M425 240V362" marker-end="url(#ah)"/>
-        <text class="n" x="433" y="306">6</text>
-        <text class="s" x="446" y="306">browser hits</text>
-        <path class="edge" d="M675 332V362" marker-end="url(#ah)"/>
-        <path class="edge" d="M790 397H838V310H852" marker-end="url(#ah)"/>
-        <path class="edge dash" d="M966 342V366" marker-end="url(#ah)"/>
-      </svg>
-    </div>
-
-    <ol class="steps">
-      <li><b>Reset</b><span>Open a window for the test in the gateway and reset the backend's coverage counters (V8's for Node.js, the probe's for .NET).</span></li>
-      <li><b>Run</b><span>Run exactly one test against the gateway's URL: Playwright, or <code>dotnet test</code> for C#.</span></li>
-      <li><b>Frontend</b><span>The gateway serves your frontend with a counter at the top of every block, so the browser reports the blocks it ran.</span></li>
-      <li><b>Backend</b><span>The gateway forwards backend routes with a W3C <code>traceparent</code> for the test.</span></li>
-      <li><b>Settle</b><span>Wait until no request is in flight and nothing has happened for <code>settle_ms</code>, so work that finishes after the response belongs to the test that caused it.</span></li>
-      <li><b>Read</b><span>Read the backend's coverage and the browser's hits, map both onto the scanned blocks and lines, and write the test's record.</span></li>
-    </ol>
-    <p class="muted" style="margin-top:24px">The full architecture, with every crate, the data contracts and the security model: <a href="https://github.com/testrelic-ai/relicdig/blob/main/docs/architecture.md">docs/architecture.md</a>.</p>
-  </div>
+<section class="wrap section" aria-labelledby="questions-title">
+  <h2 class="narrow" id="questions-title">Four questions, answered for every test.</h2>
+  <ul class="questions">
+    <li><span class="bar bar-1" aria-hidden="true"></span><h3>What did this test touch?</h3><p>Every block and line it ran, in both tiers.</p></li>
+    <li><span class="bar bar-2" aria-hidden="true"></span><h3>What does no test reach?</h3><p>Unreached blocks by file, largest first.</p></li>
+    <li><span class="bar bar-3" aria-hidden="true"></span><h3>Where did it go wrong?</h3><p>Frontend or backend, from what each tier ran.</p></li>
+    <li><span class="bar bar-4" aria-hidden="true"></span><h3>Which tests are missing?</h3><p>Drafted by a model you choose, checked against the run.</p></li>
+  </ul>
 </section>
 
-<section id="ai" class="tint">
-  <div class="wrap">
-    <p class="kicker">AI-suggested tests</p>
-    <h2>Let a model draft the tests that are missing</h2>
-    <p class="sub">With an <code>ai</code> block in the config, <code>relicdig suggest</code> (or <code>run --suggest</code>) sends the run's gaps to a model you choose, checks its answer and adds the drafts to the report.</p>
-    <div class="providers">
-      <div class="prov"><b>Ostra</b><code>testrelic</code><span class="muted">TestRelic AI · default ostra-pro</span></div>
-      <div class="prov"><b>Claude</b><code>anthropic</code><span class="muted">Anthropic · default claude-opus-5-5</span></div>
-      <div class="prov"><b>OpenAI</b><code>openai</code><span class="muted">set the model</span></div>
-      <div class="prov"><b>Ollama</b><code>ollama</code><span class="muted">local, no key</span></div>
-      <div class="prov"><b>OpenRouter</b><code>openrouter</code><span class="muted">set the model</span></div>
-      <div class="prov"><b>Any router</b><code>openai-compatible</code><span class="muted">set the model and base_url</span></div>
+<section class="wrap section split" aria-labelledby="views-title">
+  <div>
+    <h2 id="views-title">One offline report. Every view a question.</h2>
+    <p class="sub">Static HTML in light and dark. It opens from file://, makes no network requests and needs no server.</p>
+  </div>
+  <ul class="views">
+    <li><strong>Overview</strong><span>Is this run healthy, and what broke?</span></li>
+    <li><strong>Tests</strong><span>Thousands of tests, opens in a second.</span></li>
+    <li><strong>Test detail</strong><span>Read a failure without rerunning it.</span></li>
+    <li><strong>Coverage and search</strong><span>Which tests ran this line?</span></li>
+    <li><strong>Gaps</strong><span>What no end-to-end test reaches.</span></li>
+    <li><strong>Suggested tests</strong><span>Drafts that would close the gaps.</span></li>
+  </ul>
+</section>
+
+<section class="wrap section" id="ai" aria-labelledby="ai-title">
+  <div class="panel">
+    <div>
+      <p class="label">AI-suggested tests</p>
+      <h2 id="ai-title">Let a model draft the tests that are missing.</h2>
+      <p class="sub">The answer is treated as untrusted, checked against the run and shown for review. Nothing is run or written into your project. <a href="https://github.com/testrelic-ai/relicdig/blob/main/docs/configuration.md#ai-suggested-tests">Configure the model</a></p>
     </div>
-    <ul class="checks">
-      <li><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/></svg><span><b>The answer is untrusted.</b> It must match a JSON schema; suggestions that name gaps the run doesn't have are dropped; file paths must stay inside your test folder.</span></li>
-      <li><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/></svg><span><b>Drafts, never run.</b> They are shown in the report for you to review; nothing is written into your project.</span></li>
-      <li><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/></svg><span><b>You see what is sent.</b> The prompt is saved as <code>suggestions/prompt.md</code>; <code>--dry-run</code> writes it and sends nothing.</span></li>
-      <li><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/></svg><span><b>A failed model call never fails a run.</b> The failure is recorded and shown in the report with a fix.</span></li>
+    <ul class="providers">
+      <li class="lead"><strong>Ostra</strong><span>TestRelic AI · default</span></li>
+      <li><strong>Claude</strong><span>Anthropic</span></li>
+      <li><strong>OpenAI</strong><span>set the model</span></li>
+      <li><strong>Ollama</strong><span>local, no key</span></li>
+      <li><strong>OpenRouter</strong><span>set the model</span></li>
+      <li><strong>Any router</strong><span>OpenAI-compatible</span></li>
     </ul>
-    <div class="term-row">
-      <div class="term-copy">
-        <h3>Configure the model</h3>
-        <p>Add an <code>ai</code> block to <code>relicdig.yaml</code>. Only <code>provider</code> is required for <code>testrelic</code> and <code>anthropic</code>; the key comes from the environment variable you name.</p>
-      </div>
-      <div class="term">
-        <div class="bar"><i></i><i></i><i></i><span>relicdig.yaml</span></div>
-<pre><span class="em">ai</span>:
-  <span class="em">provider</span>: testrelic          <span class="dim"># or anthropic, openai, ollama, openrouter, openai-compatible</span>
-  <span class="em">model</span>: ostra-pro             <span class="dim"># the default for testrelic</span>
-  <span class="em">api_key_env</span>: OSTRA_API_KEY   <span class="dim"># the key is read from this variable, never from this file</span>
-  <span class="em">send</span>: snippets               <span class="dim"># or outline: names and line ranges, no code</span>
-  <span class="em">max_suggestions</span>: 10</pre>
-      </div>
-    </div>
-    <div class="term-row">
-      <div class="term-copy">
-        <h3>Ask for the missing tests</h3>
-        <p>Run <code>relicdig suggest</code> after a run, or add <code>--suggest</code> to <code>relicdig run</code>. The drafts land in <code>suggestions.json</code> and the report's Suggested tests view.</p>
-      </div>
-      <div class="term">
-        <div class="bar"><i></i><i></i><i></i><span>terminal</span></div>
-<pre><span class="p">$</span> relicdig suggest
-<span class="st">[1/3]</span> Loading run 20261213T220007Z-48a19d
-<span class="st">[2/3]</span> Asking model
-      testrelic · ostra-pro · 9 gaps, 2 test files, 2 routes (7.0 KB)
-      8 back in 51.3 s · kept 8
-      would reach 9 of 9 gaps · 2,212 in / 4,366 out tokens
-<span class="st">[3/3]</span> Writing report
-      suggestions: .relicdig/runs/20261213T220007Z-48a19d/suggestions.json
-      report:      .relicdig/runs/20261213T220007Z-48a19d/report/index.html
-<span class="em">8 suggested tests for run 20261213T220007Z-48a19d</span></pre>
-      </div>
-    </div>
   </div>
 </section>
 
-<section id="outputs">
+<section class="wrap section faq" id="faq" aria-labelledby="faq-title">
+  <h2 id="faq-title">Questions</h2>
+  <div class="faq-list">
+    <details open><summary>What is per-test end-to-end coverage?</summary><p>Code coverage measured separately for each end-to-end test, across the browser and the backend at once. Instead of one number for the whole suite, you get, for every test, the exact functions, branches and lines it executed in each tier. That shows what a test really exercises, what no test reaches, and which tests matter for a change.</p></details>
+    <details><summary>How do I install RelicDig without Rust?</summary><p>Run <code>curl -fsSL https://is.gd/relicdig | sh</code> on Linux or macOS, or <code>irm https://is.gd/relicdig_ps | iex</code> in PowerShell on Windows. The installer downloads the prebuilt executable for your platform from the latest GitHub release into <code>~/.relicdig/bin</code> and adds it to your PATH. No Rust, Node or Python is needed.</p></details>
+    <details><summary>How is RelicDig different from Istanbul (nyc), c8 or coverage.py?</summary><p>Those tools measure one process for a whole run, usually under unit tests. RelicDig runs the end-to-end suite itself, measures the browser and the backend together, and splits the result by test. It also writes standard LCOV and Cobertura, so the coverage tools and dashboards you already use keep working.</p></details>
+    <details><summary>Do I need to change my app or my tests?</summary><p>No. RelicDig starts your backend under its coverage collector and puts a gateway in front of the frontend. The only contract is that your suite reads its base URL from an environment variable (E2E_BASE_URL by default).</p></details>
+    <details><summary>Which languages and frameworks are supported?</summary><p>Today: Playwright suites in JavaScript, TypeScript or C# (Playwright for .NET on NUnit, MSTest or xUnit); Node.js backends in JavaScript, or in TypeScript run through tsx; .NET backends in C#, such as ASP.NET Core; static frontends served by RelicDig. The scanner also reads Python. Python backends and dev-server frontends are next on the milestone plan.</p></details>
+    <details><summary>Does RelicDig support C# and ASP.NET Core?</summary><p>Yes. Set runtime: dotnet and entry: path/to/App.csproj for the backend, and runner: dotnet for C# tests. RelicDig builds the app with a probe at the start of every method, lambda and branch, into its own folder, so your files and your bin and obj folders stay untouched. It resets and reads the probe around every test and runs each C# test alone with dotnet test. It needs the .NET SDK 8 or later.</p></details>
+    <details><summary>Does RelicDig send my code anywhere?</summary><p>Not by default: a run only talks to processes on 127.0.0.1. The one outbound call it can make is the optional model call for suggested tests, to the provider you configure. The prompt is saved for you to read, send: outline sends no code, and --dry-run sends nothing. API keys are read from an environment variable and never written to disk.</p></details>
+    <details><summary>Which AI models can suggest missing tests? Can I use a local model?</summary><p>TestRelic AI's Ostra models, Claude, OpenAI, Ollama, OpenRouter, or any OpenAI-compatible router or gateway. For a fully local setup, use Ollama.</p></details>
+    <details><summary>How does it attribute background work that finishes after the response?</summary><p>Each test ends with a settle window. RelicDig waits until no request is in flight and nothing has happened for settle_ms (capped by max_settle_ms), so a receipt sent 50 ms after the response is credited to the test that caused it.</p></details>
+    <details><summary>Does it work in CI?</summary><p>Yes. RelicDig is one executable with no runtime dependencies; it writes LCOV, Cobertura and a Markdown summary, and its exit codes tell failed tests (1) apart from usage or configuration (2), environment (3) and collector (5) problems. PR comments and test impact analysis come with milestone M8.</p></details>
+    <details><summary>Is RelicDig free? What is the license?</summary><p>Yes. RelicDig is free and open source under GPL-3.0-or-later. The code it places inside your app and reports is MIT, so instrumenting a proprietary app or sharing a report creates no GPL obligations.</p></details>
+    <details><summary>Who develops RelicDig?</summary><p>RelicDig is developed and maintained by TestRelic AI (https://testrelic.ai) as an open-source project on GitHub.</p></details>
+  </div>
+</section>
+
+<section class="green closing" id="start" aria-labelledby="start-title">
   <div class="wrap">
-    <p class="kicker">Outputs</p>
-    <h2>Standard formats, plus a contract you can build on</h2>
-    <p class="sub">Each run goes to <code>.relicdig/runs/&lt;run-id&gt;/</code>. LCOV and Cobertura keep your existing tools working; <code>results.json</code> carries everything, per test.</p>
-    <div class="scroll-x">
-      <table class="table">
-        <thead><tr><th>Output</th><th>Format</th><th>Use</th></tr></thead>
-        <tbody>
-          <tr><td><code>results.json</code></td><td>JSON, <a href="https://github.com/testrelic-ai/relicdig/blob/main/schema/results.v1.json">schema v1</a></td><td>The contract for every report and integration: files, blocks, tests, per-test coverage, requests, run telemetry.</td></tr>
-          <tr><td><code>report/index.html</code></td><td>Static HTML</td><td>The offline report, light and dark.</td></tr>
-          <tr><td><code>lcov.info</code></td><td>LCOV</td><td>One <code>TN:</code> section per test plus a merged section; checked with <code>genhtml</code> (lcov 2) in CI.</td></tr>
-          <tr><td><code>cobertura.xml</code></td><td>Cobertura</td><td>CI dashboards; validated against the coverage-04 DTD in CI.</td></tr>
-          <tr><td><code>summary.md</code></td><td>Markdown</td><td>PR comments and chat.</td></tr>
-          <tr><td><code>suggestions.json</code></td><td>JSON</td><td>AI-suggested tests, when asked for.</td></tr>
-        </tbody>
-      </table>
+    <div class="closing-text">
+      <h2 id="start-title">Three commands to your first report.</h2>
+      <p>After installing, in your project folder. <a href="https://github.com/testrelic-ai/relicdig/blob/main/docs/commands.md">All commands</a></p>
     </div>
+    <pre><code><span class="p">$ </span>relicdig init
+<span class="p">$ </span>relicdig scan
+<span class="p">$ </span>relicdig run --open</code></pre>
   </div>
 </section>
-
-<section id="status" class="tint">
-  <div class="wrap">
-    <p class="kicker">What works today</p>
-    <h2>Honest about the roadmap</h2>
-    <p class="sub">RelicDig v1 is built in <a href="https://github.com/testrelic-ai/relicdig/blob/main/docs/status.md">ten milestones</a>. M0 to M3 are done, and CI runs on Windows, macOS and Linux.</p>
-    <div class="scroll-x">
-      <table class="table">
-        <thead><tr><th>Area</th><th>Works today</th><th>Planned</th></tr></thead>
-        <tbody>
-          <tr><td>Test runner</td><td><span class="pill ok">Ready</span> Playwright (JavaScript, TypeScript); Playwright for .NET on NUnit, MSTest or xUnit (C#, <code>dotnet test</code>)</td><td class="planned"></td></tr>
-          <tr><td>Backend</td><td><span class="pill ok">Ready</span> Node.js: JavaScript, and TypeScript through <code>tsx</code>. .NET: C#, such as ASP.NET Core</td><td class="planned">Python (M5)</td></tr>
-          <tr><td>Frontend</td><td><span class="pill ok">Ready</span> Static frontends served by RelicDig</td><td class="planned">Dev servers in proxy mode, source maps, CSP, HMR (M4)</td></tr>
-          <tr><td>Reports</td><td><span class="pill ok">Ready</span> HTML, results.json, LCOV, Cobertura, Markdown, AI-suggested tests</td><td class="planned"><code>impact</code> and PR comments (M8)</td></tr>
-          <tr><td>Sources</td><td><span class="pill ok">Ready</span> Local folders</td><td class="planned">Cloud Git (M6)</td></tr>
-          <tr><td>Scale</td><td><span class="pill ok">Ready</span> Spawn mode, one worker</td><td class="planned">Workers, Docker, <code>--repeat</code> (M7)</td></tr>
-          <tr><td>Install</td><td><span class="pill ok">Ready</span> One-line installers and prebuilt executables for Linux, macOS and Windows; or from source with <code>cargo install</code></td><td class="planned">Code signing, Homebrew and winget (M9)</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-</section>
-
-<section id="faq">
-  <div class="wrap">
-    <p class="kicker">FAQ</p>
-    <h2>Questions people ask</h2>
-    <div class="faq">
-      <details open><summary>What is per-test end-to-end coverage?</summary><p>Code coverage measured separately for each end-to-end test, across the browser and the backend at once. Instead of one number for the whole suite, you get, for every test, the exact functions, branches and lines it executed in each tier. That shows what a test really exercises, what no test reaches, and which tests matter for a change.</p></details>
-      <details><summary>How do I install RelicDig without Rust?</summary><p>Run <code>curl -fsSL https://is.gd/relicdig | sh</code> on Linux or macOS, or <code>irm https://is.gd/relicdig_ps | iex</code> in PowerShell on Windows. The installer downloads the prebuilt executable for your platform from the latest GitHub release into <code>~/.relicdig/bin</code> and adds it to your PATH. No Rust, Node or Python is needed.</p></details>
-      <details><summary>How is RelicDig different from Istanbul (nyc), c8 or coverage.py?</summary><p>Those tools measure one process for a whole run, usually under unit tests. RelicDig runs the end-to-end suite itself, measures the browser and the backend together, and splits the result by test. It also writes standard LCOV and Cobertura, so the coverage tools and dashboards you already use keep working.</p></details>
-      <details><summary>Do I need to change my app or my tests?</summary><p>No. RelicDig starts your backend under its coverage collector and puts a gateway in front of the frontend. The only contract is that your suite reads its base URL from an environment variable (E2E_BASE_URL by default).</p></details>
-      <details><summary>Which languages and frameworks are supported?</summary><p>Today: Playwright suites in JavaScript, TypeScript or C# (Playwright for .NET on NUnit, MSTest or xUnit); Node.js backends in JavaScript, or in TypeScript run through tsx; .NET backends in C#, such as ASP.NET Core; static frontends served by RelicDig. The scanner also reads Python. Python backends and dev-server frontends are next on the milestone plan.</p></details>
-      <details><summary>Does RelicDig support C# and ASP.NET Core?</summary><p>Yes. Set runtime: dotnet and entry: path/to/App.csproj for the backend, and runner: dotnet for C# tests. RelicDig builds the app with a probe at the start of every method, lambda and branch, into its own folder, so your files and your bin and obj folders stay untouched. It resets and reads the probe around every test and runs each C# test alone with dotnet test. It needs the .NET SDK 8 or later.</p></details>
-      <details><summary>Does RelicDig send my code anywhere?</summary><p>Not by default: a run only talks to processes on 127.0.0.1. The one outbound call it can make is the optional model call for suggested tests, to the provider you configure. The prompt is saved for you to read, send: outline sends no code, and --dry-run sends nothing. API keys are read from an environment variable and never written to disk.</p></details>
-      <details><summary>Which AI models can suggest missing tests? Can I use a local model?</summary><p>TestRelic AI's Ostra models, Claude, OpenAI, Ollama, OpenRouter, or any OpenAI-compatible router or gateway. For a fully local setup, use Ollama.</p></details>
-      <details><summary>How does it attribute background work that finishes after the response?</summary><p>Each test ends with a settle window. RelicDig waits until no request is in flight and nothing has happened for settle_ms (capped by max_settle_ms), so a receipt sent 50 ms after the response is credited to the test that caused it.</p></details>
-      <details><summary>Does it work in CI?</summary><p>Yes. RelicDig is one executable with no runtime dependencies; it writes LCOV, Cobertura and a Markdown summary, and its exit codes tell failed tests (1) apart from usage or configuration (2), environment (3) and collector (5) problems. PR comments and test impact analysis come with milestone M8.</p></details>
-      <details><summary>Is RelicDig free? What is the license?</summary><p>Yes. RelicDig is free and open source under GPL-3.0-or-later. The code it places inside your app and reports is MIT, so instrumenting a proprietary app or sharing a report creates no GPL obligations.</p></details>
-      <details><summary>Who develops RelicDig?</summary><p>RelicDig is developed and maintained by TestRelic AI (https://testrelic.ai) as an open-source project on GitHub.</p></details>
-    </div>
-  </div>
-</section>
-
-<section id="start" class="tint">
-  <div class="wrap">
-    <p class="kicker">Get started</p>
-    <h2>Three commands to your first report</h2>
-    <p class="sub">RelicDig is one self-contained executable written in Rust. It needs nothing else for itself; your suite still needs whatever it needs (for Playwright, Node and its browsers).</p>
-    <div class="term-row">
-      <div class="term-copy">
-        <h3>Install and run</h3>
-        <p>Install the executable with one command, no Rust needed. Then three commands in your project: write a config, check it, and run the suite with coverage.</p>
-      </div>
-      <div class="term">
-        <div class="bar"><i></i><i></i><i></i><span>install and run</span></div>
-<pre><span class="p">$</span> curl -fsSL https://is.gd/relicdig | sh       <span class="dim"># Linux and macOS</span>
-<span class="p">PS&gt;</span> irm https://is.gd/relicdig_ps | iex      <span class="dim"># Windows (PowerShell)</span>
-
-<span class="p">$</span> cd your-project
-<span class="p">$</span> relicdig init          <span class="dim"># writes relicdig.yaml (or --format json|txt)</span>
-<span class="p">$</span> relicdig scan          <span class="dim"># checks the config, lists blocks and tests; runs nothing</span>
-<span class="p">$</span> relicdig run --open    <span class="dim"># runs the suite with coverage and opens the HTML report</span></pre>
-      </div>
-    </div>
-    <div class="term-row">
-      <div class="term-copy">
-        <h3>What a run prints</h3>
-        <p>One line per test: its status, time, the frontend and backend blocks it reached and its backend requests. This is <code>examples/shop-node</code>, with one test failing on purpose.</p>
-      </div>
-      <div class="term">
-        <div class="bar"><i></i><i></i><i></i><span>relicdig run · examples/shop-node</span></div>
-<pre><span class="p">$</span> relicdig run
-<span class="st">[1/5]</span> Loading config
-      relicdig.yaml (yaml), project shop-node
-<span class="st">[2/5]</span> Scanning code
-      1 frontend file (10 blocks), 3 backend files (19 blocks)
-<span class="st">[3/5]</span> Starting stack
-      backend api (node) on 127.0.0.1:55231
-      gateway http://127.0.0.1:55236
-<span class="st">[4/5]</span> Running tests
-  <span class="ok">✓ passed</span>  checkout › guest pays with card          311 ms  fe  3/10  be  7/19  1 req
-  <span class="no">✗ failed</span>  checkout › declined card shows error    2224 ms  fe  3/10  be  6/19  1 req
-      <span class="no">Error: expect(locator).toHaveText(expected) failed</span>
-      Locator:  locator('#message')
-      Expected: "Payment failed: Card declined"
-  <span class="ok">✓ passed</span>  checkout › empty card number blocked     211 ms  fe  3/10  be  0/19  0 req
-  <span class="ok">✓ passed</span>  coupon › apply valid coupon              242 ms  fe  4/10  be  4/19  1 req
-  <span class="ok">✓ passed</span>  coupon › reject expired coupon           274 ms  fe  4/10  be  5/19  1 req
-<span class="st">[5/5]</span> Writing results
-<span class="em">5 tests · 4 passed · 1 failed · frontend 9/10 blocks · backend 11/19 blocks · 16.5 s</span>
-      results: .relicdig/runs/20261213T220007Z-48a19d/results.json
-      report:  .relicdig/runs/20261213T220007Z-48a19d/report/index.html</pre>
-      </div>
-    </div>
-    <p class="muted" style="margin-top:24px">Read next: <a href="https://github.com/testrelic-ai/relicdig/blob/main/docs/install.md">install</a> · <a href="https://github.com/testrelic-ai/relicdig/blob/main/docs/configuration.md">configuration</a> · <a href="https://github.com/testrelic-ai/relicdig/blob/main/docs/commands.md">commands</a> · <a href="https://github.com/testrelic-ai/relicdig/blob/main/docs/architecture.md">architecture</a></p>
-  </div>
-</section>
-
 </main>
 
-<footer>
+<footer class="green foot">
   <div class="wrap">
-    <div class="foot">
-      <a class="made" href="https://testrelic.ai">
-        <img class="theme-img-light" src="assets/testrelic-mark.svg" width="30" height="38" alt="">
-        <img class="theme-img-dark" src="assets/testrelic-mark-dark.svg" width="30" height="38" alt="">
-        <span>Developed and maintained by <b>TestRelic AI</b></span>
-      </a>
-      <nav aria-label="Footer">
-        <a href="https://github.com/testrelic-ai/relicdig">GitHub</a>
-        <a href="https://github.com/testrelic-ai/relicdig/tree/main/docs">Documentation</a>
-        <a href="demo/report/">Live demo</a>
-        <a href="https://github.com/testrelic-ai/relicdig/issues">Report an issue</a>
-        <a href="llms.txt">llms.txt</a>
-      </nav>
-    </div>
-    <p class="legal">Free software under GPL-3.0-or-later; the code RelicDig places inside your app and reports is MIT. This site makes no third-party requests and sets no cookies.</p>
+    <a class="made" href="https://testrelic.ai"><span>Developed and maintained by</span><img src="assets/testrelic-logo-dark.svg" width="121" height="20" alt="TestRelic AI"></a>
+    <nav aria-label="Footer">
+      <a href="https://github.com/testrelic-ai/relicdig">GitHub</a>
+      <a href="https://github.com/testrelic-ai/relicdig/tree/main/docs">Docs</a>
+      <a href="https://github.com/testrelic-ai/relicdig/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="llms.txt">llms.txt</a>
+      <span>GPL-3.0-or-later</span>
+    </nav>
   </div>
 </footer>
-
 <script src="site.js"></script>
 </body>
 </html>
