@@ -133,13 +133,25 @@ h1 .accent { background: linear-gradient(90deg, var(--brand-layer), var(--accent
 .lede { font-size: clamp(17px, 2vw, 20px); color: var(--fg-muted); max-width: 760px; margin: 0 auto 32px; }
 .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-bottom: 28px; }
 .install {
-  display: inline-flex; align-items: center; gap: 12px; max-width: 100%;
+  display: inline-flex; flex-direction: column; gap: 6px; max-width: 100%; min-width: min(460px, 100%);
   border: 1px solid var(--border); background: var(--canvas-subtle); border-radius: 8px;
-  padding: 8px 8px 8px 16px; font: 14px var(--mono); text-align: left;
+  padding: 6px; text-align: left;
 }
-.install { min-width: 0; }
-.install code { min-width: 0; background: none; border: 0; padding: 0; font-size: 14px; overflow-x: auto; white-space: nowrap; }
+.os-switch { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--canvas-inset); border: 1px solid var(--border-muted); align-self: flex-start; }
+html[data-theme="light"] .os-switch { background: #eff2f5; }
+.os-switch button {
+  appearance: none; display: inline-flex; align-items: center; gap: 7px; border: 1px solid transparent; background: none; color: var(--fg-muted);
+  font: 500 13px var(--sans); padding: 5px 12px; border-radius: 6px; cursor: pointer;
+}
+.os-switch svg { fill: currentColor; flex: none; }
+.os-switch button:hover { color: var(--fg); }
+.os-switch button[aria-pressed="true"] { background: var(--canvas); border-color: var(--border); color: var(--fg); }
+.install-line { display: flex; align-items: center; gap: 12px; padding: 2px 2px 2px 10px; font: 15px var(--mono); }
+.install-line[hidden] { display: none; }
+.install-line code { flex: 1; min-width: 0; background: none; border: 0; padding: 0; font-size: 15px; overflow-x: auto; white-space: nowrap; }
 .install .prompt { color: var(--fg-muted); user-select: none; }
+.install-note { font-size: 13px; color: var(--fg-muted); margin: 12px 0 0; }
+.install-note code { font-size: 12px; }
 .copy { height: 28px; padding: 0 10px; font-size: 13px; }
 
 .shot {

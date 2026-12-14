@@ -13,7 +13,7 @@ The v1 build plan has ten milestones in strict order (see the build spec). This 
 | M6 Cloud Git | Not started (`rs-git` holds the interface only) |
 | M7 Scale (workers, Docker, fixture mode, `--repeat`) | Not started |
 | M8 CI and PRs (`publish`, `impact`) | Not started |
-| M9 Release (`doctor`, cargo-dist, docs) | Not started |
+| M9 Release (`doctor`, cargo-dist, docs) | Started: cargo-dist release pipeline and one-line installers (v0.1.0); `doctor`, code signing and package managers remain |
 
 ## How the acceptance checks were met
 
