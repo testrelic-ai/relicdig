@@ -2,9 +2,14 @@ name: install-check
 
 # Installs the published release the way users do, with the short install
 # links, on every platform it ships for, and runs the installed binary.
+#
+# It follows the Release workflow rather than the `release: published` event:
+# that release is created with GITHUB_TOKEN, and events made with
+# GITHUB_TOKEN do not start other workflows.
 on:
-  release:
-    types: [published]
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -13,6 +18,9 @@ permissions:
 jobs:
   unix:
     name: install (${{ matrix.os }})
+    # Only after a successful release from a tag push (Release also runs, plan
+    # only, on pull requests), or when started by hand.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     strategy:
       fail-fast: false
       matrix:
@@ -30,6 +38,7 @@ jobs:
 
   windows:
     name: install (windows-2022)
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
