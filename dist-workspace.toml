@@ -29,13 +29,14 @@ pr-run-mode = "plan"
 github-build-setup = "../build-setup.yml"
 
 [dist.github-custom-runners]
-# Native runners: an Apple silicon runner builds the Intel target, and the
-# public arm64 Linux runner builds the arm64 musl target.
-aarch64-apple-darwin = "macos-14"
+# Native runners: an Apple silicon runner builds both macOS targets (macos-latest,
+# since GitHub retired macos-14), and the public arm64 Linux runner builds the
+# arm64 musl target.
+aarch64-apple-darwin = "macos-latest"
 aarch64-unknown-linux-musl = "ubuntu-24.04-arm"
 x86_64-unknown-linux-musl = "ubuntu-24.04"
 x86_64-pc-windows-msvc = "windows-2022"
 
 [dist.github-custom-runners.x86_64-apple-darwin]
-runner = "macos-14"
+runner = "macos-latest"
 host = "aarch64-apple-darwin"
