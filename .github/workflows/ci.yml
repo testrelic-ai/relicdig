@@ -157,3 +157,13 @@ jobs:
             fi
           done < <(git ls-files 'agents/**/*.js' 'agents/**/*.cjs' 'agents/**/*.py' 'agents/**/*.ts' 'agents/**/*.cs' 'agents/**/*.targets' 'assets/report/*.html' 'assets/report/*.js' 'assets/report/*.css')
           exit $missing
+
+  docs:
+    name: docs links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The wiki is built from docs/ after each merge (wiki.yml): catch broken
+      # links and anchors here, before they reach main.
+      - name: every link in docs/ resolves
+        run: node .github/scripts/docs-to-wiki.cjs --check

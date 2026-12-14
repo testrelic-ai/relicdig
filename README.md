@@ -323,6 +323,8 @@ Yes. RelicDig is free and open source under **GPL-3.0-or-later**. The code it pl
 
 ## Documentation
 
+The guides live in [`docs/`](docs/) and are also published to the **[wiki](https://github.com/testrelic-ai/relicdig/wiki)** on every merge to `main`.
+
 - [Architecture](docs/architecture.md)
 - [Install](docs/install.md)
 - [Configuration](docs/configuration.md)
