@@ -2180,6 +2180,8 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
+ "axum",
+ "base64 0.22.1",
  "clap",
  "clap_complete",
  "hex",
@@ -2197,6 +2199,7 @@ dependencies = [
  "rd-suggest",
  "regex",
  "rustls",
+ "secrecy",
  "serde",
  "serde_json",
  "sha2 0.11.3",

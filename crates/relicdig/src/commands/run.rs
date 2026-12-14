@@ -85,9 +85,6 @@ fn apply_overrides(project: &mut Project, args: &RunArgs) -> Result<()> {
     if args.repeat.is_some_and(|r| r > 1) {
         return Err(not_yet("--repeat", "M7 (scale)"));
     }
-    if !args.refs.is_empty() {
-        return Err(not_yet("--ref", "M6 (cloud Git)"));
-    }
     if let Some(s) = args.settle_ms {
         project.cfg.run.settle_ms = s;
         project.cfg.run.max_settle_ms = project.cfg.run.max_settle_ms.max(s);
@@ -534,9 +531,10 @@ pub async fn run(global: &Global, args: &RunArgs, out: &Out) -> Result<Code> {
     let started_at = now_rfc3339();
     let stages = if args.suggest { 6 } else { 5 };
     out.stage(1, stages, "Loading config");
-    let mut project = Project::load(global)?;
+    let mut project = Project::load(global, out, &args.refs).await?;
     apply_overrides(&mut project, args)?;
     stack::check_supported(&project)?;
+    crate::approve::check(&project, args.yes, out)?;
     out.line(&format!(
         "      {} ({}), project {}",
         project.cfg.file.display(),

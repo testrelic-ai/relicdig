@@ -27,7 +27,7 @@ use async_trait::async_trait;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 
-pub use error::{Error, Result};
+pub use error::{Error, Result, login_command};
 
 /// The marker `publish` puts first in its pull-request comment.
 pub const SUMMARY_MARKER: &str = "<!-- relicdig:summary -->";
