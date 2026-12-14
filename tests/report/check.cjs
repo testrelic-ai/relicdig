@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 TestRelic AI and RelicStratum contributors
+// Copyright (C) 2026 TestRelic AI and RelicDig contributors
 //
 // Opens a generated HTML report from file:// in headless Chromium, walks every
 // view in both themes and fails on any console error, page error or network
@@ -51,7 +51,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || '@playwright/test'
   // Coverage: open a file some test ran, select a line that ran and expect
   // the tests that ran it.
   const ranFile = await page.evaluate(() => {
-    const d = window.RELICSTRATUM_DATA;
+    const d = window.RELICDIG_DATA;
     for (const t of d.tests) for (const c of t.cov) if (c[2].length) return d.files[c[0]].id;
     return d.files[0] && d.files[0].id;
   });
@@ -67,7 +67,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || '@playwright/test'
   await page.keyboard.press('Control+f');
   expect(await page.evaluate(() => document.activeElement && document.activeElement.id === 'cq'), 'Ctrl+F focuses code search');
   let searchCount = 'skipped: source left out of this report';
-  if (!(await page.evaluate(() => window.RELICSTRATUM_DATA.redacted))) {
+  if (!(await page.evaluate(() => window.RELICDIG_DATA.redacted))) {
     const word = await page.evaluate(() => {
       const t = document.querySelector('#code .ln.hit .tx').textContent.match(/[A-Za-z_]{3,}/);
       return t ? t[0] : 'function';
@@ -87,7 +87,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || '@playwright/test'
   // suggestions, every one can be expanded.
   await page.goto(url + '#suggestions');
   await page.waitForSelector('main h1');
-  const state = await page.evaluate(() => (window.RELICSTRATUM_DATA.suggest || {}).state || 'none');
+  const state = await page.evaluate(() => (window.RELICDIG_DATA.suggest || {}).state || 'none');
   if (state === 'ok' && (await page.$('#slist [data-toggle]'))) {
     const toggles = await page.$$('#slist .srow:not(.open) .tog');
     if (toggles.length) { await toggles[0].click(); await page.waitForSelector('#slist pre.src'); }

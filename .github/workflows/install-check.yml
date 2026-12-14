@@ -2,9 +2,14 @@ name: install-check
 
 # Installs the published release the way users do, with the short install
 # links, on every platform it ships for, and runs the installed binary.
+#
+# It follows the Release workflow rather than the `release: published` event:
+# that release is created with GITHUB_TOKEN, and events made with
+# GITHUB_TOKEN do not start other workflows.
 on:
-  release:
-    types: [published]
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -13,6 +18,9 @@ permissions:
 jobs:
   unix:
     name: install (${{ matrix.os }})
+    # Only after a successful release from a tag push (Release also runs, plan
+    # only, on pull requests), or when started by hand.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     strategy:
       fail-fast: false
       matrix:
@@ -20,24 +28,28 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - name: curl -fsSL https://is.gd/relicstratum | sh
-        run: curl -fsSL https://is.gd/relicstratum | sh
+      - name: curl -fsSL https://is.gd/relicdig | sh
+        run: curl -fsSL https://is.gd/relicdig | sh
       - name: run the installed binary
         run: |
-          "$HOME/.relicstratum/bin/relicstratum" --version
-          "$HOME/.relicstratum/bin/relicstratum" about --json > about.json
+          "$HOME/.relicdig/bin/relicdig" --version
+          "$HOME/.relicdig/bin/trdig" --version
+          "$HOME/.relicdig/bin/relicdig" about --json > about.json
           grep -q THIRD_PARTY_LICENSES about.json
 
   windows:
     name: install (windows-2022)
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
-      - name: irm https://is.gd/relicstratum_ps | iex
+      - name: irm https://is.gd/relicdig_ps | iex
         shell: powershell
-        run: irm https://is.gd/relicstratum_ps | iex
+        run: irm https://is.gd/relicdig_ps | iex
       - name: run the installed binary
         shell: powershell
         run: |
-          & "$env:USERPROFILE\.relicstratum\bin\relicstratum.exe" --version
+          & "$env:USERPROFILE\.relicdig\bin\relicdig.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:USERPROFILE\.relicdig\bin\trdig.exe" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

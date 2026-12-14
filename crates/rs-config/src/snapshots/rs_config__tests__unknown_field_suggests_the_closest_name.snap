@@ -1,7 +1,0 @@
----
-source: crates/rs-config/src/tests.rs
-expression: "problems(dir.path(), \"relicstratum.yaml\", text)"
----
-relicstratum.yaml has 1 problem:
-  relicstratum.yaml:2  frontend.rot: unknown field `rot`
-      fix: did you mean `root`?

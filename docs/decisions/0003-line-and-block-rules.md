@@ -9,6 +9,6 @@
 3. **Header rule:** a line on which a function, method or callback starts is owned by that block (the innermost one, when several start on the line) and is hit exactly when the block is hit. This makes `export async function x() {` and `app.post('/x', async (req, res) => {` read the same on both tiers (lesson 7).
 4. **A line with no owning block is neutral**, on every tier, even when V8 paints it with a non-top-level range (class field initialisers). Every line that can be hit or missed is therefore known statically and recorded as `files[].code_lines`; per-test coverage only lists files the test touched, and the union uses `code_lines` for files no test touched.
 5. **First code byte** skips whitespace, comments and the closing characters `} ] ) ; ,`. A line made only of those is neutral.
-6. **Expression-bodied arrows are callbacks** from the start (M1), instrumented as `(__rs(f,b), expr)`. The example apps contain none, so the golden block counts did not change.
+6. **Expression-bodied arrows are callbacks** from the start (M1), instrumented as `(__rd(f,b), expr)`. The example apps contain none, so the golden block counts did not change.
 
 **Consequences.** The frontend tier is block-precise (a line after an early `return` in a hit function shows as hit), while Node backends are range-precise from V8. The report labels both the same way.

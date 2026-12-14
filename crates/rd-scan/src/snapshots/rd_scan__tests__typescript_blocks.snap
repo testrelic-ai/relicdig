@@ -1,0 +1,9 @@
+---
+source: crates/rd-scan/src/tests.rs
+expression: "render(&f, TS)"
+---
+method   Repo.save()                        L7-11 probe L8 counter after "{" | qual Repo.save #0 | parent -
+branch   if (!order)                        L8-10 probe L9 counter after "{" | qual Repo.save/if (!order) #0 | parent Repo.save()
+callback router.post '/api/checkout' callback L16-19 probe L17 counter after "{" | qual router.post '/api/checkout' callback #0 | parent -
+function overload()                         L22-24 probe L23 counter after "{" | qual overload #0 | parent -
+lines: 1:m 2:· 3:m 4:· 5:m 6:m 7:H0 8:0 9:1 10:· 11:· 12:· 13:· 14:m 15:· 16:H2 17:2 18:2 19:· 20:· 21:m 22:H3 23:3 24:·

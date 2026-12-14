@@ -1,0 +1,14 @@
+---
+source: crates/rd-suggest/src/tests.rs
+assertion_line: 90
+expression: "got.join(\"\\n\")"
+---
+g1 backend/src/checkout.js refund() 35-45
+g2 backend/src/checkout.js if (!card) 19-21
+g3 backend/src/checkout.js if (!order) 37-39
+g4 backend/src/checkout.js if (order.refunded) 40-42
+g5 backend/src/server.js if (req.method === 'POST' && req.url ==…) 32-37
+g6 backend/src/server.js catch 40-43
+g7 backend/src/coupons.js if (!coupon) 12-14
+g8 backend/src/coupons.js if (coupon.minSubtotal && subtotal < co…) 18-20
+g9 frontend/src/app.js catch 57-59

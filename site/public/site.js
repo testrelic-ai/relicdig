@@ -1,4 +1,4 @@
-// RelicStratum site: theme toggle, report-view tabs, copy buttons. No dependencies.
+// RelicDig site: theme toggle, report-view tabs, copy buttons. No dependencies.
 (function () {
   'use strict';
   var root = document.documentElement;
@@ -16,7 +16,7 @@
   themeBtn.addEventListener('click', function () {
     var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
     root.setAttribute('data-theme', next);
-    try { localStorage.setItem('rs-theme', next); } catch (e) { /* private mode */ }
+    try { localStorage.setItem('relicdig-theme', next); } catch (e) { /* private mode */ }
     paintToggle();
   });
   paintToggle();

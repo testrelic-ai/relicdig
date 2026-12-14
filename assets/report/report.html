@@ -1,12 +1,12 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: MIT -->
-<!-- Copyright (c) 2026 TestRelic AI and RelicStratum contributors -->
+<!-- Copyright (c) 2026 TestRelic AI and RelicDig contributors -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>RelicStratum report</title>
+<title>RelicDig report</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjE0IDAgNjggMTAwIj48cmVjdCB4PSIyMiIgeT0iOCIgd2lkdGg9IjUyIiBoZWlnaHQ9IjM4IiByeD0iOSIgZmlsbD0iIzA3M0IzNSIvPjxwYXRoIGQ9Ik0zNiA4VjE2TTQ4IDhWMThNNjAgOFYxNiIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjxwYXRoIGQ9Ik0yOCAzMFEzNiAyMyA0NCAzMFEzNiAzNyAyOCAzMFpNNTIgMzBRNjAgMjMgNjggMzBRNjAgMzcgNTIgMzBaIiBmaWxsPSIjZmZmIi8+PGNpcmNsZSBjeD0iMzYiIGN5PSIzMCIgcj0iMi40IiBmaWxsPSIjMDM4Qzc2Ii8+PGNpcmNsZSBjeD0iNjAiIGN5PSIzMCIgcj0iMi40IiBmaWxsPSIjMDM4Qzc2Ii8+PHJlY3QgeD0iMjIiIHk9IjUwIiB3aWR0aD0iNTIiIGhlaWdodD0iMTIiIHJ4PSI2IiBmaWxsPSIjMDM4Qzc2Ii8+PHJlY3QgeD0iMjIiIHk9IjY2IiB3aWR0aD0iNTIiIGhlaWdodD0iMTIiIHJ4PSI2IiBmaWxsPSIjMDM4Qzc2Ii8+PHJlY3QgeD0iMjIiIHk9IjgyIiB3aWR0aD0iNTIiIGhlaWdodD0iMTIiIHJ4PSI2IiBmaWxsPSIjMDM4Qzc2Ii8+PHJlY3QgeD0iNDUiIHk9IjUyIiB3aWR0aD0iNiIgaGVpZ2h0PSI4IiByeD0iMyIgZmlsbD0iI2ZmZiIvPjwvc3ZnPg==">
 <style>
 /* Primer-style tokens. Light is the default; dark follows the system or the toggle. */
@@ -340,14 +340,14 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
 (function () {
   'use strict';
   var app = document.getElementById('app');
-  var D = window.RELICSTRATUM_DATA;
+  var D = window.RELICDIG_DATA;
   if (!D) {
     app.innerHTML = '<p>data.js did not load. Keep index.html and data.js in the same folder.</p>';
     return;
   }
 
   // ---------- theme ----------
-  var THEME_KEY = 'relicstratum-theme';
+  var THEME_KEY = 'relicdig-theme';
   function storedTheme() { try { return localStorage.getItem(THEME_KEY); } catch (e) { return null; } }
   function systemDark() { return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches; }
   function applyTheme(t) { document.documentElement.setAttribute('data-theme', t); }
@@ -442,7 +442,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
   function statusIcon(s, w) { var i = statusInfo(s); return '<span class="' + i.cls + '" style="display:inline-flex">' + svg(w || 16, i.icon, '', i.label) + '</span>'; }
   function isFail(t) { return t.status === 'failed' || t.status === 'timedOut' || t.status === 'infra_error'; }
   function logo(w, h, label) {
-    return '<svg class="logo" width="' + w + '" height="' + h + '" viewBox="18 4 60 92"' + (label ? ' role="img" aria-label="RelicStratum logo"' : ' aria-hidden="true"') + ' style="flex:none"><rect class="lf" x="22" y="8" width="52" height="38" rx="9"></rect><path class="ls" d="M36 8V16M48 8V18M60 8V16" stroke-width="4" stroke-linecap="round"></path><path class="lc" d="M28 30Q36 23 44 30Q36 37 28 30ZM52 30Q60 23 68 30Q60 37 52 30Z"></path><circle class="ll" cx="36" cy="30" r="2.4"></circle><circle class="ll" cx="60" cy="30" r="2.4"></circle><rect class="ll" x="22" y="50" width="52" height="12" rx="6"></rect><rect class="ll" x="22" y="66" width="52" height="12" rx="6"></rect><rect class="ll" x="22" y="82" width="52" height="12" rx="6"></rect><rect class="lc" x="45" y="52" width="6" height="8" rx="3"></rect></svg>';
+    return '<svg class="logo" width="' + w + '" height="' + h + '" viewBox="18 4 60 92"' + (label ? ' role="img" aria-label="RelicDig logo"' : ' aria-hidden="true"') + ' style="flex:none"><rect class="lf" x="22" y="8" width="52" height="38" rx="9"></rect><path class="ls" d="M36 8V16M48 8V18M60 8V16" stroke-width="4" stroke-linecap="round"></path><path class="lc" d="M28 30Q36 23 44 30Q36 37 28 30ZM52 30Q60 23 68 30Q60 37 52 30Z"></path><circle class="ll" cx="36" cy="30" r="2.4"></circle><circle class="ll" cx="60" cy="30" r="2.4"></circle><rect class="ll" x="22" y="50" width="52" height="12" rx="6"></rect><rect class="ll" x="22" y="66" width="52" height="12" rx="6"></rect><rect class="ll" x="22" y="82" width="52" height="12" rx="6"></rect><rect class="lc" x="45" y="52" width="6" height="8" rx="3"></rect></svg>';
   }
 
   // ---------- union over all tests, built on first use ----------
@@ -471,7 +471,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
   function fileLinesHit(f) { var u = union()[f.idx], n = 0; f.code.forEach(function (l) { if (u.lines.has(l)) n++; }); return n; }
 
   // Gaps: files with the most unreached blocks first (then most unreached lines, then path);
-  // inside a file, the largest blocks first, then by line. Same order as relicstratum suggest.
+  // inside a file, the largest blocks first, then by line. Same order as relicdig suggest.
   var GAPS = null;
   function gapGroups() {
     if (GAPS) return GAPS;
@@ -503,7 +503,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
 
   // ---------- sources (inline, split into data/f_N.js, or redacted) ----------
   var srcCache = {}, waiting = {};
-  window.__rsSrc = function (idx, text) { srcCache[idx] = text; var cbs = waiting[idx] || []; delete waiting[idx]; cbs.forEach(function (cb) { cb(text); }); };
+  window.__rdSrc = function (idx, text) { srcCache[idx] = text; var cbs = waiting[idx] || []; delete waiting[idx]; cbs.forEach(function (cb) { cb(text); }); };
   function getSource(idx, cb) {
     if (D.redacted) return cb(null);
     if (srcCache[idx] != null) return cb(srcCache[idx]);
@@ -513,7 +513,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
     if (waiting[idx].length === 1) {
       var s = document.createElement('script');
       s.src = 'data/f_' + idx + '.js';
-      s.onerror = function () { window.__rsSrc(idx, null); };
+      s.onerror = function () { window.__rdSrc(idx, null); };
       document.head.appendChild(s);
     }
   }
@@ -564,7 +564,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
   tests.forEach(function (t) { counts[t.status] = (counts[t.status] || 0) + 1; });
   var failedN = counts.failed + counts.timedOut, infraN = counts.infra_error;
   var started = dt(D.run.started_at), finished = dt(D.run.finished_at);
-  document.title = 'RelicStratum · ' + D.run.project + ' · ' + D.run.id;
+  document.title = 'RelicDig · ' + D.run.project + ' · ' + D.run.id;
 
   function header(active) {
     var pill = failedN ? '<span class="runpill fail">' + svg(12, '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke-linecap="round"></path>') + failedN + ' failed</span>'
@@ -578,7 +578,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
       return '<a class="tab" href="' + href + '"' + (cur ? ' aria-current="page"' : '') + '>' + svg(16, icon) + label + (extra || '') + '</a>';
     };
     var h = '<div class="wrap"><div class="toprow">' +
-      '<a class="brand" href="#overview">' + logo(22, 32, true) + '<span>RelicStratum</span></a>' +
+      '<a class="brand" href="#overview">' + logo(22, 32, true) + '<span>RelicDig</span></a>' +
       '<span class="slash" aria-hidden="true">/</span>' +
       '<nav class="crumbs" aria-label="Breadcrumb"><a class="proj" href="#overview">' + esc(D.run.project) + '</a><span class="muted" aria-hidden="true">/</span><span class="mono" style="font-size:13px">run ' + esc(D.run.id) + '</span></nav>' +
       pill +
@@ -591,7 +591,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
       tab('coverage', '#coverage', P.stack, 'Coverage') +
       tab('gaps', '#gaps', P.gap, 'Gaps', '<span class="count">' + num(gapCount()) + '</span>') +
       tab('suggestions', '#suggestions', P.spark, 'Suggested tests', sugCount) +
-      (D.impact ? tab('impact', '#impact', P.branch, 'Impact') : '<span class="tab off" aria-disabled="true" title="Built by relicstratum impact">' + svg(16, P.branch) + 'Impact</span>') +
+      (D.impact ? tab('impact', '#impact', P.branch, 'Impact') : '<span class="tab off" aria-disabled="true" title="Built by relicdig impact">' + svg(16, P.branch) + 'Impact</span>') +
       '</nav></div>';
     var top = document.getElementById('top');
     top.innerHTML = h;
@@ -608,10 +608,10 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
     var gen = dt(D.generated_at);
     var genStr = gen ? 'Generated ' + dateStr(gen) + ', ' + hm(gen) + ' UTC from results.json (schema v' + esc(D.v) + ')' : 'Generated from results.json';
     document.getElementById('foot').innerHTML = '<div class="wrap"><div class="fr">' +
-      '<a class="fb" href="https://testrelic.ai" target="_blank" rel="noopener noreferrer" title="TestRelic AI website">' + logo(14, 20) + '<b>RelicStratum</b><span>' + esc(D.tool.version) + '</span></a>' +
+      '<a class="fb" href="https://testrelic.ai" target="_blank" rel="noopener noreferrer" title="TestRelic AI website">' + logo(14, 20) + '<b>RelicDig</b><span>' + esc(D.tool.version) + '</span></a>' +
       '<span style="color:var(--fg);font-size:14px">Built and maintained by <a href="https://testrelic.ai" target="_blank" rel="noopener noreferrer" style="font-weight:600">TestRelic AI</a>.</span>' +
-      '<nav aria-label="Footer"><a href="https://github.com/testrelic-ai/relicstratum#readme" target="_blank" rel="noopener noreferrer">Documentation</a><a href="https://github.com/testrelic-ai/relicstratum/issues" target="_blank" rel="noopener noreferrer">Report an issue</a><a href="https://github.com/testrelic-ai/relicstratum" target="_blank" rel="noopener noreferrer">Source</a></nav></div>' +
-      '<div class="fr"><span>' + genStr + '</span><span>Works offline: this report makes no network requests</span><span>Report template MIT · RelicStratum GPL-3.0-or-later</span>' + (D.redacted ? '<span>Source code left out (--redact-source)</span>' : '') + '</div></div>';
+      '<nav aria-label="Footer"><a href="https://github.com/testrelic-ai/relicdig#readme" target="_blank" rel="noopener noreferrer">Documentation</a><a href="https://github.com/testrelic-ai/relicdig/issues" target="_blank" rel="noopener noreferrer">Report an issue</a><a href="https://github.com/testrelic-ai/relicdig" target="_blank" rel="noopener noreferrer">Source</a></nav></div>' +
+      '<div class="fr"><span>' + genStr + '</span><span>Works offline: this report makes no network requests</span><span>Report template MIT · RelicDig GPL-3.0-or-later</span>' + (D.redacted ? '<span>Source code left out (--redact-source)</span>' : '') + '</div></div>';
   }
 
   function failureTier(t) {
@@ -621,7 +621,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
   }
   function failureWhy(t) {
     var tier = failureTier(t);
-    if (tier === 'infrastructure') return 'RelicStratum or the stack failed during this test (see the error), not the test itself.';
+    if (tier === 'infrastructure') return 'RelicDig or the stack failed during this test (see the error), not the test itself.';
     if (tier === 'backend') return 'A backend request got a 5xx response or none at all, so the failure most likely started in the backend.';
     if (tier === 'the response') return 'Every backend request got a response below 500 and this run has no frontend code: the API answered, but not what the test expected. Either the test or the API contract changed.';
     return t.requests.length ? 'Every backend request got a response below 500, so the failure most likely happened in the browser.' : 'The test sent no backend requests, so the failure happened in the browser.';
@@ -667,7 +667,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
       var where = s.kind === 'git' ? esc((s.host || s.provider) + '/' + s.repo + (s.ref ? ' @ ' + s.ref : '')) : esc(String(s.path || '').replace(/\\/g, '/').split('/').filter(Boolean).slice(-2).join('/'));
       metaRow.push('<span>Source <b>' + esc(s.kind) + '</b> · ' + where + '</span>');
     });
-    metaRow.push('<span>RelicStratum <b>' + esc(D.tool.version) + '</b></span>');
+    metaRow.push('<span>RelicDig <b>' + esc(D.tool.version) + '</b></span>');
     h += '<div class="metarow">' + metaRow.join('') + '</div></section>';
 
     // Telemetry
@@ -676,7 +676,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
     var wall = Math.max(D.run.wall_ms, exec + settle), launch = Math.max(0, wall - exec - settle);
     var segs = [['Test execution', exec, 'var(--seg-exec)'], ['Settle windows', settle, 'var(--seg-settle)'], ['Launch and start-up', launch, 'var(--seg-launch)']];
     var segLabel = 'Wall time ' + secs(wall) + ': ' + segs.map(function (s) { return s[0].toLowerCase() + ' ' + secs(s[1]); }).join(', ');
-    h += '<section aria-label="Run telemetry" class="box r12"><div class="boxhead r12" style="padding:12px 20px"><h2>Run telemetry</h2><span class="muted" style="font-size:12px">measured by RelicStratum during this run</span><a href="' + link({ view: 'tests', sort: 'duration' }) + '" style="margin-left:auto;font-size:12px">View as table</a></div><div class="tel">';
+    h += '<section aria-label="Run telemetry" class="box r12"><div class="boxhead r12" style="padding:12px 20px"><h2>Run telemetry</h2><span class="muted" style="font-size:12px">measured by RelicDig during this run</span><a href="' + link({ view: 'tests', sort: 'duration' }) + '" style="margin-left:auto;font-size:12px">View as table</a></div><div class="tel">';
     h += '<div style="display:flex;flex-wrap:wrap;gap:24px"><div style="flex:1 1 360px;min-width:0;display:flex;flex-direction:column;gap:10px"><span class="muted" style="font-size:12px;font-weight:600">Wall time</span><span style="font-size:56px;font-weight:600;line-height:1;letter-spacing:-0.02em">' + secs(D.run.wall_ms) + '</span>' +
       '<div class="segbar" role="img" aria-label="' + esc(segLabel) + '" style="margin-top:6px">' + segs.map(function (s) { return s[1] > 0 ? '<div title="' + esc(s[0] + ': ' + secs(s[1]) + ' (' + Math.round(s[1] * 100 / wall) + '%)') + '" style="flex:' + s[1] + ';background:' + s[2] + '"></div>' : ''; }).join('') + '</div>' +
       '<div style="display:flex;flex-direction:column;gap:4px">' + segs.map(function (s) { return '<div class="legend"><span class="sw" style="background:' + s[2] + '"></span><span>' + s[0] + '</span><span class="val num">' + secs(s[1]) + ' · ' + Math.round(s[1] * 100 / wall) + '%</span></div>'; }).join('') + '</div>' +
@@ -906,7 +906,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
     h += '<section><h2>This test reached</h2>' + reachRow('Frontend', t.fe, feTotal) + reachRow('Backend', t.be, beTotal) + '</section>';
     h += '<section><h2>Timing</h2><div class="row" style="justify-content:space-between"><span>Test</span><span class="num">' + ms(t.duration_ms) + '</span></div><div class="row" style="justify-content:space-between"><span>Settle window</span><span class="num">' + ms(t.settled_ms) + (t.settle_capped ? ' <span class="c-infra">(cap)</span>' : '') + '</span></div></section>';
     if (t.trace_id) h += '<section><h2>Trace ID</h2><code style="font-size:11px;word-break:break-all">' + esc(t.trace_id) + '</code><p>Sent as traceparent on every backend request, so backend logs link to this test.</p></section>';
-    h += '<section><h2>Run this test alone</h2><code style="display:block;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--canvas-subtle);font-size:12px;overflow-wrap:anywhere">relicstratum run --filter "' + esc(st.last.replace(/"/g, '\\"')) + '"</code></section>';
+    h += '<section><h2>Run this test alone</h2><code style="display:block;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--canvas-subtle);font-size:12px;overflow-wrap:anywhere">relicdig run --filter "' + esc(st.last.replace(/"/g, '\\"')) + '"</code></section>';
     h += '</aside></div>';
     app.innerHTML = h;
     if (t.error) {
@@ -1142,7 +1142,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
       app.innerHTML = h + '<div class="blank"><span class="c-pass">' + svg(32, P.check) + '</span><h2>Every block was reached</h2><p>Each block in the scanned code ran in at least one end-to-end test.</p></div>';
       return;
     }
-    h += '<div class="callout">' + '<span style="color:var(--accent)">' + svg(16, P.info) + '</span><span>Write a test that reaches these blocks, or list them under <code>exclude</code> in relicstratum.yaml if end-to-end tests should not cover them.</span></div>';
+    h += '<div class="callout">' + '<span style="color:var(--accent)">' + svg(16, P.info) + '</span><span>Write a test that reaches these blocks, or list them under <code>exclude</code> in relicdig.yaml if end-to-end tests should not cover them.</span></div>';
     if (withSug) h += '<a class="ai-banner" href="#suggestions"><span style="color:var(--done)">' + svg(16, P.spark) + '</span><span><strong style="font-weight:600">' + plural(suggestions.length, 'suggested test') + ' ' + esc(reachText()) + '.</strong> <span class="muted">Drafted by ' + esc(SF.model) + ' after this run; review before adding.</span></span><span class="go">View suggested tests →</span></a>';
     shown.forEach(function (g) {
       md.push('**' + g.f.path + '** (' + g.f.tier + ')');
@@ -1194,7 +1194,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
   function sugMarkdown(list, agent) {
     var out = [];
     if (agent) {
-      out.push('Add these end-to-end tests to the ' + (D.run.runner && D.run.runner.name === 'playwright' ? 'Playwright ' : '') + 'suite of ' + D.run.project + '. RelicStratum run ' + D.run.id + ' found code no test reaches, and ' + SF.model + ' drafted one test for each gap below. For each one: check the draft against the app, add it where it says, run it, and fix the draft (not the app) if it fails because the draft is wrong. Report any test that fails because the app is wrong.');
+      out.push('Add these end-to-end tests to the ' + (D.run.runner && D.run.runner.name === 'playwright' ? 'Playwright ' : '') + 'suite of ' + D.run.project + '. RelicDig run ' + D.run.id + ' found code no test reaches, and ' + SF.model + ' drafted one test for each gap below. For each one: check the draft against the app, add it where it says, run it, and fix the draft (not the app) if it fails because the draft is wrong. Report any test that fails because the app is wrong.');
       out.push('');
     } else {
       out.push('### Suggested tests (' + SF.model + ', run ' + D.run.id + ')', '');
@@ -1211,14 +1211,14 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
   function viewSuggestions(p) {
     if (p.open) sstate.open = +p.open;
     var head = '<div class="pagehead"><div class="t"><div class="row"><h1>Suggested tests</h1>' + (S.state === 'ok' ? '<span class="count">' + suggestions.length + '</span><span class="lbl ai">AI</span>' : '') + '</div><p>' + (S.state === 'ok' && suggestions.length ? 'Missing test cases a model proposed from this run\'s ' + plural(SF.gaps.length, 'gap') + '. Together they ' + reachText().replace(/^would /, 'would ') + '.' : 'Missing test cases proposed by an AI model you choose.') + '</p></div>';
-    var cmd = 'relicstratum suggest --run ' + D.run.id;
+    var cmd = 'relicdig suggest --run ' + D.run.id;
     if (S.state === 'none') {
       var hint = S.hint;
-      var h = head + '</div><section class="blank"><span class="muted">' + svg(32, P.spark) + '</span><h2>No suggested tests for this run</h2><p>RelicStratum can ask a model to propose tests for the ' + plural(gapCount(), 'gap') + ' this run found. You choose the model: Ostra, Claude, OpenAI, Ollama, OpenRouter, or any OpenAI-compatible endpoint, including one on your own network.</p><div style="display:flex;flex-direction:column;gap:16px;width:100%;max-width:620px;margin-top:12px">';
+      var h = head + '</div><section class="blank"><span class="muted">' + svg(32, P.spark) + '</span><h2>No suggested tests for this run</h2><p>RelicDig can ask a model to propose tests for the ' + plural(gapCount(), 'gap') + ' this run found. You choose the model: Ostra, Claude, OpenAI, Ollama, OpenRouter, or any OpenAI-compatible endpoint, including one on your own network.</p><div style="display:flex;flex-direction:column;gap:16px;width:100%;max-width:620px;margin-top:12px">';
       if (!hint) {
-        h += '<div class="step"><span class="stepn">1</span><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px"><span>Add an <code>ai</code> block to <code>relicstratum.yaml</code>:</span><pre><span class="yk">ai</span>:\n  <span class="yk">provider</span>: testrelic          <span class="yc"># or anthropic, openai, ollama, openrouter …</span>\n  <span class="yk">model</span>: ostra-pro\n  <span class="yk">api_key_env</span>: OSTRA_API_KEY   <span class="yc"># key read from here, never from this file</span></pre></div></div>';
+        h += '<div class="step"><span class="stepn">1</span><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px"><span>Add an <code>ai</code> block to <code>relicdig.yaml</code>:</span><pre><span class="yk">ai</span>:\n  <span class="yk">provider</span>: testrelic          <span class="yc"># or anthropic, openai, ollama, openrouter …</span>\n  <span class="yk">model</span>: ostra-pro\n  <span class="yk">api_key_env</span>: OSTRA_API_KEY   <span class="yc"># key read from here, never from this file</span></pre></div></div>';
       }
-      h += '<div class="step"><span class="stepn">' + (hint ? 1 : 2) + '</span><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px"><span>' + (hint ? 'Your config asks <code>' + esc(hint.provider) + '</code> (<code>' + esc(hint.model) + '</code>). Make suggestions for this run' : 'Make suggestions for this run') + ', or add <code>--suggest</code> to your next <code>relicstratum run</code>:</span><pre>' + esc(cmd) + '</pre></div></div></div><p style="margin-top:8px;font-size:12px">The report never calls a model: the CLI asks once and saves the answer here. Until then, <a href="#gaps">Gaps</a> lists all ' + plural(gapCount(), 'unreached block') + '.</p></section>';
+      h += '<div class="step"><span class="stepn">' + (hint ? 1 : 2) + '</span><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px"><span>' + (hint ? 'Your config asks <code>' + esc(hint.provider) + '</code> (<code>' + esc(hint.model) + '</code>). Make suggestions for this run' : 'Make suggestions for this run') + ', or add <code>--suggest</code> to your next <code>relicdig run</code>:</span><pre>' + esc(cmd) + '</pre></div></div></div><p style="margin-top:8px;font-size:12px">The report never calls a model: the CLI asks once and saves the answer here. Until then, <a href="#gaps">Gaps</a> lists all ' + plural(gapCount(), 'unreached block') + '.</p></section>';
       app.innerHTML = h;
       return;
     }
@@ -1229,7 +1229,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
       app.innerHTML = head + '</div><div role="alert" class="callout warn" style="padding:16px"><span class="c-infra" style="margin-top:3px">' + svg(16, P.warn) + '</span><div style="display:flex;flex-direction:column;gap:6px;min-width:0"><strong style="font-weight:600">Suggestions failed: ' + headline + '</strong>' +
         (e.kind === 'http' ? '<span>' + esc(e.message) + ' Your test run is not affected: results, coverage and the exit code are the same as without suggestions.</span>' : '<span>Your test run is not affected: results, coverage and the exit code are the same as without suggestions.</span>') +
         '<span class="muted" style="font-size:12px">' + esc(SF.provider) + ' · ' + esc(SF.model) + (when ? ' · ' + dateStr(when) + ' · ' + hm(when) + ' UTC' : '') + (e.request_id ? ' · request id <span class="mono">' + esc(e.request_id) + '</span>' : '') + '</span>' +
-        '<span style="margin-top:4px">' + esc(e.fix).replace(/`([^`]+)`/g, '<code>$1</code>') + (e.fix.indexOf('relicstratum suggest') >= 0 ? '' : ' Then run <code>' + esc(cmd) + '</code>.') + '</span></div></div>' +
+        '<span style="margin-top:4px">' + esc(e.fix).replace(/`([^`]+)`/g, '<code>$1</code>') + (e.fix.indexOf('relicdig suggest') >= 0 ? '' : ' Then run <code>' + esc(cmd) + '</code>.') + '</span></div></div>' +
         (SF.dropped && SF.dropped.length ? dropNote() : '') + promptDetails();
       return;
     }
@@ -1240,7 +1240,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
     var pri = { high: 0, medium: 0, low: 0 }, kinds = { browser: 0, api: 0 };
     suggestions.forEach(function (s) { pri[s.priority]++; kinds[s.kind]++; });
     var h2 = head + '<button type="button" class="btn lg" id="agentcopy">' + svg(16, P.term) + 'Copy as agent prompt</button><button type="button" class="btn lg primary" id="mdcopy">' + svg(16, P.copy) + 'Copy all as Markdown</button></div>';
-    h2 += '<div class="callout warn"><span class="c-infra">' + svg(16, P.warn) + '</span><span><strong style="font-weight:600">AI-generated drafts.</strong> RelicStratum checked that every block a suggestion names is a real gap in this run, and worked out the gain itself. It did not run the drafts: review each one before you add it.</span></div>';
+    h2 += '<div class="callout warn"><span class="c-infra">' + svg(16, P.warn) + '</span><span><strong style="font-weight:600">AI-generated drafts.</strong> RelicDig checked that every block a suggestion names is a real gap in this run, and worked out the gain itself. It did not run the drafts: review each one before you add it.</span></div>';
     if (S.state === 'failed' && SF.error) h2 += '<div class="callout warn"><span class="c-infra">' + svg(16, P.warn) + '</span><span>' + esc(SF.error.message) + '. ' + esc(SF.error.fix) + '</span></div>';
     // How these were made + gain
     var when2 = dt(SF.generated_at), u2 = SF.usage;
@@ -1314,7 +1314,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
   function viewImpact() {
     var im = D.impact;
     var h = '<h1>Impact</h1>';
-    if (!im) { app.innerHTML = h + '<p class="muted">This report was not built by <code>relicstratum impact</code>.</p>'; return; }
+    if (!im) { app.innerHTML = h + '<p class="muted">This report was not built by <code>relicdig impact</code>.</p>'; return; }
     h += '<p class="muted" style="margin:0">' + esc(im.base || '') + ' → ' + esc(im.head || '') + '</p>';
     h += '<section class="box"><div class="boxhead"><h2>Tests that cover the change</h2></div><div style="padding:8px 16px">' + (im.tests || []).map(function (id) { var t = testById[id]; return t ? '<div><a href="' + link({ view: 'test', test: id }) + '">' + esc(t.title) + '</a></div>' : ''; }).join('') + '</div></section>';
     h += '<section class="box"><div class="boxhead"><h2>Changed blocks no test covers</h2></div><div style="padding:8px 16px">' + (im.uncovered || []).map(function (x) { return '<div><code>' + esc(x.path) + ':' + x.line + '</code> ' + esc(x.name) + '</div>'; }).join('') + '</div></section>';

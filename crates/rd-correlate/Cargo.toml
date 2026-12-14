@@ -1,0 +1,23 @@
+[package]
+name = "rd-correlate"
+description = "Correlation of raw coverage into per-test block and line results for RelicDig"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+rd-collect.workspace = true
+rd-model.workspace = true
+rd-scan.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+serde_json.workspace = true

@@ -1,16 +1,16 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-default-members = ["crates/relicstratum"]
+default-members = ["crates/relicdig"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 license = "GPL-3.0-or-later"
-authors = ["TestRelic AI and RelicStratum contributors"]
-repository = "https://github.com/testrelic-ai/relicstratum"
-homepage = "https://github.com/testrelic-ai/relicstratum"
+authors = ["TestRelic AI and RelicDig contributors"]
+repository = "https://github.com/testrelic-ai/relicdig"
+homepage = "https://github.com/testrelic-ai/relicdig"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -23,17 +23,17 @@ todo = "warn"
 
 [workspace.dependencies]
 # internal crates
-rs-model = { path = "crates/rs-model" }
-rs-config = { path = "crates/rs-config" }
-rs-git = { path = "crates/rs-git" }
-rs-scan = { path = "crates/rs-scan" }
-rs-gateway = { path = "crates/rs-gateway" }
-rs-collect = { path = "crates/rs-collect" }
-rs-runner = { path = "crates/rs-runner" }
-rs-correlate = { path = "crates/rs-correlate" }
-rs-report = { path = "crates/rs-report" }
-rs-publish = { path = "crates/rs-publish" }
-rs-suggest = { path = "crates/rs-suggest" }
+rd-model = { path = "crates/rd-model" }
+rd-config = { path = "crates/rd-config" }
+rd-git = { path = "crates/rd-git" }
+rd-scan = { path = "crates/rd-scan" }
+rd-gateway = { path = "crates/rd-gateway" }
+rd-collect = { path = "crates/rd-collect" }
+rd-runner = { path = "crates/rd-runner" }
+rd-correlate = { path = "crates/rd-correlate" }
+rd-report = { path = "crates/rd-report" }
+rd-publish = { path = "crates/rd-publish" }
+rd-suggest = { path = "crates/rd-suggest" }
 
 # third-party
 anyhow = "1.0.105"

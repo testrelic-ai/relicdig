@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 TestRelic AI and RelicStratum contributors
+// Copyright (C) 2026 TestRelic AI and RelicDig contributors
 const { defineConfig } = require('@playwright/test');
 
-// The only contract with RelicStratum: read the base URL from an env var.
+// The only contract with RelicDig: read the base URL from an env var.
 const baseURL = process.env.E2E_BASE_URL || 'http://127.0.0.1:8080';
 
 module.exports = defineConfig({

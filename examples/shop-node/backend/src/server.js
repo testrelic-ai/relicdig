@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 TestRelic AI and RelicStratum contributors
+// Copyright (C) 2026 TestRelic AI and RelicDig contributors
 // Example shop backend: plain node:http, no dependencies.
 
 const http = require('node:http');
@@ -45,7 +45,7 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, '127.0.0.1');
 
-// Crash drill for RelicStratum's own tests (relicstratum.crash.yaml): with
+// Crash drill for RelicDig's own tests (relicdig.crash.yaml): with
 // SHOP_CRASH_ONCE set to a file path, the first request kills the process,
 // once per marker file. Module-level and function-free, so it adds no blocks.
 if (process.env.SHOP_CRASH_ONCE && !require('node:fs').existsSync(process.env.SHOP_CRASH_ONCE)) {

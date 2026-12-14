@@ -1,5 +1,8 @@
 /target
 **/node_modules/
+.relicdig/
+.relicdig-*/
+# run folders from before the rename to RelicDig
 .relicstratum/
 .relicstratum-*/
 **/test-results/

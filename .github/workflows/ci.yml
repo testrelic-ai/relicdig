@@ -40,7 +40,7 @@ jobs:
       - run: cargo test --workspace --all-targets
       - name: about prints the GPL notice
         shell: bash
-        run: cargo run -q -p relicstratum -- about | grep -q "GPL-3.0-or-later"
+        run: cargo run -q -p relicdig -- about | grep -q "GPL-3.0-or-later"
 
   e2e:
     name: examples end to end (${{ matrix.os }})
@@ -61,13 +61,13 @@ jobs:
         run: npm ci && npx playwright install --with-deps chromium
       - name: golden results and crash recovery
         env:
-          RELICSTRATUM_E2E: "1"
-        run: cargo test -p relicstratum --test examples -- --test-threads=1
+          RELICDIG_E2E: "1"
+        run: cargo test -p relicdig --test examples -- --test-threads=1
       - name: build reports from a fresh run
         shell: bash
         working-directory: examples/shop-node
         run: |
-          cargo run -q -p relicstratum -- run --run-dir "$RUNNER_TEMP/rs" || test $? -eq 1
+          cargo run -q -p relicdig -- run --run-dir "$RUNNER_TEMP/rs" || test $? -eq 1
           echo "RUN=$RUNNER_TEMP/rs/$(cat "$RUNNER_TEMP/rs/latest" 2>/dev/null || readlink "$RUNNER_TEMP/rs/latest")" >> "$GITHUB_ENV"
       - name: HTML report opens from file:// with no console errors
         shell: bash
@@ -77,7 +77,7 @@ jobs:
         run: |
           node tests/report/mock-provider.cjs tests/golden/suggest-answer.json 47811 &
           sleep 1
-          (cd examples/shop-node && cargo run -q -p relicstratum -- --run-dir "$RUNNER_TEMP/rs" suggest --provider openai-compatible --model mock-model --base-url http://127.0.0.1:47811/v1)
+          (cd examples/shop-node && cargo run -q -p relicdig -- --run-dir "$RUNNER_TEMP/rs" suggest --provider openai-compatible --model mock-model --base-url http://127.0.0.1:47811/v1)
           PLAYWRIGHT_MODULE="$PWD/examples/shop-node/tests/node_modules/@playwright/test" node tests/report/check.cjs "$RUN/report/index.html"
       - name: genhtml accepts the LCOV file; Cobertura validates against its DTD
         if: runner.os == 'Linux'
@@ -86,7 +86,7 @@ jobs:
           sudo apt-get install -y lcov libxml2-utils
           # lcov.info paths are relative to the project root, where genhtml reads the sources
           (cd examples/shop-node && genhtml "$RUN/lcov.info" --branch-coverage --function-coverage -o "$RUNNER_TEMP/genhtml")
-          xmllint --noout --dtdvalid crates/rs-report/tests/coverage-04.dtd "$RUN/cobertura.xml"
+          xmllint --noout --dtdvalid crates/rd-report/tests/coverage-04.dtd "$RUN/cobertura.xml"
 
   deny:
     name: cargo-deny

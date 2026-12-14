@@ -23,7 +23,9 @@ source-tarball = true
 checksum = "sha256"
 github-attestations = true
 # Users need no Rust toolchain, so the binary goes to its own folder, not ~/.cargo.
-install-path = ["$RELICSTRATUM_HOME/bin", "~/.relicstratum/bin"]
+install-path = ["$RELICDIG_HOME/bin", "~/.relicdig/bin"]
+# The installers add `trdig` next to `relicdig` (a symlink, or a copy on Windows).
+bin-aliases = { relicdig = ["trdig"] }
 install-updater = false
 pr-run-mode = "plan"
 github-build-setup = "../build-setup.yml"

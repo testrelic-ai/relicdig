@@ -1,6 +1,6 @@
-# RelicStratum architecture
+# RelicDig architecture
 
-RelicStratum is one Rust executable that runs a web app's end-to-end (E2E) suite and records, **per test**, which frontend and backend code that test executed. This page describes every part of it: the components, what happens around each test, how raw signals become per-test coverage, the files it writes, and how AI-suggested tests are made.
+RelicDig is one Rust executable that runs a web app's end-to-end (E2E) suite and records, **per test**, which frontend and backend code that test executed. This page describes every part of it: the components, what happens around each test, how raw signals become per-test coverage, the files it writes, and how AI-suggested tests are made.
 
 - [System overview](#system-overview)
 - [What happens around each test](#what-happens-around-each-test)
@@ -15,16 +15,16 @@ RelicStratum is one Rust executable that runs a web app's end-to-end (E2E) suite
 
 ```mermaid
 flowchart LR
-    subgraph RS["relicstratum (one Rust executable)"]
-        CFG["rs-config<br/>load + validate relicstratum.yaml"]
-        SCAN["rs-scan<br/>tree-sitter: blocks + line rules"]
-        RUN["rs-runner<br/>Playwright, one test at a time"]
-        GW["rs-gateway<br/>serves + instruments the frontend<br/>proxies backend routes, adds traceparent"]
-        COL["rs-collect<br/>V8 precise coverage over the inspector"]
-        COR["rs-correlate<br/>per-test blocks and lines"]
-        MODEL["rs-model<br/>results.json (schema v1)"]
-        REP["rs-report<br/>HTML · LCOV · Cobertura · Markdown"]
-        SUG["rs-suggest<br/>AI-suggested tests"]
+    subgraph RS["relicdig (one Rust executable)"]
+        CFG["rd-config<br/>load + validate relicdig.yaml"]
+        SCAN["rd-scan<br/>tree-sitter: blocks + line rules"]
+        RUN["rd-runner<br/>Playwright, one test at a time"]
+        GW["rd-gateway<br/>serves + instruments the frontend<br/>proxies backend routes, adds traceparent"]
+        COL["rd-collect<br/>V8 precise coverage over the inspector"]
+        COR["rd-correlate<br/>per-test blocks and lines"]
+        MODEL["rd-model<br/>results.json (schema v1)"]
+        REP["rd-report<br/>HTML · LCOV · Cobertura · Markdown"]
+        SUG["rd-suggest<br/>AI-suggested tests"]
     end
     SRC[("Your source code")] --> SCAN
     CFG --> SCAN
@@ -42,16 +42,16 @@ flowchart LR
     SUG --> REP
 ```
 
-There is no daemon and no service to install: `relicstratum run` starts everything it needs, runs the suite, writes the run folder and stops everything again. The report is a static page that works offline.
+There is no daemon and no service to install: `relicdig run` starts everything it needs, runs the suite, writes the run folder and stops everything again. The report is a static page that works offline.
 
 ## What happens around each test
 
-RelicStratum runs tests one at a time per stack (spawn mode: one Playwright process per test). Around every test:
+RelicDig runs tests one at a time per stack (spawn mode: one Playwright process per test). Around every test:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant RS as relicstratum
+    participant RS as relicdig
     participant GW as Gateway
     participant BE as Backend (V8 inspector)
     participant PW as Playwright (one test)
@@ -74,17 +74,17 @@ The settle window is what attributes work that finishes after the response (a re
 
 | Crate | What it does |
 | --- | --- |
-| `relicstratum` | The CLI (`init`, `scan`, `run`, `report`, `suggest`, `about`, …), run orchestration, the run folder, exit codes, human and NDJSON output, log redaction. |
-| `rs-config` | Loads `relicstratum.yaml` / `.yml` / `.json` / `.txt` into one validated model; every problem is reported at once with file, line and a fix; `${ENV}` expansion. |
-| `rs-scan` | Parses JavaScript, TypeScript, JSX, TSX and Python with tree-sitter into **blocks** (functions, methods, callbacks, branches) with stable IDs, and classifies every line (code, neutral, header). Cached by content hash. |
-| `rs-gateway` | One HTTP server per stack: serves the frontend and injects block counters into the JavaScript it serves, forwards backend routes (whole path segments) with a W3C `traceparent` per test, and keeps per-test windows of browser hits and requests. |
-| `rs-collect` | Starts each Node backend under `--inspect-brk`, switches on V8 precise coverage (call counts, block coverage) over the Chrome DevTools Protocol before user code runs, resets and reads it around each test, detects crashes. |
-| `rs-runner` | The Playwright adapter: lists tests from the JSON reporter, runs exactly one test per process against the gateway, parses outcomes and errors. |
-| `rs-correlate` | Turns raw signals into per-test file coverage: paints V8 ranges per byte (UTF-16 aware), maps transpiled scripts (TypeScript via `tsx`) back to the source through inline source maps, applies the line rules. |
-| `rs-model` | The data contracts: `results.json` (schema v1) and `suggestions.json`, with JSON Schemas generated from the types. |
-| `rs-report` | Writes the offline HTML report, LCOV (one `TN:` section per test plus a merged section), Cobertura and a Markdown summary. |
-| `rs-suggest` | AI-suggested tests: numbers the gaps, builds the prompt, calls the provider (OpenAI Chat Completions or Anthropic Messages, streamed), checks the answer. |
-| `rs-git`, `rs-publish` | Interfaces for cloud Git sources and PR comments (milestones M6 and M8). |
+| `relicdig` | The CLI (`init`, `scan`, `run`, `report`, `suggest`, `about`, …), run orchestration, the run folder, exit codes, human and NDJSON output, log redaction. |
+| `rd-config` | Loads `relicdig.yaml` / `.yml` / `.json` / `.txt` into one validated model; every problem is reported at once with file, line and a fix; `${ENV}` expansion. |
+| `rd-scan` | Parses JavaScript, TypeScript, JSX, TSX and Python with tree-sitter into **blocks** (functions, methods, callbacks, branches) with stable IDs, and classifies every line (code, neutral, header). Cached by content hash. |
+| `rd-gateway` | One HTTP server per stack: serves the frontend and injects block counters into the JavaScript it serves, forwards backend routes (whole path segments) with a W3C `traceparent` per test, and keeps per-test windows of browser hits and requests. |
+| `rd-collect` | Starts each Node backend under `--inspect-brk`, switches on V8 precise coverage (call counts, block coverage) over the Chrome DevTools Protocol before user code runs, resets and reads it around each test, detects crashes. |
+| `rd-runner` | The Playwright adapter: lists tests from the JSON reporter, runs exactly one test per process against the gateway, parses outcomes and errors. |
+| `rd-correlate` | Turns raw signals into per-test file coverage: paints V8 ranges per byte (UTF-16 aware), maps transpiled scripts (TypeScript via `tsx`) back to the source through inline source maps, applies the line rules. |
+| `rd-model` | The data contracts: `results.json` (schema v1) and `suggestions.json`, with JSON Schemas generated from the types. |
+| `rd-report` | Writes the offline HTML report, LCOV (one `TN:` section per test plus a merged section), Cobertura and a Markdown summary. |
+| `rd-suggest` | AI-suggested tests: numbers the gaps, builds the prompt, calls the provider (OpenAI Chat Completions or Anthropic Messages, streamed), checks the answer. |
+| `rd-git`, `rd-publish` | Interfaces for cloud Git sources and PR comments (milestones M6 and M8). |
 
 Agents that run inside your processes are small, MIT-licensed and embedded in the binary: the browser prelude (`agents/browser/prelude.js`) and the Node bootloader (`agents/node/boot.cjs`).
 
@@ -94,23 +94,23 @@ Agents that run inside your processes are small, MIT-licensed and embedded in th
 
 **Lines.** Every line is code, neutral or a header. Blank lines, comments, closing braces and module-level code (which runs once at start-up, not per test) are neutral and never counted. A function's header line counts as hit exactly when the function ran. See [decision 0003](decisions/0003-line-and-block-rules.md).
 
-**Backend (V8).** For each test, V8 reports, per script, the ranges of every function and block with a call count. RelicStratum paints those ranges byte by byte (inner ranges override outer ones; offsets are UTF-16 code units, so non-ASCII source is handled) and asks, for each block and line, whether its first code byte was painted with a count above zero. When the backend runs TypeScript through a loader (`NODE_OPTIONS=--import tsx`), the script V8 ran is not the file on disk; RelicStratum reads the script's inline source map and maps each probe from the `.ts` file into the script ([decision 0008](decisions/0008-typescript-backends.md)).
+**Backend (V8).** For each test, V8 reports, per script, the ranges of every function and block with a call count. RelicDig paints those ranges byte by byte (inner ranges override outer ones; offsets are UTF-16 code units, so non-ASCII source is handled) and asks, for each block and line, whether its first code byte was painted with a count above zero. When the backend runs TypeScript through a loader (`NODE_OPTIONS=--import tsx`), the script V8 ran is not the file on disk; RelicDig reads the script's inline source map and maps each probe from the `.ts` file into the script ([decision 0008](decisions/0008-typescript-backends.md)).
 
-**Frontend (gateway).** The gateway rewrites the JavaScript it serves so that each block increments a counter (`__rs(file, block)`), and the browser prelude posts hits to the gateway, which files them under the open test window.
+**Frontend (gateway).** The gateway rewrites the JavaScript it serves so that each block increments a counter (`__rd(file, block)`), and the browser prelude posts hits to the gateway, which files them under the open test window.
 
 **Per test, per file.** The result is, for every test and every file it touched: the blocks it reached, the lines it hit and the lines it missed. The union over all tests drives the Coverage and Gaps views.
 
 ## Outputs and data contracts
 
 ```text
-.relicstratum/
+.relicdig/
 ├─ runs/<run-id>/              # run-id = UTC timestamp + 6 hex
 │  ├─ results.json             # the contract for every report and integration
 │  ├─ run.json                 # header written at start; results.json is assembled from it
 │  ├─ tests/<test-id>.json     # written as each test finishes (a crash loses one test at most)
 │  ├─ suggestions.json         # with `suggest` or `run --suggest`
 │  ├─ suggestions/prompt.md  suggestions/response.json
-│  ├─ logs/                    # backend, gateway, runner and relicstratum logs
+│  ├─ logs/                    # backend, gateway, runner and relicdig logs
 │  ├─ report/index.html  report/data.js
 │  └─ lcov.info  cobertura.xml  summary.md
 ├─ latest                      # points at the newest run
@@ -151,7 +151,7 @@ Details: [decision 0007](decisions/0007-ai-suggested-tests.md) and [configuratio
 
 ## Security and privacy model
 
-- **No network by default.** `run` talks only to processes on `127.0.0.1`. The only outbound call RelicStratum ever makes is the model call of `suggest` / `run --suggest`, to the provider you configured.
+- **No network by default.** `run` talks only to processes on `127.0.0.1`. The only outbound call RelicDig ever makes is the model call of `suggest` / `run --suggest`, to the provider you configured.
 - **Keys** are read from the environment variable named in `ai.api_key_env`, sent only in a request header, and never written to the config, results, report, prompt file or logs (logs redact tokens).
 - **What a model sees** is saved verbatim as `suggestions/prompt.md` and shown in the report; `send: outline` sends names and line ranges only; `--dry-run` sends nothing.
 - **The report** makes no network requests and needs no server; `--redact-source` leaves source code out of it.

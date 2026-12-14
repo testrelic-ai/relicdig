@@ -1,0 +1,14 @@
+---
+source: crates/rd-config/src/tests.rs
+assertion_line: 364
+expression: msg
+---
+relicdig.yaml has 4 problems:
+  relicdig.yaml:6  ai.model: `model` is required for provider `openai`
+      fix: set `model:` to a model id your provider serves
+  relicdig.yaml:8  ai.api_key_env: `api_key_env` looks like an API key; it must name the environment variable that holds the key
+      fix: remove the key from the file, set `api_key_env: OPENAI_API_KEY` and export the key in OPENAI_API_KEY
+  relicdig.yaml:9  ai.max_suggestions: `max_suggestions` (0) must be from 1 to 50
+      fix: set `max_suggestions: 10`
+  relicdig.yaml:10  ai.timeout: `timeout` (soon) is not a duration
+      fix: write seconds or minutes, e.g. `120s` or `2m`

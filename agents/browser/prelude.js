@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2026 TestRelic AI and RelicStratum contributors
-// RelicStratum browser prelude. Defines __rs(file, block) and reports each
+// Copyright (c) 2026 TestRelic AI and RelicDig contributors
+// RelicDig browser prelude. Defines __rd(file, block) and reports each
 // block's first hit to the gateway right away (batched per task with a
 // microtask, never on a timer), and again on pagehide, so no hit is lost when
 // the test closes the page.
 (function () {
   var g = typeof globalThis !== 'undefined' ? globalThis : typeof self !== 'undefined' ? self : this;
-  if (!g || g.__rs) return;
-  var url = '/__relicstratum/__RS_NONCE__/hits';
+  if (!g || g.__rd) return;
+  var url = '/__relicdig/__RD_NONCE__/hits';
   var post = typeof g.fetch === 'function' ? g.fetch.bind(g) : null;
   var beacon = typeof navigator !== 'undefined' && navigator.sendBeacon ? navigator.sendBeacon.bind(navigator) : null;
   var micro = typeof g.queueMicrotask === 'function' ? g.queueMicrotask.bind(g) : function (fn) { Promise.resolve().then(fn); };
@@ -33,7 +33,7 @@
       send(batch);
     }
   }
-  g.__rs = function (f, b) {
+  g.__rd = function (f, b) {
     var k = f + ':' + b;
     if (seen.has(k)) return;
     seen.add(k);

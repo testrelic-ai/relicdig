@@ -1,0 +1,14 @@
+---
+source: crates/rd-scan/src/tests.rs
+expression: "render(&f, PY)"
+---
+method   Cart.total()                       L6-13 probe L7 counter none | qual Cart.total #0 | parent -
+branch   if (not items)                     L9-9 probe L9 counter none | qual Cart.total/if (not items) #0 | parent Cart.total()
+branch   elif (len(items) == 1)             L11-11 probe L11 counter none | qual Cart.total/elif (len(items) == 1) #0 | parent Cart.total()
+branch   else of if (not items)             L13-13 probe L13 counter none | qual Cart.total/else of if (not items) #0 | parent Cart.total()
+function checkout()                         L16-25 probe L17 counter none | qual checkout #0 | parent -
+branch   except KeyError as err             L20-20 probe L20 counter none | qual checkout/except KeyError as err #0 | parent checkout()
+branch   case "guest"                       L23-23 probe L23 counter none | qual checkout/case "guest" #0 | parent checkout()
+branch   case _                             L25-25 probe L25 counter none | qual checkout/case _ #0 | parent checkout()
+callback key()                              L27-27 probe L27 counter none | qual key #0 | parent -
+lines: 1:m 2:· 3:m 4:· 5:m 6:H0 7:0 8:0 9:1 10:0 11:2 12:0 13:3 14:· 15:m 16:H4 17:4 18:4 19:4 20:5 21:4 22:4 23:6 24:4 25:7 26:· 27:H8 28:· 29:m 30:m

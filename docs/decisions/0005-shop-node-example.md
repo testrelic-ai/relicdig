@@ -14,6 +14,6 @@
 
 The union is 9/10 frontend and 11/19 backend blocks (the prototype's union numbers differ because its app differed).
 
-The backend also contains a module-level, function-free crash drill (`SHOP_CRASH_ONCE`), used only by `relicstratum.crash.yaml` to test crash recovery. It adds no blocks.
+The backend also contains a module-level, function-free crash drill (`SHOP_CRASH_ONCE`), used only by `relicdig.crash.yaml` to test crash recovery. It adds no blocks.
 
-**Consequences.** `tests/golden/shop-node.json` holds block names, hit and missed lines per file, request lines and stable IDs per test. Regenerate it with `RELICSTRATUM_E2E=1 RELICSTRATUM_BLESS=1 cargo test -p relicstratum --test examples` and review the diff by hand.
+**Consequences.** `tests/golden/shop-node.json` holds block names, hit and missed lines per file, request lines and stable IDs per test. Regenerate it with `RELICDIG_E2E=1 RELICDIG_BLESS=1 cargo test -p relicdig --test examples` and review the diff by hand.

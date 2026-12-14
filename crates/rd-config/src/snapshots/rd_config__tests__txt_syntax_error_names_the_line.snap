@@ -1,0 +1,7 @@
+---
+source: crates/rd-config/src/tests.rs
+expression: "problems(dir.path(), \"relicdig.txt\", \"version = 1\\nfrontend root\\n\")"
+---
+relicdig.txt has 1 problem:
+  relicdig.txt:2  expected `section.key = value`, found `frontend root`
+      fix: write one `section.key = value` per line

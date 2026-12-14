@@ -1,6 +1,6 @@
-# RelicStratum
+# RelicDig
 
-> RelicStratum is an open-source command-line tool by TestRelic AI (https://testrelic.ai) that runs a web app's Playwright end-to-end suite and records, for every test, which frontend (browser) and backend (server) code that test executed: per-test end-to-end code coverage. It is one self-contained Rust executable with no Node or Python dependency of its own, licensed GPL-3.0-or-later; the code it places inside the app and the report template are MIT.
+> RelicDig is an open-source command-line tool by TestRelic AI (https://testrelic.ai) that runs a web app's Playwright end-to-end suite and records, for every test, which frontend (browser) and backend (server) code that test executed: per-test end-to-end code coverage. It is one self-contained Rust executable with no Node or Python dependency of its own, licensed GPL-3.0-or-later; the code it places inside the app and the report template are MIT.
 
 Key facts:
 
@@ -8,28 +8,28 @@ Key facts:
 - How it works: scans the source into blocks (functions, methods, callbacks, branches) with tree-sitter; starts the Node backend under V8 precise coverage over the Chrome DevTools Protocol; puts a gateway in front of the frontend that instruments the JavaScript it serves and forwards backend calls with a W3C traceparent; runs one test at a time with a settle window for async work; correlates everything into per-test blocks and lines (TypeScript via inline source maps).
 - Needs no changes to the app or tests; the suite only has to read its base URL from an environment variable (E2E_BASE_URL by default).
 - Outputs per run: results.json (schema v1), an offline HTML report (Overview, Tests, Test detail, Coverage with code search, Gaps, Suggested tests), LCOV with one TN: section per test, Cobertura XML, a Markdown summary, and suggestions.json.
-- AI-suggested tests (optional): `relicstratum suggest` or `relicstratum run --suggest` asks Ostra, Claude (Anthropic), OpenAI, Ollama, OpenRouter or any OpenAI-compatible router for the missing E2E tests; the answer is schema-checked against the run's gaps and shown as drafts, never run. Keys come from an environment variable; `--dry-run` sends nothing.
-- Works today: Playwright; Node.js backends (JavaScript, TypeScript through tsx); static frontends served by RelicStratum; Windows, macOS, Linux; install with `curl -fsSL https://is.gd/relicstratum | sh` (Linux, macOS) or `irm https://is.gd/relicstratum_ps | iex` (Windows PowerShell), which install the prebuilt executable from the latest GitHub release into ~/.relicstratum/bin with no Rust needed; or from source with `cargo install --git https://github.com/testrelic-ai/relicstratum relicstratum`. Planned: Python backends, dev-server frontends, cloud Git, PR comments and impact, workers, code signing.
+- AI-suggested tests (optional): `relicdig suggest` or `relicdig run --suggest` asks Ostra, Claude (Anthropic), OpenAI, Ollama, OpenRouter or any OpenAI-compatible router for the missing E2E tests; the answer is schema-checked against the run's gaps and shown as drafts, never run. Keys come from an environment variable; `--dry-run` sends nothing.
+- Works today: Playwright; Node.js backends (JavaScript, TypeScript through tsx); static frontends served by RelicDig; Windows, macOS, Linux; install with `curl -fsSL https://is.gd/relicdig | sh` (Linux, macOS) or `irm https://is.gd/relicdig_ps | iex` (Windows PowerShell), which install the prebuilt executable from the latest GitHub release into ~/.relicdig/bin with no Rust needed; or from source with `cargo install --git https://github.com/testrelic-ai/relicdig relicdig`. Planned: Python backends, dev-server frontends, cloud Git, PR comments and impact, workers, code signing.
 - Commands: init, scan, run, report, suggest, about.
 
 ## Docs
 
-- [Website](https://testrelic-ai.github.io/relicstratum/): overview, report views, architecture, FAQ
-- [Live demo report](https://testrelic-ai.github.io/relicstratum/demo/report/): a real run of examples/shop-node, with its [results.json](https://testrelic-ai.github.io/relicstratum/demo/results.json)
-- [README](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/README.md): overview, screenshots, quick start, FAQ
-- [Architecture](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/docs/architecture.md): components, per-test sequence, correlation, outputs, security model
-- [Install](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/docs/install.md)
-- [Configuration](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/docs/configuration.md): relicstratum.yaml / .json / .txt, including the `ai` block
-- [Commands](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/docs/commands.md): every command, flag, exit code and the run folder
-- [Build status](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/docs/status.md): milestones and how each was verified
+- [Website](https://testrelic-ai.github.io/relicdig/): overview, report views, architecture, FAQ
+- [Live demo report](https://testrelic-ai.github.io/relicdig/demo/report/): a real run of examples/shop-node, with its [results.json](https://testrelic-ai.github.io/relicdig/demo/results.json)
+- [README](https://raw.githubusercontent.com/testrelic-ai/relicdig/main/README.md): overview, screenshots, quick start, FAQ
+- [Architecture](https://raw.githubusercontent.com/testrelic-ai/relicdig/main/docs/architecture.md): components, per-test sequence, correlation, outputs, security model
+- [Install](https://raw.githubusercontent.com/testrelic-ai/relicdig/main/docs/install.md)
+- [Configuration](https://raw.githubusercontent.com/testrelic-ai/relicdig/main/docs/configuration.md): relicdig.yaml / .json / .txt, including the `ai` block
+- [Commands](https://raw.githubusercontent.com/testrelic-ai/relicdig/main/docs/commands.md): every command, flag, exit code and the run folder
+- [Build status](https://raw.githubusercontent.com/testrelic-ai/relicdig/main/docs/status.md): milestones and how each was verified
 
 ## Data contracts
 
-- [results.json schema v1](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/schema/results.v1.json)
-- [Suggested-tests answer schema](https://raw.githubusercontent.com/testrelic-ai/relicstratum/main/schema/suggestions.v1.json)
+- [results.json schema v1](https://raw.githubusercontent.com/testrelic-ai/relicdig/main/schema/results.v1.json)
+- [Suggested-tests answer schema](https://raw.githubusercontent.com/testrelic-ai/relicdig/main/schema/suggestions.v1.json)
 
 ## Optional
 
-- [Design decisions](https://github.com/testrelic-ai/relicstratum/tree/main/docs/decisions)
-- [Example project: shop-node](https://github.com/testrelic-ai/relicstratum/tree/main/examples/shop-node)
-- [TestRelic AI](https://testrelic.ai): the company that develops and maintains RelicStratum
+- [Design decisions](https://github.com/testrelic-ai/relicdig/tree/main/docs/decisions)
+- [Example project: shop-node](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-node)
+- [TestRelic AI](https://testrelic.ai): the company that develops and maintains RelicDig
