@@ -73,6 +73,9 @@ pub fn results() -> Results {
         trace_id: "abc".into(),
         worker: 0,
         repeat: None,
+        repeats: None,
+        repeat_statuses: Vec::new(),
+        nondeterministic: Vec::new(),
         requests: vec![RequestRecord {
             method: "POST".into(),
             path: "/api/checkout".into(),
