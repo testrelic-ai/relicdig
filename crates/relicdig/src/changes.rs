@@ -41,12 +41,24 @@ fn git_text(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// A path in one spelling: resolved links, long names (git prints
+/// `C:/Users/runneradmin/...` where a temp folder may be `C:\Users\RUNNER~1\...`),
+/// and no `\\?\` prefix.
+fn canonical(p: &Path) -> PathBuf {
+    let c = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let s = c.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
+        _ => c,
+    }
+}
+
 /// The repository root containing `dir`, if it is in one.
 pub fn repo_root(dir: &Path) -> Option<PathBuf> {
     let out = git(dir, &["rev-parse", "--show-toplevel"]).ok()?;
     out.status
         .success()
-        .then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
+        .then(|| canonical(Path::new(String::from_utf8_lossy(&out.stdout).trim())))
 }
 
 /// A ref as a commit SHA; `origin/x` falls back to `x` (Git sources keep
@@ -110,9 +122,11 @@ pub fn collect(project: &Project, base: &str, head: Option<&str>) -> Result<Chan
     let cfg = &project.cfg;
     // Source name -> (folder, repository root).
     let mut repos: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut dirs: BTreeMap<String, PathBuf> = BTreeMap::new();
     for (name, dir) in &project.source_dirs {
         if let Some(root) = repo_root(dir) {
             repos.insert(name.clone(), root);
+            dirs.insert(name.clone(), canonical(dir));
         }
     }
     if repos.is_empty() {
@@ -183,8 +197,7 @@ pub fn collect(project: &Project, base: &str, head: Option<&str>) -> Result<Chan
         for d in diffs {
             let abs = root.join(&d.path);
             // The source whose folder holds the file (the deepest, if nested).
-            let Some((source, _dir, path)) = project
-                .source_dirs
+            let Some((source, _dir, path)) = dirs
                 .iter()
                 .filter(|(n, _)| repos.get(*n) == Some(root))
                 .filter_map(|(n, dir)| rel(&abs, dir).map(|p| (n.clone(), dir.clone(), p)))

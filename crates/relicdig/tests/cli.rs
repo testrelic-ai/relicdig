@@ -135,7 +135,10 @@ fn init_writes_a_config_that_scans() {
 #[test]
 fn publish_and_impact_need_a_config() {
     let tmp = tempfile::tempdir().unwrap();
-    for cmd in [vec!["publish", "--dry-run"], vec!["impact", "--base", "HEAD"]] {
+    for cmd in [
+        vec!["publish", "--dry-run"],
+        vec!["impact", "--base", "HEAD"],
+    ] {
         bin()
             .current_dir(tmp.path())
             .args(&cmd)
