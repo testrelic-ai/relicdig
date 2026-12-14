@@ -6,7 +6,9 @@
 mod about;
 mod auth;
 mod cache;
+pub mod impact;
 mod init;
+mod publish;
 pub mod report;
 mod repos;
 mod run;
@@ -49,8 +51,8 @@ pub async fn dispatch(cli: Cli, out: &Out) -> Result<Code> {
         Command::Report(args) => report::run(&cli.global, &args, out),
         Command::Suggest(args) => suggest::run(&cli.global, &args, out).await,
         Command::Serve => run::serve(&cli.global, out).await,
-        Command::Impact(_) => Err(not_yet("`impact`", "M8 (CI and PRs)")),
-        Command::Publish(_) => Err(not_yet("`publish`", "M8 (CI and PRs)")),
+        Command::Impact(args) => impact::run(&cli.global, &args, out).await,
+        Command::Publish(args) => publish::run(&cli.global, &args, out).await,
         Command::Auth(AuthCommand::Login {
             provider,
             host,

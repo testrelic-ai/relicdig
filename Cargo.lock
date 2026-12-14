@@ -2110,8 +2110,16 @@ dependencies = [
 name = "rd-publish"
 version = "0.3.0"
 dependencies = [
+ "insta",
  "rd-git",
+ "rd-model",
+ "rd-report",
+ "rd-scan",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thiserror",
+ "url",
 ]
 
 [[package]]
@@ -2247,6 +2255,7 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "clap_complete",
+ "futures-util",
  "hex",
  "predicates",
  "rd-collect",
@@ -2273,6 +2282,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "which",
+ "wiremock",
 ]
 
 [[package]]

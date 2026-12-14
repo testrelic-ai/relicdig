@@ -64,3 +64,4 @@ rd-suggest = { workspace = true, features = ["mock"] }
 predicates.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+wiremock.workspace = true
