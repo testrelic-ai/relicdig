@@ -30,6 +30,7 @@ anyhow.workspace = true
 async-trait.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
+futures-util.workspace = true
 hex.workspace = true
 regex.workspace = true
 rd-collect.workspace = true

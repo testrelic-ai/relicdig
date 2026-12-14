@@ -135,6 +135,8 @@ async fn wait_upstream(
 
 pub struct Stack {
     pub worker: u32,
+    /// The gateway's per-run secret, part of every private endpoint path.
+    pub nonce: String,
     pub gateway: Gateway,
     pub backends: Vec<BackendInstance>,
     pub dev_server: Option<DevServer>,
@@ -160,6 +162,7 @@ fn collect_error_code(e: &CollectError) -> Code {
 }
 
 impl Stack {
+    #[allow(clippy::too_many_arguments)]
     pub async fn start(
         project: &Project,
         worker: u32,
@@ -168,6 +171,7 @@ impl Stack {
         nonce: &str,
         dotnet: &[DotnetApp],
         originals: &Arc<Originals>,
+        fixture: Option<tokio::sync::mpsc::Sender<rd_gateway::FixtureRequest>>,
     ) -> Result<Stack> {
         let cfg = &project.cfg;
 
@@ -328,6 +332,7 @@ impl Stack {
             });
         }
         gcfg.backends = routes;
+        gcfg.fixture = fixture;
         let gateway = Gateway::start(gcfg).await.map_err(|e| {
             let code = match e {
                 rd_gateway::GatewayError::Upstream(_) => Code::Usage,
@@ -337,6 +342,7 @@ impl Stack {
         })?;
         Ok(Stack {
             worker,
+            nonce: nonce.to_string(),
             gateway,
             backends,
             dev_server,

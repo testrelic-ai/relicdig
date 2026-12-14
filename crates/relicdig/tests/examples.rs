@@ -610,3 +610,133 @@ fn shop_vite_hot_reloads_through_the_gateway() {
     );
     assert_eq!(session["backend_blocks"], 4, "{session}");
 }
+
+// ---- M7: parallel stacks, fixture mode, repeats ----------------------------
+
+/// The golden file as committed (never blessed from here).
+fn assert_golden(name: &str, actual: &Value, how: &str) {
+    let path = root().join("tests/golden").join(format!("{name}.json"));
+    let want: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(
+        &want == actual,
+        "{how}: {name} differs from tests/golden/{name}.json; actual:\n{}",
+        serde_json::to_string_pretty(actual).unwrap()
+    );
+}
+
+/// Runs `example` with `extra` and checks it against its golden file, with
+/// every test having run on `want_workers` distinct stacks at most.
+fn same_as_golden(example: &str, golden: &str, extra: &[&str], how: &str) -> Value {
+    let tmp = tempfile::tempdir().unwrap();
+    let (code, results) = run(example, extra, &[], tmp.path());
+    assert_eq!(code, 1, "{how}: one test fails on purpose");
+    assert_golden(golden, &normalise(&results), how);
+    results
+}
+
+#[test]
+fn shop_node_four_workers_match_one() {
+    if !enabled() {
+        eprintln!("skipped: set RELICDIG_E2E=1");
+        return;
+    }
+    let results = same_as_golden("shop-node", "shop-node", &["--workers", "4"], "--workers 4");
+    assert_eq!(results["run"]["workers"], 4);
+    let workers: std::collections::BTreeSet<u64> = results["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["worker"].as_u64().unwrap())
+        .collect();
+    assert!(
+        workers.len() > 1,
+        "tests ran on several stacks: {workers:?}"
+    );
+}
+
+#[test]
+fn shop_vite_four_workers_match_one() {
+    if !enabled() {
+        eprintln!("skipped: set RELICDIG_E2E=1");
+        return;
+    }
+    same_as_golden("shop-vite", "shop-vite", &["--workers", "4"], "--workers 4");
+}
+
+#[test]
+fn shop_node_fixture_mode_matches_spawn_mode() {
+    if !enabled() {
+        eprintln!("skipped: set RELICDIG_E2E=1");
+        return;
+    }
+    let results = same_as_golden(
+        "shop-node",
+        "shop-node",
+        &["-c", "relicdig.fixture.yaml"],
+        "fixture mode",
+    );
+    assert_eq!(results["run"]["mode"], "fixture");
+    let overhead = results["run"]["telemetry"]["overhead_ms"].as_u64().unwrap();
+    // The spec's budget: at most 150 ms per test on top of the test and its settle time.
+    assert!(
+        overhead <= 150,
+        "fixture mode overhead {overhead} ms per test"
+    );
+    // Two stacks, one Playwright process each.
+    same_as_golden(
+        "shop-node",
+        "shop-node",
+        &["-c", "relicdig.fixture.yaml", "--workers", "2"],
+        "fixture mode, 2 workers",
+    );
+}
+
+#[test]
+fn shop_node_repeats_agree() {
+    if !enabled() {
+        eprintln!("skipped: set RELICDIG_E2E=1");
+        return;
+    }
+    let results = same_as_golden(
+        "shop-node",
+        "shop-node",
+        &["--repeat", "2", "--workers", "2"],
+        "--repeat 2",
+    );
+    for t in results["tests"].as_array().unwrap() {
+        assert_eq!(t["repeats"], 2, "{t}");
+        assert_eq!(t["repeat_statuses"].as_array().unwrap().len(), 2);
+        assert!(
+            t.get("nondeterministic").is_none(),
+            "shop-node is deterministic: {t}"
+        );
+    }
+}
+
+#[test]
+fn shop_python_four_workers_match_one() {
+    if !python_enabled() {
+        eprintln!("skipped: set RELICDIG_E2E_PYTHON=1");
+        return;
+    }
+    same_as_golden(
+        "shop-python",
+        "shop-python",
+        &["--workers", "4"],
+        "--workers 4",
+    );
+}
+
+#[test]
+fn shop_dotnet_four_workers_match_one() {
+    if !dotnet_enabled() {
+        eprintln!("skipped: set RELICDIG_E2E_DOTNET=1");
+        return;
+    }
+    same_as_golden(
+        "shop-dotnet",
+        "shop-dotnet",
+        &["--workers", "4"],
+        "--workers 4",
+    );
+}
