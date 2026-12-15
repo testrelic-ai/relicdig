@@ -946,6 +946,72 @@ async fn linked_backend_requests_are_in_flight_and_recorded() {
     );
 }
 
+#[tokio::test]
+async fn next_internal_requests_are_in_flight_but_not_recorded() {
+    // The dev overlay POSTs `/__nextjs_original-stack-frames` when it shows an
+    // error; it answers once the test has seen it in flight.
+    let release = Arc::new(tokio::sync::Notify::new());
+    let gate = release.clone();
+    let upstream = Router::new().fallback(any(move |req: axum::extract::Request| {
+        let gate = gate.clone();
+        async move {
+            if req.uri().path() == "/__nextjs_original-stack-frames" {
+                gate.notified().await;
+            }
+            "x"
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, upstream).await.unwrap();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = GatewayConfig::new("n".into());
+    cfg.proxy = Some(ProxyConfig {
+        upstream: format!("http://{addr}"),
+        source_dir: dir.path().to_path_buf(),
+        root: dir.path().to_path_buf(),
+        linked_backend: Some("next".into()),
+        ..Default::default()
+    });
+    let gw = Arc::new(Gateway::start(cfg).await.unwrap());
+    gw.open_window("t_overlay");
+    let frames = {
+        let gw = gw.clone();
+        tokio::spawn(async move {
+            request(
+                &gw,
+                "POST",
+                "/__nextjs_original-stack-frames",
+                Bytes::from_static(b"{}"),
+            )
+            .await
+        })
+    };
+    let waited = std::time::Instant::now();
+    while gw.activity().inflight == 0 && waited.elapsed() < std::time::Duration::from_secs(60) {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(gw.activity().inflight, 1, "in flight for the settle window");
+    release.notify_one();
+    assert_eq!(frames.await.unwrap().0, 200);
+    for path in ["/_next/static/chunks/x.js", "/shop/_next/data/a.json"] {
+        let (status, _) = request(&gw, "POST", path, Bytes::new()).await;
+        assert_eq!(status, 200);
+    }
+    // A server action posts to the page: that one is the test's.
+    request(&gw, "POST", "/", Bytes::from_static(b"[]")).await;
+    assert_eq!(gw.activity().inflight, 0);
+    let w = gw.close_window();
+    let seen: Vec<(&str, &str)> = w
+        .requests
+        .iter()
+        .map(|r| (r.method.as_str(), r.path.as_str()))
+        .collect();
+    assert_eq!(seen, vec![("POST", "/")]);
+}
+
 // ---- real bundler output (testdata from Next.js 16.5.1 and webpack 5.113 probes) ----
 
 const NEXT_CART: &str = include_str!("../../rd-scan/testdata/generated/next-Cart.tsx");

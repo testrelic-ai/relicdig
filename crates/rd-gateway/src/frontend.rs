@@ -122,14 +122,19 @@ fn set_host(headers: &mut HeaderMap, up: &Upstream) {
     }
 }
 
-/// Next.js refuses its dev resources (`/_next/…`, `/__nextjs…` and the HMR
-/// socket) to an Origin that is not localhost or in `allowedDevOrigins`, and
-/// the page then never hydrates; the gateway is `127.0.0.1`. Those requests
-/// get `Origin: <scheme>://localhost:<upstream port>`; the paths are matched
-/// as Next matches them (anywhere in the path, for a `basePath`). Other
-/// requests keep their Origin: server actions compare it with the Host.
+/// A Next.js dev resource (`/_next/…`, `/__nextjs…`, the HMR socket),
+/// matched as Next.js matches them: anywhere in the path, for a `basePath`.
+fn next_internal(path: &str) -> bool {
+    path.contains("/_next") || path.contains("/__nextjs")
+}
+
+/// Next.js refuses its dev resources to an Origin that is not localhost or
+/// in `allowedDevOrigins`, and the page then never hydrates; the gateway is
+/// `127.0.0.1`. Those requests get `Origin: <scheme>://localhost:<upstream
+/// port>`. Other requests keep their Origin: server actions compare it with
+/// the Host.
 fn rewrite_dev_origin(headers: &mut HeaderMap, path: &str, up: &Upstream) {
-    if !(path.contains("/_next") || path.contains("/__nextjs")) {
+    if !next_internal(path) {
         return;
     }
     let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
@@ -158,6 +163,11 @@ fn linked_request<'a>(
     headers: &mut HeaderMap,
 ) -> Option<InflightGuard<'a>> {
     let name = cfg.linked_backend.as_deref()?;
+    // Next.js's own requests (chunks, the dev overlay's stack frames) are not
+    // the test's: in flight for the settle window, but not recorded.
+    if next_internal(path) {
+        return Some(InflightGuard::begin(inner, None));
+    }
     let routed = inner
         .cfg
         .backends
