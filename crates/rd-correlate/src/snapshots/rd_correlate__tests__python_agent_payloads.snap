@@ -1,0 +1,107 @@
+---
+source: crates/rd-correlate/src/tests.rs
+expression: out
+---
+decorated(1): [decorated(), if (x)]
+  + 11 def decorated(x):
+  + 12     """Docstring."""
+  + 13     if x:
+  + 14         y = 1
+  + 15     else:
+  - 16         y = 2
+  + 17     try:
+  + 18         z = y + 1
+  - 19     except ValueError:
+  - 20         z = 0
+  + 21     finally:
+  + 22         pass
+  + 23     return {
+  + 24         "a": z,
+  + 25         "b": 2,
+    26     }
+decorated(0): [decorated(), else of if (x)]
+  + 11 def decorated(x):
+  + 12     """Docstring."""
+  + 13     if x:
+  - 14         y = 1
+  + 15     else:
+  + 16         y = 2
+  + 17     try:
+  + 18         z = y + 1
+  - 19     except ValueError:
+  - 20         z = 0
+  + 21     finally:
+  + 22         pass
+  + 23     return {
+  + 24         "a": z,
+  + 25         "b": 2,
+    26     }
+outer(): [outer()]
+  + 29 def outer():
+  - 30     def inner():
+  - 31         return 1
+  + 32     return inner
+outer()(): [outer(), inner()]
+  + 29 def outer():
+  + 30     def inner():
+  + 31         return 1
+  + 32     return inner
+one(): [one()]
+  + 35 def one(): return 1
+grade(95): [grade(), if (n > 90)]
+  + 38 def grade(n):
+  + 39     if n > 90:
+  + 40         return "A"
+  - 41     elif n > 50:
+  - 42         return "B"
+  - 43     else:
+  - 44         return "C"
+grade(70): [grade(), elif (n > 50)]
+  + 38 def grade(n):
+  + 39     if n > 90:
+  - 40         return "A"
+  + 41     elif n > 50:
+  + 42         return "B"
+  + 43     else:
+  - 44         return "C"
+grade(10): [grade(), else of if (n > 90)]
+  + 38 def grade(n):
+  + 39     if n > 90:
+  - 40         return "A"
+  + 41     elif n > 50:
+  - 42         return "B"
+  + 43     else:
+  + 44         return "C"
+early(True): [early(), if (flag)]
+  + 47 def early(flag):
+  + 48     if flag:
+  + 49         return None
+  - 50     message = (
+  - 51         "not "
+  - 52         "early"
+    53     )
+  - 54     return message
+early(False): [early()]
+  + 47 def early(flag):
+  + 48     if flag:
+  - 49         return None
+  + 50     message = (
+  + 51         "not "
+  + 52         "early"
+    53     )
+  + 54     return message
+uses_lambda([3, 1, 2]): [uses_lambda(), key()]
+  + 57 def uses_lambda(items):
+  + 58     return sorted(items,
+  + 59                   key=lambda i: -i)
+uses_lambda([]): [uses_lambda(), key()]
+  + 57 def uses_lambda(items):
+  + 58     return sorted(items,
+  + 59                   key=lambda i: -i)
+coro(): [coro()]
+  + 62 async def coro():
+  + 63     return 1
+K().method(): [K.method()]
+  + 69     def method(self):
+  + 70         return self.attr
+nothing: []

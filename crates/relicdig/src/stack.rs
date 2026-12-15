@@ -6,17 +6,20 @@
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use rd_collect::proc::{Proc, Program};
 use rd_collect::{
-    CollectError, Collector, DotnetApp, DotnetCollector, Launch, NodeCollector, RawBackendCoverage,
-    StackCtx,
+    CollectError, Collector, DotnetApp, DotnetCollector, Launch, NodeCollector, PythonCollector,
+    RawBackendCoverage, StackCtx,
 };
 use rd_config::{FrontendMode, Runtime};
-use rd_gateway::{BackendRoute, Gateway, GatewayConfig, ServeConfig};
+use rd_gateway::{BackendRoute, Gateway, GatewayConfig, Originals, ProxyConfig, ServeConfig};
 
-use crate::exit::{Code, fail, not_yet};
+use crate::docker::{DockerRun, DockerStack};
+use crate::exit::{Code, fail};
 use crate::project::Project;
 
 pub struct BackendInstance {
@@ -27,48 +30,135 @@ pub struct BackendInstance {
     pub crashes: u32,
 }
 
+/// Name a crashed frontend dev server is reported under.
+pub const DEV_SERVER: &str = "frontend dev server";
+
+/// The frontend dev server in proxy mode, when RelicDig starts it.
+pub struct DevServer {
+    command: String,
+    cwd: PathBuf,
+    env: Vec<(String, String)>,
+    upstream: String,
+    ready: String,
+    timeout: Duration,
+    pub log_path: PathBuf,
+    proc: Option<Proc>,
+    pub crashes: u32,
+}
+
+impl DevServer {
+    fn spawn(&mut self) -> Result<()> {
+        let p = Proc::spawn(
+            Program::Shell(&self.command),
+            &self.cwd,
+            &self.env,
+            &self.log_path,
+        )
+        .map_err(|e| {
+            fail(
+                Code::Environment,
+                format!("cannot start `{}`: {e}", self.command),
+            )
+        })?;
+        self.proc = Some(p);
+        Ok(())
+    }
+
+    async fn wait_ready(&mut self) -> Result<()> {
+        wait_upstream(
+            &self.upstream,
+            &self.ready,
+            self.timeout,
+            self.proc.as_mut(),
+            &self.log_path,
+        )
+        .await
+    }
+
+    fn alive(&mut self) -> bool {
+        self.proc.as_mut().is_none_or(|p| p.exited().is_none())
+    }
+
+    async fn stop(&mut self) {
+        if let Some(mut p) = self.proc.take() {
+            p.kill().await;
+        }
+    }
+}
+
+/// Poll `GET <upstream><ready>` until it answers 2xx.
+async fn wait_upstream(
+    upstream: &str,
+    ready: &str,
+    timeout: Duration,
+    mut proc: Option<&mut Proc>,
+    log: &Path,
+) -> Result<()> {
+    let started = Instant::now();
+    let mut last = None;
+    loop {
+        if let Some(p) = proc.as_deref_mut() {
+            if let Some(status) = p.exited() {
+                return Err(fail(
+                    Code::Environment,
+                    format!(
+                        "the frontend dev server exited before it was ready (exit {status}); last log lines:\n{}",
+                        rd_collect::log_tail(log, 50)
+                    ),
+                ));
+            }
+        }
+        match rd_gateway::upstream_status(upstream, ready).await {
+            Some(s) if (200..300).contains(&s) => return Ok(()),
+            s => last = s.or(last),
+        }
+        if started.elapsed() > timeout {
+            let seen = match last {
+                Some(s) => format!("it answered {s}"),
+                None => "nothing answered".into(),
+            };
+            let tail = if proc.is_some() {
+                format!("; last log lines:\n{}", rd_collect::log_tail(log, 50))
+            } else {
+                " (no `frontend.proxy.start`, so it must already be running)".into()
+            };
+            return Err(fail(
+                Code::Environment,
+                format!(
+                    "the frontend dev server at {upstream} did not answer {ready} with a 2xx within {}s ({seen}){tail}",
+                    timeout.as_secs()
+                ),
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
 pub struct Stack {
     pub worker: u32,
+    /// The gateway's per-run secret, part of every private endpoint path.
+    pub nonce: String,
     pub gateway: Gateway,
     pub backends: Vec<BackendInstance>,
+    pub dev_server: Option<DevServer>,
+    /// This worker's Compose project, when services run in Docker.
+    pub docker: Option<DockerStack>,
 }
 
 /// Refuse features that later milestones deliver, before anything starts.
 pub fn check_supported(project: &Project) -> Result<()> {
-    let cfg = &project.cfg;
-    if cfg.docker.is_some()
-        || cfg.backends.iter().any(|b| b.docker.is_some())
-        || cfg.frontend.as_ref().is_some_and(|f| f.docker.is_some())
-    {
-        return Err(not_yet("Docker Compose stacks", "M7 (scale)"));
-    }
-    if let Some(f) = &cfg.frontend {
-        if f.mode == FrontendMode::Proxy {
-            return Err(not_yet(
-                "frontend proxy mode (dev servers)",
-                "M4 (real frontends)",
-            ));
-        }
-    }
-    for b in &cfg.backends {
-        if b.runtime == Runtime::Python {
-            return Err(not_yet(
-                &format!("Python backend `{}`", b.name),
-                "M5 (Python and TypeScript backends)",
-            ));
-        }
-    }
-    Ok(())
+    crate::docker::check_supported(project)
 }
 
 fn collect_error_code(e: &CollectError) -> Code {
     match e {
-        CollectError::ToolMissing(_) => Code::Environment,
+        CollectError::ToolMissing(_) | CollectError::Requirement(_) => Code::Environment,
         _ => Code::Environment,
     }
 }
 
 impl Stack {
+    #[allow(clippy::too_many_arguments)]
     pub async fn start(
         project: &Project,
         worker: u32,
@@ -76,21 +166,115 @@ impl Stack {
         agents_dir: &Path,
         nonce: &str,
         dotnet: &[DotnetApp],
+        originals: &Arc<Originals>,
+        fixture: Option<tokio::sync::mpsc::Sender<rd_gateway::FixtureRequest>>,
+        docker_run: Option<&DockerRun>,
     ) -> Result<Stack> {
         let cfg = &project.cfg;
+
+        // Docker: this worker's Compose project; its collectors attach below.
+        let mut docker = match docker_run {
+            Some(run) => Some(DockerStack::up(run, worker, logs).await?),
+            None => None,
+        };
+
+        // Proxy mode: start the dev server first, so it warms up while the
+        // backends start.
+        let mut dev_server = None;
+        let mut proxy = None;
+        if let Some(d) = docker.as_ref() {
+            proxy = d.frontend_proxy(project, originals)?;
+        }
+        if let Some(f) = cfg
+            .frontend
+            .as_ref()
+            .filter(|f| f.mode == FrontendMode::Proxy && f.docker.is_none())
+        {
+            let p = f
+                .proxy
+                .as_ref()
+                .ok_or_else(|| fail(Code::Usage, "proxy mode needs `frontend.proxy.upstream`"))?;
+            let raw_upstream = p
+                .upstream
+                .as_deref()
+                .ok_or_else(|| fail(Code::Usage, "proxy mode needs `frontend.proxy.upstream`"))?;
+            let needs_port = raw_upstream.contains("${PORT}")
+                || p.start.as_deref().is_some_and(|s| s.contains("${PORT}"));
+            let port = if needs_port {
+                Some(rd_collect::free_port().context("no free port for the dev server")?)
+            } else {
+                None
+            };
+            let upstream = rd_config::fill_runtime(raw_upstream, port, worker);
+            let source_dir = project.source_dir(&f.source)?.to_path_buf();
+            if let Some(cmd) = &p.start {
+                let mut env = vec![
+                    ("RD_WORKER".to_string(), worker.to_string()),
+                    // Dev servers that open a browser by default (Create React App) must not.
+                    ("BROWSER".to_string(), "none".to_string()),
+                ];
+                if let Some(port) = port {
+                    env.push(("PORT".to_string(), port.to_string()));
+                }
+                let mut dev = DevServer {
+                    command: rd_config::fill_runtime(cmd, port, worker),
+                    cwd: source_dir.clone(),
+                    env,
+                    upstream: upstream.clone(),
+                    ready: p.ready.clone(),
+                    timeout: Duration::from_secs(p.ready_timeout_s),
+                    log_path: logs.join(format!("frontend-w{worker}.log")),
+                    proc: None,
+                    crashes: 0,
+                };
+                dev.spawn()?;
+                dev_server = Some(dev);
+            }
+            proxy = Some((
+                ProxyConfig {
+                    upstream,
+                    source: f.source.clone(),
+                    root: rd_config::normalize(&source_dir.join(&f.root)),
+                    source_dir,
+                    sourcemaps: f.sourcemaps,
+                    keep_devtools_maps: f.keep_devtools_maps,
+                    originals: originals.clone(),
+                },
+                p.ready.clone(),
+                Duration::from_secs(p.ready_timeout_s),
+            ));
+        }
+
         let mut backends = Vec::new();
         let mut routes = Vec::new();
         for b in &cfg.backends {
-            let port = match b.port {
-                Some(p) => p,
-                None => rd_collect::free_port().context("no free port for the backend")?,
+            // In Docker the gateway talks to a relay in front of the published port.
+            let mut in_docker = docker.as_ref().and_then(|d| d.collector(b));
+            let port = match (&in_docker, b.port) {
+                (Some((_, relay)), _) => *relay,
+                (None, Some(p)) => p,
+                (None, None) => rd_collect::free_port().context("no free port for the backend")?,
             };
             let source_dir = project.source_dir(&b.source)?.to_path_buf();
-            let mut collector: Box<dyn Collector> = if b.runtime == Runtime::Dotnet {
+            let mut collector: Box<dyn Collector> = if let Some((c, _)) = in_docker.take() {
+                c
+            } else if b.runtime == Runtime::Dotnet {
                 let app = dotnet.iter().find(|a| a.name == b.name).ok_or_else(|| {
                     fail(Code::Usage, format!("backend `{}` was not built", b.name))
                 })?;
                 Box::new(DotnetCollector::new(app.clone()))
+            } else if b.runtime == Runtime::Python {
+                let cmd = b.start.as_deref().ok_or_else(|| {
+                    fail(
+                        Code::Usage,
+                        format!("Python backend `{}` has no start command", b.name),
+                    )
+                })?;
+                Box::new(PythonCollector::new(rd_config::fill_runtime(
+                    cmd,
+                    Some(port),
+                    worker,
+                )))
             } else {
                 let launch = match (&b.entry, &b.start) {
                     (Some(entry), _) => {
@@ -141,8 +325,19 @@ impl Stack {
             });
         }
 
+        if let Some(d) = docker.as_mut() {
+            d.finish().await?;
+        }
+
         let mut gcfg = GatewayConfig::new(nonce.to_string());
-        if let Some(f) = &cfg.frontend {
+        gcfg.host = project.gateway_host;
+        if let Some((p, ready, timeout)) = proxy {
+            match dev_server.as_mut() {
+                Some(dev) => dev.wait_ready().await?,
+                None => wait_upstream(&p.upstream, &ready, timeout, None, Path::new("")).await?,
+            }
+            gcfg.proxy = Some(p);
+        } else if let Some(f) = &cfg.frontend {
             let source_dir: PathBuf = project.source_dir(&f.source)?.to_path_buf();
             gcfg.serve = Some(ServeConfig {
                 dir: rd_config::normalize(&source_dir.join(&f.serve_dir)),
@@ -153,14 +348,70 @@ impl Stack {
             });
         }
         gcfg.backends = routes;
-        let gateway = Gateway::start(gcfg)
-            .await
-            .map_err(|e| fail(Code::Environment, e.to_string()))?;
+        gcfg.fixture = fixture;
+        let gateway = Gateway::start(gcfg).await.map_err(|e| {
+            let code = match e {
+                rd_gateway::GatewayError::Upstream(_) => Code::Usage,
+                _ => Code::Environment,
+            };
+            fail(code, e.to_string())
+        })?;
         Ok(Stack {
             worker,
+            nonce: nonce.to_string(),
             gateway,
             backends,
+            dev_server,
+            docker,
         })
+    }
+
+    /// The log of a backend or of the dev server, by the name `crashed` gives.
+    pub fn log_of(&self, name: &str) -> PathBuf {
+        if let Some(log) = self
+            .docker
+            .as_ref()
+            .filter(|_| name == DEV_SERVER)
+            .and_then(DockerStack::frontend_log)
+        {
+            return log;
+        }
+        if name == DEV_SERVER {
+            return self
+                .dev_server
+                .as_ref()
+                .map(|d| d.log_path.clone())
+                .unwrap_or_default();
+        }
+        self.backends
+            .iter()
+            .find(|b| b.name == name)
+            .map(|b| b.ctx.log_path.clone())
+            .unwrap_or_default()
+    }
+
+    /// Count a crash; returns how many this process has had.
+    pub fn note_crash(&mut self, name: &str) -> u32 {
+        if let Some(d) = self
+            .docker
+            .as_mut()
+            .filter(|d| name == DEV_SERVER && d.has_frontend())
+        {
+            return d.note_frontend_crash();
+        }
+        if name == DEV_SERVER {
+            return self.dev_server.as_mut().map_or(0, |d| {
+                d.crashes += 1;
+                d.crashes
+            });
+        }
+        self.backends
+            .iter_mut()
+            .find(|b| b.name == name)
+            .map_or(0, |b| {
+                b.crashes += 1;
+                b.crashes
+            })
     }
 
     /// Zero every backend's counters.
@@ -187,7 +438,7 @@ impl Stack {
         Ok(out)
     }
 
-    /// Names of backends whose process died.
+    /// Names of backends (and the dev server) whose process died.
     pub fn crashed(&mut self) -> Vec<String> {
         let mut out = Vec::new();
         for b in &mut self.backends {
@@ -195,11 +446,34 @@ impl Stack {
                 out.push(b.name.clone());
             }
         }
+        if let Some(d) = self.dev_server.as_mut() {
+            if !d.alive() {
+                out.push(DEV_SERVER.to_string());
+            }
+        }
+        if self.docker.as_ref().is_some_and(|d| !d.frontend_alive()) {
+            out.push(DEV_SERVER.to_string());
+        }
         out
     }
 
-    /// Restart one backend on the same port.
-    pub async fn restart(&mut self, name: &str) -> std::result::Result<(), CollectError> {
+    /// Restart one backend (or the dev server) on the same port.
+    pub async fn restart(&mut self, name: &str) -> anyhow::Result<()> {
+        if let Some(d) = self
+            .docker
+            .as_mut()
+            .filter(|d| name == DEV_SERVER && d.has_frontend())
+        {
+            return d.restart_frontend().await;
+        }
+        if name == DEV_SERVER {
+            if let Some(d) = self.dev_server.as_mut() {
+                d.stop().await;
+                d.spawn()?;
+                d.wait_ready().await?;
+            }
+            return Ok(());
+        }
         if let Some(b) = self.backends.iter_mut().find(|b| b.name == name) {
             let _ = b.collector.stop().await;
             b.collector.start(&b.ctx).await?;
@@ -210,6 +484,12 @@ impl Stack {
     pub async fn stop(mut self) {
         for b in &mut self.backends {
             let _ = b.collector.stop().await;
+        }
+        if let Some(d) = self.dev_server.as_mut() {
+            d.stop().await;
+        }
+        if let Some(d) = self.docker.take() {
+            d.stop().await;
         }
         self.gateway.shutdown().await;
     }

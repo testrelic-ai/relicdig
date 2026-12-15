@@ -14,7 +14,23 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
+base64.workspace = true
+keyring.workspace = true
+reqwest = { workspace = true, features = ["form", "query"] }
+rustls.workspace = true
 secrecy.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
 url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+wiremock.workspace = true

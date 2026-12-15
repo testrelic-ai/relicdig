@@ -80,13 +80,18 @@ pub fn write_all(
                     out.warn(&p);
                 }
                 let suggested = store.read_suggestions();
+                // Written by `relicdig impact` for the report's Impact view.
+                let impact: Option<serde_json::Value> =
+                    std::fs::read(store.dir.join("impact.json"))
+                        .ok()
+                        .and_then(|b| serde_json::from_slice(&b).ok());
                 write_report(
                     &dir,
                     &HtmlInput {
                         results,
                         sources: src,
                         redacted: redact_source,
-                        impact: None,
+                        impact,
                         suggestions: suggested.as_ref().map(|(s, _)| s),
                         prompt: suggested.as_ref().and_then(|(_, p)| p.as_deref()),
                         ai: ai.map(|a| AiHint {

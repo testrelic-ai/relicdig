@@ -1,0 +1,610 @@
+{
+  "files": [
+    {
+      "id": "f_63b503f77321",
+      "tier": "frontend",
+      "path": "frontend/src/app.js",
+      "blocks": 10,
+      "code_lines": [
+        11,
+        12,
+        13,
+        16,
+        17,
+        18,
+        19,
+        20,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        32,
+        33,
+        34,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        44,
+        45,
+        46,
+        47,
+        48,
+        50,
+        51,
+        53,
+        54,
+        55,
+        57,
+        58
+      ]
+    },
+    {
+      "id": "f_9406214ab8c5",
+      "tier": "backend",
+      "path": "app/__init__.py",
+      "blocks": 0,
+      "code_lines": null
+    },
+    {
+      "id": "f_ca0afe3b2c48",
+      "tier": "backend",
+      "path": "app/checkout.py",
+      "blocks": 8,
+      "code_lines": [
+        13,
+        14,
+        15,
+        18,
+        19,
+        20,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        32,
+        33,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43
+      ]
+    },
+    {
+      "id": "f_6d9a29dd113e",
+      "tier": "backend",
+      "path": "app/coupons.py",
+      "blocks": 4,
+      "code_lines": [
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22
+      ]
+    },
+    {
+      "id": "f_7992982a4117",
+      "tier": "backend",
+      "path": "app/main.py",
+      "blocks": 4,
+      "code_lines": [
+        32,
+        33,
+        38,
+        39,
+        40,
+        44,
+        45,
+        46,
+        50,
+        51,
+        52
+      ]
+    }
+  ],
+  "tests": [
+    {
+      "title": "checkout › declined card shows error",
+      "id": "t_49f406a3cd73",
+      "status": "failed",
+      "frontend_blocks": 3,
+      "backend_blocks": 4,
+      "requests": [
+        "POST /api/checkout 402"
+      ],
+      "files": {
+        "app/checkout.py": {
+          "blocks": [
+            "charge_card()",
+            "checkout()",
+            "if (not charge[\"ok\"])"
+          ],
+          "lines_hit": [
+            13,
+            14,
+            15,
+            23,
+            24,
+            26,
+            27,
+            28
+          ],
+          "lines_miss": [
+            18,
+            19,
+            20,
+            25,
+            29,
+            30,
+            32,
+            33,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43
+          ]
+        },
+        "app/main.py": {
+          "blocks": [
+            "pay()"
+          ],
+          "lines_hit": [
+            44,
+            45,
+            46
+          ],
+          "lines_miss": [
+            32,
+            33,
+            38,
+            39,
+            40,
+            50,
+            51,
+            52
+          ]
+        },
+        "frontend/src/app.js": {
+          "blocks": [
+            "render()",
+            "payForm.addEventListener 'submit' callback",
+            "if (!res.ok)"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            37,
+            38,
+            39,
+            40,
+            44,
+            45,
+            46,
+            47,
+            48,
+            50,
+            51,
+            53,
+            54,
+            57
+          ],
+          "lines_miss": [
+            16,
+            17,
+            18,
+            19,
+            20,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            32,
+            33,
+            34,
+            41,
+            42,
+            55,
+            58
+          ]
+        }
+      }
+    },
+    {
+      "title": "checkout › empty card number blocked",
+      "id": "t_1f6a8043337b",
+      "status": "passed",
+      "frontend_blocks": 3,
+      "backend_blocks": 0,
+      "requests": [],
+      "files": {
+        "frontend/src/app.js": {
+          "blocks": [
+            "render()",
+            "payForm.addEventListener 'submit' callback",
+            "if (!number)"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            44,
+            45,
+            46,
+            47,
+            48,
+            50,
+            51,
+            54,
+            57
+          ],
+          "lines_miss": [
+            16,
+            17,
+            18,
+            19,
+            20,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            32,
+            33,
+            34,
+            53,
+            55,
+            58
+          ]
+        }
+      }
+    },
+    {
+      "title": "checkout › guest pays with card",
+      "id": "t_d508438eea8f",
+      "status": "passed",
+      "frontend_blocks": 3,
+      "backend_blocks": 4,
+      "requests": [
+        "POST /api/checkout 201"
+      ],
+      "files": {
+        "app/checkout.py": {
+          "blocks": [
+            "charge_card()",
+            "send_receipt()",
+            "checkout()"
+          ],
+          "lines_hit": [
+            13,
+            14,
+            15,
+            18,
+            19,
+            20,
+            23,
+            24,
+            26,
+            27,
+            29,
+            30,
+            32,
+            33
+          ],
+          "lines_miss": [
+            25,
+            28,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43
+          ]
+        },
+        "app/main.py": {
+          "blocks": [
+            "pay()"
+          ],
+          "lines_hit": [
+            44,
+            45,
+            46
+          ],
+          "lines_miss": [
+            32,
+            33,
+            38,
+            39,
+            40,
+            50,
+            51,
+            52
+          ]
+        },
+        "frontend/src/app.js": {
+          "blocks": [
+            "render()",
+            "payForm.addEventListener 'submit' callback",
+            "else of if (!res.ok)"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            37,
+            38,
+            39,
+            40,
+            44,
+            45,
+            46,
+            47,
+            48,
+            50,
+            51,
+            54,
+            55,
+            57
+          ],
+          "lines_miss": [
+            16,
+            17,
+            18,
+            19,
+            20,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            32,
+            33,
+            34,
+            41,
+            42,
+            53,
+            58
+          ]
+        }
+      }
+    },
+    {
+      "title": "coupon › apply valid coupon",
+      "id": "t_247e8c28dd68",
+      "status": "passed",
+      "frontend_blocks": 4,
+      "backend_blocks": 2,
+      "requests": [
+        "POST /api/coupons/apply 200"
+      ],
+      "files": {
+        "app/coupons.py": {
+          "blocks": [
+            "apply_coupon()"
+          ],
+          "lines_hit": [
+            13,
+            14,
+            15,
+            17,
+            19,
+            21,
+            22
+          ],
+          "lines_miss": [
+            16,
+            18,
+            20
+          ]
+        },
+        "app/main.py": {
+          "blocks": [
+            "apply()"
+          ],
+          "lines_hit": [
+            38,
+            39,
+            40
+          ],
+          "lines_miss": [
+            32,
+            33,
+            44,
+            45,
+            46,
+            50,
+            51,
+            52
+          ]
+        },
+        "frontend/src/app.js": {
+          "blocks": [
+            "render()",
+            "applyCoupon()",
+            "else of if (!res.ok)",
+            "couponForm.addEventListener 'submit' callback"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            16,
+            17,
+            18,
+            19,
+            20,
+            22,
+            23,
+            25,
+            26,
+            27,
+            28,
+            32,
+            33,
+            34
+          ],
+          "lines_miss": [
+            24,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            44,
+            45,
+            46,
+            47,
+            48,
+            50,
+            51,
+            53,
+            54,
+            55,
+            57,
+            58
+          ]
+        }
+      }
+    },
+    {
+      "title": "coupon › reject expired coupon",
+      "id": "t_fe2fb8097feb",
+      "status": "passed",
+      "frontend_blocks": 4,
+      "backend_blocks": 3,
+      "requests": [
+        "POST /api/coupons/apply 400"
+      ],
+      "files": {
+        "app/coupons.py": {
+          "blocks": [
+            "apply_coupon()",
+            "if (date.fromisoformat(coupon[\"expires\"…)"
+          ],
+          "lines_hit": [
+            13,
+            14,
+            15,
+            17,
+            18
+          ],
+          "lines_miss": [
+            16,
+            19,
+            20,
+            21,
+            22
+          ]
+        },
+        "app/main.py": {
+          "blocks": [
+            "apply()"
+          ],
+          "lines_hit": [
+            38,
+            39,
+            40
+          ],
+          "lines_miss": [
+            32,
+            33,
+            44,
+            45,
+            46,
+            50,
+            51,
+            52
+          ]
+        },
+        "frontend/src/app.js": {
+          "blocks": [
+            "render()",
+            "applyCoupon()",
+            "if (!res.ok)",
+            "couponForm.addEventListener 'submit' callback"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            16,
+            17,
+            18,
+            19,
+            20,
+            22,
+            23,
+            24,
+            25,
+            32,
+            33,
+            34
+          ],
+          "lines_miss": [
+            26,
+            27,
+            28,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            44,
+            45,
+            46,
+            47,
+            48,
+            50,
+            51,
+            53,
+            54,
+            55,
+            57,
+            58
+          ]
+        }
+      }
+    }
+  ]
+}

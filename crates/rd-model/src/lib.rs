@@ -177,6 +177,17 @@ pub struct Telemetry {
     /// Time from the start of the run until the first test started.
     #[serde(default)]
     pub startup_ms: u64,
+    /// RelicDig's own time per test, averaged: each test's cycle (reset, run,
+    /// settle, read, correlate, write) minus the test's duration and settle time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overhead_ms: Option<u64>,
+    /// Workers that stopped after a second crash in their stack.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub workers_stopped: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Local folder or Git repository.
@@ -288,6 +299,17 @@ pub struct TestResult {
     /// Repeat index when the run used `--repeat` (0-based).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeat: Option<u32>,
+    /// With `--repeat N`: how many times the test ran. Its coverage is then
+    /// the union of all runs, and its status the first failure, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeats: Option<u32>,
+    /// With `--repeat N`: the status of each run, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repeat_statuses: Vec<TestStatus>,
+    /// With `--repeat N`: block IDs hit in some runs of this test but not in
+    /// others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nondeterministic: Vec<String>,
     pub requests: Vec<RequestRecord>,
     /// File ID -> coverage. Files the test executed nothing in are left out.
     pub coverage: BTreeMap<String, FileCoverage>,

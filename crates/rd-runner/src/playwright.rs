@@ -27,6 +27,8 @@ pub struct Playwright {
     pub tmp_dir: PathBuf,
     /// Playwright version from the last `--list` report.
     pub version: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    /// Stacks running tests side by side (see [`Runner::set_workers`]).
+    pub workers: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 
 /// Quote one argument for the platform shell.
@@ -277,7 +279,47 @@ pub fn parse_outcome(report: &Value, test: &TestCase) -> Outcome {
     }
 }
 
+/// Longest command line handed to the shell in one go; `cmd.exe` stops at
+/// 8191 characters.
+pub const MAX_LINE: usize = 7000;
+
 impl Playwright {
+    /// `--output` for one run when several stacks share the suite's folder:
+    /// Playwright empties its output folder when a run starts.
+    fn output_arg(&self) -> String {
+        if self.workers.load(std::sync::atomic::Ordering::Relaxed) > 1 {
+            let dir = self
+                .tmp_dir
+                .join(format!("output-{}", uuid::Uuid::new_v4().simple()));
+            format!(" --output={}", quote(&dir.display().to_string()))
+        } else {
+            String::new()
+        }
+    }
+
+    /// The command line for a batch, or `None` when it would be too long for
+    /// the shell (the caller splits the batch).
+    pub fn batch_line(&self, tests: &[TestCase], repeat_each: u32) -> Option<String> {
+        let project = tests
+            .first()
+            .map(|t| t.project.as_str())
+            .unwrap_or_default();
+        let mut line = self.command.clone();
+        for t in tests {
+            line.push(' ');
+            line.push_str(&quote(&format!("{}:{}", t.file, t.line)));
+        }
+        line.push_str(&format!(
+            " --project={} --reporter=line --retries=0 --workers=1",
+            quote(project)
+        ));
+        if repeat_each > 1 {
+            line.push_str(&format!(" --repeat-each={repeat_each}"));
+        }
+        line.push_str(&self.output_arg());
+        (line.len() <= MAX_LINE || tests.len() == 1).then_some(line)
+    }
+
     /// The Playwright version the last `list` reported, if any.
     pub fn version(&self) -> Option<String> {
         self.version.lock().ok().and_then(|v| v.clone())
@@ -365,10 +407,11 @@ impl Runner for Playwright {
         std::fs::create_dir_all(&self.tmp_dir)?;
         let report = self.report_path("run");
         let line = format!(
-            "{} {} --project={} --reporter=json --retries=0 --workers=1",
+            "{} {} --project={} --reporter=json --retries=0 --workers=1{}",
             self.command,
             quote(&format!("{}:{}", test.file, test.line)),
-            quote(&test.project)
+            quote(&test.project),
+            self.output_arg()
         );
         let env = self.base_env(base_url, &report);
         let started = Instant::now();
@@ -394,6 +437,34 @@ impl Runner for Playwright {
                 )),
             }),
         }
+    }
+
+    async fn run_batch(
+        &self,
+        tests: &[TestCase],
+        base_url: &str,
+        env: &[(String, String)],
+        repeat_each: u32,
+        timeout: Duration,
+        log: &Path,
+    ) -> Result<Option<i32>> {
+        std::fs::create_dir_all(&self.tmp_dir)?;
+        let Some(line) = self.batch_line(tests, repeat_each) else {
+            return Err(RunnerError::Spawn(
+                "the batch's command line is too long; split it".into(),
+            ));
+        };
+        let report = self.report_path("batch");
+        let mut all_env = self.base_env(base_url, &report);
+        all_env.extend(env.iter().cloned());
+        let code = run_shell(&line, &self.cwd, &all_env, timeout, log).await?;
+        let _ = std::fs::remove_file(&report);
+        Ok(code)
+    }
+
+    fn set_workers(&self, workers: u32) {
+        self.workers
+            .store(workers, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

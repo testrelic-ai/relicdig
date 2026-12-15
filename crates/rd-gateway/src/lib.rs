@@ -3,19 +3,23 @@
 
 //! The gateway: the only thing the browser talks to.
 //!
-//! It serves (or, from M4, proxies) the frontend, puts a counter call at the
-//! top of every block in the JavaScript it serves, collects block hits on a
-//! private per-run endpoint, forwards backend routes with a per-test
-//! `traceparent`, records those requests and tracks idleness for the settle
-//! window.
+//! It serves static files (serve mode) or fronts a dev server (proxy mode),
+//! puts a counter call at the top of every block in the JavaScript it serves
+//! (mapped back to the original files through source maps in proxy mode),
+//! collects block hits on a private per-run endpoint, forwards backend routes
+//! with a per-test `traceparent`, records those requests and tracks idleness
+//! for the settle window.
 
+pub mod csp;
+mod frontend;
 pub mod instrument;
 mod proxy;
 mod serve;
+pub mod srcmap;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -28,7 +32,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, post};
 use bytes::Bytes;
 use rd_model::RequestRecord;
-use tokio::sync::oneshot;
+use rd_scan::ScannedFile;
+use tokio::sync::{mpsc, oneshot};
 
 /// Private prefix for gateway endpoints; the nonce follows it.
 pub const PRIVATE_PREFIX: &str = "/__relicdig";
@@ -41,6 +46,8 @@ pub enum GatewayError {
         #[source]
         source: std::io::Error,
     },
+    #[error("frontend.proxy.upstream {0}")]
+    Upstream(String),
 }
 
 /// Static frontend served in serve mode.
@@ -54,6 +61,106 @@ pub struct ServeConfig {
     pub source_dir: PathBuf,
     /// Only JavaScript under this folder (`frontend.root`) gets counters.
     pub root: PathBuf,
+}
+
+/// A dev or preview server fronted in proxy mode.
+#[derive(Debug, Clone)]
+pub struct ProxyConfig {
+    /// `http://host:port` of the dev server.
+    pub upstream: String,
+    /// Source name and folder, for block IDs that match the scanner's.
+    pub source: String,
+    pub source_dir: PathBuf,
+    /// `frontend.root`: only code that maps here gets counters.
+    pub root: PathBuf,
+    /// Map generated JavaScript back through its source map.
+    pub sourcemaps: bool,
+    /// Rewrite the source map instead of dropping it (slower).
+    pub keep_devtools_maps: bool,
+    /// The scanned files under the root.
+    pub originals: Arc<Originals>,
+}
+
+/// One scanned frontend file and its text.
+#[derive(Debug)]
+pub struct Original {
+    pub file: ScannedFile,
+    pub text: String,
+    /// Byte offset where each line starts.
+    pub starts: Vec<usize>,
+}
+
+impl Original {
+    /// The innermost block containing byte `pos`.
+    pub fn innermost(&self, pos: usize) -> Option<&str> {
+        self.file
+            .blocks
+            .iter()
+            .filter(|b| b.start_byte <= pos && pos < b.end_byte)
+            .max_by_key(|b| b.start_byte)
+            .map(|b| b.id.as_str())
+    }
+}
+
+/// The frontend's scanned files, by absolute path.
+#[derive(Debug, Default)]
+pub struct Originals {
+    files: Vec<Original>,
+    by_key: HashMap<String, usize>,
+}
+
+impl Originals {
+    /// From `(absolute path, scanned file, text)`.
+    pub fn new(files: Vec<(PathBuf, ScannedFile, String)>) -> Originals {
+        let mut o = Originals::default();
+        for (path, file, text) in files {
+            o.by_key.insert(frontend::path_key(&path), o.files.len());
+            o.files.push(Original {
+                starts: srcmap::line_starts(&text),
+                file,
+                text,
+            });
+        }
+        o
+    }
+
+    pub fn len(&self) -> usize {
+        self.files.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    pub fn by_path(&self, path: &Path) -> Option<&Original> {
+        self.by_key
+            .get(&frontend::path_key(path))
+            .map(|i| &self.files[*i])
+    }
+
+    /// The one file whose path ends with `suffix` (whole segments), if exactly one does.
+    pub fn by_suffix(&self, suffix: &str) -> Option<&Original> {
+        let mut want = suffix.replace('\\', "/");
+        while let Some(rest) = want.strip_prefix("./").or_else(|| want.strip_prefix('/')) {
+            want = rest.to_string();
+        }
+        if cfg!(windows) {
+            want = want.to_ascii_lowercase();
+        }
+        if want.is_empty() {
+            return None;
+        }
+        let tail = format!("/{want}");
+        let mut found = self
+            .by_key
+            .iter()
+            .filter(|(k, _)| k.ends_with(&tail) || **k == want);
+        let first = found.next()?;
+        if found.next().is_some() {
+            return None;
+        }
+        Some(&self.files[*first.1])
+    }
 }
 
 /// A backend the gateway forwards matching paths to.
@@ -74,7 +181,47 @@ pub struct GatewayConfig {
     /// Random per run; part of every private endpoint path.
     pub nonce: String,
     pub serve: Option<ServeConfig>,
+    pub proxy: Option<ProxyConfig>,
     pub backends: Vec<BackendRoute>,
+    /// Fixture mode: where `test-begin` / `test-end` calls go.
+    pub fixture: Option<mpsc::Sender<FixtureRequest>>,
+}
+
+/// `POST /__relicdig/<nonce>/test-begin` from the `@relicdig/playwright` fixture.
+#[derive(Debug, Clone, serde::Deserialize, PartialEq, Eq)]
+pub struct TestBegin {
+    pub project: String,
+    /// Relative to the project's `testDir`, `/`-separated.
+    pub file: String,
+    /// Describe titles and the test title, joined by ` › `.
+    pub title: String,
+    #[serde(default)]
+    pub line: u32,
+    /// Playwright's repeat index (`--repeat-each`).
+    #[serde(default)]
+    pub repeat: u32,
+}
+
+/// `POST /__relicdig/<nonce>/test-end`.
+#[derive(Debug, Clone, serde::Deserialize, PartialEq, Eq)]
+pub struct TestEnd {
+    /// Playwright's `testInfo.status`: passed, failed, timedOut, skipped, interrupted.
+    pub status: String,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FixtureCall {
+    Begin(TestBegin),
+    End(TestEnd),
+}
+
+/// A fixture call; the fixture waits until `reply` is sent.
+#[derive(Debug)]
+pub struct FixtureRequest {
+    pub call: FixtureCall,
+    pub reply: oneshot::Sender<Result<(), String>>,
 }
 
 impl GatewayConfig {
@@ -84,9 +231,19 @@ impl GatewayConfig {
             port: 0,
             nonce,
             serve: None,
+            proxy: None,
             backends: Vec::new(),
+            fixture: None,
         }
     }
+}
+
+/// Something the gateway could not instrument as asked, for `results.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatewayWarning {
+    pub code: String,
+    pub file: String,
+    pub message: String,
 }
 
 /// What the gateway saw during one test window.
@@ -119,13 +276,19 @@ struct Registry {
     files: Vec<Vec<Option<String>>>,
     /// sha256(path + content) -> (file index, instrumented body)
     cache: HashMap<String, (u32, Bytes)>,
-    /// Paths served without source maps or outside the root, for warnings.
-    warnings: BTreeSet<String>,
+    /// sha256(path + content) of scripts served unchanged (nothing of ours in them).
+    passthrough: HashSet<String>,
+    /// (code, file) -> message, once per file.
+    warnings: BTreeMap<(String, String), String>,
 }
 
 struct Inner {
     cfg: GatewayConfig,
     prelude: String,
+    /// CSP hash of the prelude as injected into HTML.
+    prelude_hash: String,
+    /// Proxy mode's dev server.
+    upstream: Option<frontend::Upstream>,
     window: Mutex<Option<Window>>,
     registry: RwLock<Registry>,
     inflight: AtomicUsize,
@@ -150,6 +313,15 @@ struct Pending {
 }
 
 impl Inner {
+    /// Record a warning, once per (code, file).
+    fn warn(&self, code: &str, file: &str, message: &str) {
+        if let Ok(mut reg) = self.registry.write() {
+            reg.warnings
+                .entry((code.to_string(), file.to_string()))
+                .or_insert_with(|| message.to_string());
+        }
+    }
+
     fn touch(&self) {
         if let Ok(mut t) = self.last_activity.lock() {
             *t = Instant::now();
@@ -214,8 +386,15 @@ impl Gateway {
         let addr = listener
             .local_addr()
             .map_err(|source| GatewayError::Bind { addr, source })?;
+        let upstream = match &cfg.proxy {
+            Some(p) => Some(frontend::parse_upstream(&p.upstream).map_err(GatewayError::Upstream)?),
+            None => None,
+        };
+        let prelude = instrument::prelude(&cfg.nonce);
         let inner = Arc::new(Inner {
-            prelude: instrument::prelude(&cfg.nonce),
+            prelude_hash: csp::script_hash(&prelude),
+            prelude,
+            upstream,
             cfg,
             window: Mutex::new(None),
             registry: RwLock::new(Registry::default()),
@@ -229,6 +408,8 @@ impl Gateway {
         });
         let app = Router::new()
             .route("/__relicdig/{nonce}/hits", post(hits))
+            .route("/__relicdig/{nonce}/test-begin", post(test_begin))
+            .route("/__relicdig/{nonce}/test-end", post(test_end))
             .route("/__relicdig/{nonce}/{*rest}", any(private_unknown))
             .fallback(handle)
             .with_state(inner.clone());
@@ -255,6 +436,10 @@ impl Gateway {
 
     /// Base URL the suite should use.
     pub fn url(&self) -> String {
+        // Listening on every interface: this machine reaches it on loopback.
+        if self.addr.ip().is_unspecified() {
+            return format!("http://127.0.0.1:{}", self.addr.port());
+        }
         format!("http://{}", self.addr)
     }
 
@@ -329,12 +514,21 @@ impl Gateway {
         self.inner.late_requests.load(Ordering::SeqCst)
     }
 
-    /// Files served without counters, with the reason.
-    pub fn warnings(&self) -> Vec<String> {
+    /// Files served without (some) counters, with the reason.
+    pub fn warnings(&self) -> Vec<GatewayWarning> {
         self.inner
             .registry
             .read()
-            .map(|r| r.warnings.iter().cloned().collect())
+            .map(|r| {
+                r.warnings
+                    .iter()
+                    .map(|((code, file), message)| GatewayWarning {
+                        code: code.clone(),
+                        file: file.clone(),
+                        message: message.clone(),
+                    })
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -396,6 +590,52 @@ async fn hits(
     StatusCode::NO_CONTENT.into_response()
 }
 
+async fn test_begin(
+    State(inner): State<Arc<Inner>>,
+    AxPath(nonce): AxPath<String>,
+    body: Result<axum::Json<TestBegin>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    match body {
+        Ok(axum::Json(b)) => fixture_call(&inner, &nonce, FixtureCall::Begin(b)).await,
+        Err(e) => (StatusCode::BAD_REQUEST, format!("bad test-begin body: {e}")).into_response(),
+    }
+}
+
+async fn test_end(
+    State(inner): State<Arc<Inner>>,
+    AxPath(nonce): AxPath<String>,
+    body: Result<axum::Json<TestEnd>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    match body {
+        Ok(axum::Json(e)) => fixture_call(&inner, &nonce, FixtureCall::End(e)).await,
+        Err(e) => (StatusCode::BAD_REQUEST, format!("bad test-end body: {e}")).into_response(),
+    }
+}
+
+/// Hand a fixture call to the run and wait until it has reset or read the
+/// backends; the fixture blocks on this response.
+async fn fixture_call(inner: &Inner, nonce: &str, call: FixtureCall) -> Response {
+    if nonce != inner.cfg.nonce {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Some(tx) = inner.cfg.fixture.as_ref() else {
+        return (
+            StatusCode::CONFLICT,
+            "RelicDig is not running in fixture mode (run.mode: fixture)",
+        )
+            .into_response();
+    };
+    let (reply, wait) = oneshot::channel();
+    if tx.send(FixtureRequest { call, reply }).await.is_err() {
+        return (StatusCode::SERVICE_UNAVAILABLE, "the run has ended").into_response();
+    }
+    match wait.await {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(m)) => (StatusCode::INTERNAL_SERVER_ERROR, m).into_response(),
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "the run has ended").into_response(),
+    }
+}
+
 async fn private_unknown() -> Response {
     StatusCode::NOT_FOUND.into_response()
 }
@@ -415,6 +655,9 @@ async fn handle(State(inner): State<Arc<Inner>>, req: Request<Body>) -> Response
     {
         return proxy::forward(&inner, &backend, req).await;
     }
+    if let Some(p) = &inner.cfg.proxy {
+        return frontend::proxy(&inner, p, req).await;
+    }
     if inner.cfg.serve.is_some() {
         return serve::serve(&inner, req).await;
     }
@@ -423,6 +666,30 @@ async fn handle(State(inner): State<Arc<Inner>>, req: Request<Body>) -> Response
         "RelicDig gateway: no frontend configured",
     )
         .into_response()
+}
+
+/// HTTP status of `GET <upstream><path>`, or `None` when nothing answers.
+pub async fn upstream_status(upstream: &str, path: &str) -> Option<u16> {
+    let up = frontend::parse_upstream(upstream).ok()?;
+    let uri = format!(
+        "http://{}{}",
+        up.authority,
+        if path.starts_with('/') {
+            path.to_string()
+        } else {
+            format!("/{path}")
+        }
+    )
+    .parse::<hyper::Uri>()
+    .ok()?;
+    let req = hyper::Request::get(uri)
+        .body(http_body_util::Full::new(Bytes::new()))
+        .ok()?;
+    let resp = tokio::time::timeout(Duration::from_secs(5), proxy::client().request(req))
+        .await
+        .ok()?
+        .ok()?;
+    Some(resp.status().as_u16())
 }
 
 #[cfg(test)]

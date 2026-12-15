@@ -11,14 +11,14 @@
 
 **Per-test end-to-end coverage: the frontend and backend code each E2E test ran.**
 
-RelicDig is an open-source command-line tool, one self-contained Rust executable, that runs your Playwright end-to-end suite (JavaScript, TypeScript or C#) and records, **for every single test**, which browser code and which server code that test executed, for Node.js and .NET backends. It needs no changes to your app or your tests.
+RelicDig is an open-source command-line tool, one self-contained Rust executable, that runs your Playwright end-to-end suite (JavaScript, TypeScript or C#) and records, **for every single test**, which browser code and which server code that test executed, for Node.js, Python and .NET backends. The frontend can be static files or a dev server such as Vite or webpack (Next.js is not supported yet), and the code can come from local folders or from GitHub, GitLab, Bitbucket or Azure DevOps. It needs no changes to your app or your tests.
 
 [![CI](https://github.com/testrelic-ai/relicdig/actions/workflows/ci.yml/badge.svg)](https://github.com/testrelic-ai/relicdig/actions/workflows/ci.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 [![Written in Rust](https://img.shields.io/badge/written_in-Rust-dea584)](Cargo.toml)
 [![Developed by TestRelic AI](https://img.shields.io/badge/developed_by-TestRelic_AI-005D20)](https://testrelic.ai)
 
-**[Website](https://testrelic-ai.github.io/relicdig/)** · **[Live demo report](https://testrelic-ai.github.io/relicdig/demo/report/)** · [The report](#the-report) · [Quick start](#quick-start) · [AI-suggested tests](#ai-suggested-tests) · [Architecture](#architecture) · [What works today](#what-works-today) · [FAQ](#faq) · [Docs](docs/)
+**[Website](https://testrelic-ai.github.io/relicdig/)** · **[Live demo report](https://testrelic-ai.github.io/relicdig/demo/report/)** · [The report](#the-report) · [Quick start](#quick-start) · [AI-suggested tests](#ai-suggested-tests) · [CI and pull requests](#ci-and-pull-requests) · [Architecture](#architecture) · [What works today](#what-works-today) · [FAQ](#faq) · [Docs](docs/)
 
 </div>
 
@@ -29,7 +29,7 @@ RelicDig is an open-source command-line tool, one self-contained Rust executable
 | **What did this test touch?** | Every frontend and backend block (function, method, callback, branch) and every line the test executed, per test. |
 | **What does no E2E test reach?** | Blocks that no test ran, across both tiers, largest first: the Gaps view. |
 | **Where did this failing test go wrong?** | Frontend or backend, from the code each tier ran and the responses the backend gave ("points to frontend · backend answered 402"). |
-| **Which tests should run for this change?** | Changed blocks map to the tests that ran them; `results.json` already holds the per-test block lists (the `impact` command and PR comments are milestone M8). |
+| **Which tests should run for this change?** | `relicdig impact` maps the changed lines to blocks and prints a Playwright `--grep` pattern for the tests whose recorded coverage includes them; a change it cannot map selects every test and says why. `relicdig publish` puts the answer in one pull request comment. |
 | **Which tests are missing?** | Optionally, a model you choose (Ostra, Claude, OpenAI, Ollama, OpenRouter or any OpenAI-compatible router) drafts the missing tests for the gaps, and RelicDig checks every draft against the run. |
 
 The only contract with your suite is that it reads its base URL from an environment variable (`E2E_BASE_URL` by default).
@@ -84,6 +84,7 @@ irm https://is.gd/relicdig_ps | iex        # Windows (PowerShell)
 
 cd your-project
 relicdig init          # writes relicdig.yaml (or --format json|txt)
+relicdig doctor        # checks git, node, browsers, ports and credentials, and prints fixes
 relicdig scan          # checks the config, lists blocks and tests; runs nothing
 relicdig run --open    # runs the suite with coverage and opens the HTML report
 ```
@@ -113,6 +114,39 @@ $ relicdig run
       results: .relicdig/runs/20261213T220007Z-48a19d/results.json
       report:  .relicdig/runs/20261213T220007Z-48a19d/report/index.html
 ```
+
+For larger suites, `relicdig run --workers 4` starts four independent stacks and deals the tests across them; each stack still runs one test at a time, so every test's coverage is only the code it caused. Fixture mode (`--mode fixture`) saves Playwright's start-up on every test with one changed import ([`@relicdig/playwright`](agents/playwright), not on npm yet). `--repeat 3` runs every test three times and flags the blocks only some runs reached. Node and Python backends, and the frontend, can also run in your own Docker Compose services. Details: [parallel stacks](docs/configuration.md#parallel-stacks-fixture-mode-and-repeats) and [Docker](docs/configuration.md#docker).
+
+### Dev servers (Vite, webpack)
+
+With `mode: proxy` RelicDig starts your dev server and sits in front of it. It maps the bundler's output back to your `.tsx`, `.ts` and `.jsx` files through the source maps the dev server already serves, and HMR keeps working through it. [`examples/shop-vite`](examples/shop-vite) is the shop as a Vite + React + TypeScript app, with a TypeScript backend started by `tsx`:
+
+```yaml
+frontend:
+  root: frontend/src
+  mode: proxy
+  proxy:
+    start: npx vite frontend --port ${PORT} --strictPort --bypass-lock
+    upstream: http://127.0.0.1:${PORT}
+backend: { name: api, root: backend/src, runtime: node, start: npx tsx backend/src/server.ts, routes: [/api] }
+```
+
+`--bypass-lock` lets Vite 8 start one dev server per worker. Proxy mode is tested end to end with Vite. A check by hand found that a webpack dev server works with `devtool: 'source-map'`, misses some one-line callbacks with `cheap-module-source-map`, and records nothing with webpack's default `eval` devtool. Next.js does not work yet: under `next dev` and `next start` the report shows 0 frontend blocks, with no warning, because RelicDig cannot read Turbopack's index source maps or the `eval` modules of `next dev --webpack`. `relicdig serve` starts the same stack with no tests: use the app in your browser through the gateway, then press Enter to write a report of everything you did. Details: [proxy mode](docs/configuration.md#proxy-mode-dev-servers).
+
+### Python
+
+With `runtime: python` RelicDig measures a Python backend, such as FastAPI, per test with coverage.py; the app needs no change. Install `coverage>=7.4` in the app's environment and start one process with no reloader. [`examples/shop-python`](examples/shop-python) is the shop with a FastAPI backend under uvicorn:
+
+```yaml
+backend:
+  name: api
+  root: app
+  runtime: python
+  start: python -m uvicorn app.main:app --port ${PORT} --workers 1
+  routes: [/api]
+```
+
+Details: [Python backends](docs/configuration.md#python-backends) and [decision 0012](docs/decisions/0012-python-backends.md).
 
 ### C# and .NET
 
@@ -152,6 +186,7 @@ Each run goes to `.relicdig/runs/<run-id>/`:
 | `cobertura.xml` | Cobertura | CI dashboards; validated against the coverage-04 DTD in CI. |
 | `summary.md` | Markdown | PR comments and chat. |
 | `suggestions.json` | JSON | AI-suggested tests, when asked for. |
+| `impact.json` | JSON | The tests a change needs, after `relicdig impact`; the report gains an Impact view. |
 
 ## AI-suggested tests
 
@@ -191,6 +226,19 @@ $ relicdig suggest
 
 Details: [configuration](docs/configuration.md#ai-suggested-tests) and [decision 0007](docs/decisions/0007-ai-suggested-tests.md).
 
+## CI and pull requests
+
+```sh
+relicdig run --yes --fail-on tests,threshold   # exit 1 on a failed test, 4 below a coverage threshold
+relicdig publish                               # one summary comment on the pull request, edited on each run
+npx playwright test --pass-with-no-tests --grep "$(relicdig -q impact --base origin/main --run baseline/results.json)"
+```
+
+- **`publish`** finds the pull or merge request in GitHub Actions, GitLab CI, Bitbucket Pipelines or Azure Pipelines and posts the result, how many changed lines a test ran, the changed blocks no test reaches, the tests that exercise the change and the failed tests. Later runs edit the same comment. It never contains source code.
+- **`impact`** compares the checkout (or `--head`) with `--base`, maps the changed lines to blocks and selects every test whose coverage in a baseline run (such as the last run on the main branch) includes one. A change it cannot map, such as a new file or a config change, selects every test and says why. When it selects no test, the pattern matches none, so Playwright needs `--pass-with-no-tests`; `-q` keeps progress lines out of the pattern.
+
+Workflows for all four CI systems, with the tokens and permissions each needs: [CI and pull requests](docs/ci.md).
+
 ## Architecture
 
 One process orchestrates everything: no daemon, no service, no agent to install.
@@ -199,59 +247,62 @@ One process orchestrates everything: no daemon, no service, no agent to install.
 flowchart LR
     CLI["relicdig<br/>one Rust executable"]
     CLI -- "1 scan" --> SRC[("your source<br/>blocks + lines")]
-    CLI -- "2 start with coverage<br/>(V8 or .NET probes)" --> BE["your backend<br/>Node.js or .NET"]
+    CLI -- "2 start with coverage<br/>(V8, coverage.py or .NET probes)" --> BE["your backend<br/>Node.js, Python or .NET"]
     CLI -- "3 one test at a time<br/>E2E_BASE_URL = gateway" --> PW["your Playwright suite<br/>JS, TS or C#"]
     PW --> BR["browser"]
-    BR -- "pages, JS, API calls" --> GW["gateway<br/>instruments the frontend JS<br/>proxies the API + traceparent"]
+    BR -- "pages, JS, API calls" --> GW["gateway<br/>serves or proxies the frontend<br/>instruments its JS<br/>proxies the API + traceparent"]
     GW --> BE
     GW -- "4 browser block hits<br/>+ requests per test" --> CLI
-    BE -- "4 coverage per test<br/>(V8 inspector or .NET probe)" --> CLI
+    BE -- "4 coverage per test<br/>(V8 inspector, Python agent or .NET probe)" --> CLI
     CLI -- "5 correlate" --> OUT["results.json · HTML report<br/>LCOV · Cobertura · summary.md"]
     CLI -. "6 optional, after the run" .-> AI["model you choose<br/>suggested tests"]
 ```
 
 Around every test:
 
-1. **Reset:** RelicDig opens a window for the test in the gateway and resets the backend's coverage counters (V8's for Node, the probe's for .NET).
-2. **Run:** It runs exactly one test against the gateway's URL (Playwright, or `dotnet test` for C#).
-3. **Frontend:** The gateway serves your frontend with a counter at the top of every block, so the browser reports the blocks it ran.
+1. **Reset:** RelicDig opens a window for the test in the gateway and resets the backend's coverage counters (V8's for Node, coverage.py's for Python, the probe's for .NET).
+2. **Run:** It runs exactly one test against the gateway's URL (Playwright, or `dotnet test` for C#). With `--workers N`, N independent stacks do this side by side.
+3. **Frontend:** The gateway serves your frontend, or fronts your dev server, with a counter at the top of every block it can map to your files, so the browser reports the blocks it ran.
 4. **Backend:** The gateway forwards backend routes with a W3C `traceparent` for the test.
 5. **Settle:** After the test, a settle window waits until no request is in flight and nothing has happened for `settle_ms`, so work that finishes after the response (a receipt sent 50 ms later) belongs to the test that caused it.
-6. **Read:** RelicDig reads the backend's coverage and the browser's hits, maps both onto the scanned blocks and lines (through inline source maps for TypeScript), and writes the test's record.
+6. **Read:** RelicDig reads the backend's coverage and the browser's hits, maps both onto the scanned blocks and lines (through source maps for TypeScript and bundled code), and writes the test's record.
 
 | Crate | Role |
 | --- | --- |
 | `relicdig` | The CLI and run orchestration. |
 | `rd-config` | YAML, JSON and TXT configuration with every problem reported at once. |
 | `rd-scan` | tree-sitter scanner for JS, TS, JSX, TSX, Python and C#: blocks with stable IDs, line rules. |
-| `rd-gateway` | Frontend instrumentation, backend proxy, per-test windows. |
-| `rd-collect` | Node: V8 precise coverage over the inspector protocol. .NET: probes built into the app. |
-| `rd-runner` | The Playwright and `dotnet test` adapters. |
+| `rd-gateway` | Serves static frontends or fronts a dev server, instruments the JavaScript (through source maps in proxy mode), proxies backend routes, per-test windows. |
+| `rd-collect` | Node: V8 precise coverage over the inspector protocol. Python: coverage.py through an agent in the app. .NET: probes built into the app. Docker: the Node and Python collectors attached to Compose services. |
+| `rd-runner` | The Playwright adapters (one process per test, or one per stack in fixture mode) and `dotnet test`. |
 | `rd-correlate` | Raw ranges into per-test blocks and lines; source maps. |
 | `rd-model` | `results.json` and `suggestions.json` types and schemas. |
 | `rd-report` | HTML, LCOV, Cobertura and Markdown. |
 | `rd-suggest` | AI-suggested tests: prompt, providers, answer checks. |
+| `rd-publish` | `impact` (the tests a change needs), CI detection and the pull request comment. |
+| `rd-git` | GitHub, GitLab, Bitbucket and Azure DevOps clients, credentials (keychain), the clone cache and worktrees. |
 
 The full architecture covers the system and sequence diagrams, how raw V8 ranges become per-test lines, the data contracts and the security model: **[docs/architecture.md](docs/architecture.md)**.
 
 ## What works today
 
-RelicDig v1 is being built in [ten milestones](docs/status.md). M0 to M3 are done.
+RelicDig v1 was built in [ten milestones](docs/status.md); all ten are done, and v1.0.0 has not been released yet. The [changelog](CHANGELOG.md) lists what is on `main` but not in a release yet; the installers always fetch the latest release. `relicdig doctor` checks that your machine and project have what a run needs.
 
 | Area | Works today | Planned |
 | --- | --- | --- |
 | Test runner | Playwright (JavaScript, TypeScript); Playwright for .NET on NUnit, MSTest or xUnit (C#, `dotnet test`) | |
-| Backend | Node.js: JavaScript and TypeScript through `tsx`. .NET: C#, such as ASP.NET Core | Python (M5) |
-| Frontend | Static frontends served by RelicDig (`serve` mode) | Dev servers in proxy mode, source maps, CSP, HMR (M4) |
-| Reports | HTML, `results.json`, LCOV, Cobertura, Markdown, AI-suggested tests | `impact` and PR comments (M8) |
-| Sources | Local folders | Cloud Git (M6) |
-| Scale | Spawn mode, one worker | Workers, Docker, `--repeat` (M7) |
+| Backend | Node.js: JavaScript, and TypeScript through `tsx`. .NET: C#, such as ASP.NET Core. Python, such as FastAPI, through coverage.py | |
+| Frontend | Static frontends served by RelicDig (`serve` mode); dev servers such as Vite, and webpack with `devtool: 'source-map'` (`proxy` mode), mapped back to your `.ts`/`.tsx` files through source maps, with HMR; `relicdig serve` for a session you click through yourself | Next.js: its source maps (Turbopack's index maps, `next dev --webpack`'s `eval` modules) are not read yet, and its server code is not measured |
+| Reports | HTML, `results.json`, LCOV, Cobertura, Markdown, AI-suggested tests; `impact` (tests a change needs) | |
+| Pull requests | `publish`: one summary comment per pull or merge request on GitHub, GitLab, Bitbucket Cloud and Azure DevOps, edited on each run | Live tests on GitLab, Bitbucket and Azure DevOps (GitHub runs live on this repository's pull requests; the other three are tested against mock servers) |
+| Sources | Local folders; Git repositories on GitHub (and Enterprise Server), GitLab (and self-managed), Bitbucket Cloud and Azure DevOps, fetched by ref into worktrees; tokens from `auth login --with-token`, `RELICDIG_<PROVIDER>_TOKEN` or the CI | Browser login (device flow) without `--client-id`: TestRelic's OAuth apps for GitHub, gitlab.com and Azure DevOps are not registered yet. Live tests against real accounts. Bitbucket Data Center, Azure DevOps Server (v1.x) |
+| Scale | Parallel stacks (`--workers N`), fixture mode with `@relicdig/playwright` (installed from a clone of this repository), `--repeat N`, Node and Python backends and the frontend in Docker Compose services | `@relicdig/playwright` on npm. Playwright in a container and .NET backends in Docker |
 | Platforms | Windows, macOS, Linux (CI runs on all three) | |
-| Install | One-line installers and prebuilt executables for Linux, macOS and Windows; or from source with `cargo install` | Code signing, Homebrew and winget (M9) |
+| Install | One-line installers and prebuilt executables for Linux, macOS and Windows; or from source with `cargo install` | Code signing for Windows and macOS, Homebrew and winget (they need the maintainers' accounts and certificates) |
 
 ## Install
 
-RelicDig is one self-contained executable written in Rust. Installing it needs no Rust, Node or Python; your suite still needs whatever it needs (for Playwright, Node and its browsers; for a .NET backend or C# tests, the .NET SDK).
+RelicDig is one self-contained executable written in Rust. Installing it needs no Rust, Node or Python; your suite still needs whatever it needs (for Playwright, Node and its browsers; for a .NET backend or C# tests, the .NET SDK; for a Python backend, `coverage>=7.4` in its environment). Git sources, `impact` and `publish` use git 2.31 or later, and Docker stacks need Docker with Compose v2. `relicdig doctor` checks each of these.
 
 **Linux and macOS**
 
@@ -291,11 +342,11 @@ Run `curl -fsSL https://is.gd/relicdig | sh` on Linux or macOS, or `irm https://
 
 ### Do I need to change my app or my tests?
 
-No. RelicDig starts your backend under its coverage collector and puts a gateway in front of the frontend. The only contract is that your suite reads its base URL from an environment variable (`E2E_BASE_URL` by default).
+No. RelicDig starts your backend under its coverage collector and puts a gateway in front of the frontend. The only contract is that your suite reads its base URL from an environment variable (`E2E_BASE_URL` by default). Only the optional fixture mode, which saves Playwright's start-up on every test, needs one import changed in your tests.
 
 ### Which languages and frameworks are supported?
 
-Today: Playwright suites in JavaScript, TypeScript or C# (Playwright for .NET on NUnit, MSTest or xUnit); Node.js backends in JavaScript or TypeScript run through `tsx`; .NET backends in C#, such as ASP.NET Core; static frontends served by RelicDig. The scanner also reads Python. Python backends and dev-server frontends are next on the [milestone plan](docs/status.md).
+Today: Playwright suites in JavaScript, TypeScript or C# (Playwright for .NET on NUnit, MSTest or xUnit); Node.js backends in JavaScript or TypeScript run through `tsx`; .NET backends in C#, such as ASP.NET Core; Python backends, such as FastAPI, measured with coverage.py; static frontends served by RelicDig, and dev servers such as Vite, or webpack with real source maps, mapped back to your TypeScript. Next.js is not supported yet. Cypress and WebdriverIO suites, and Go, JVM or Rust backends, are not supported in v1.
 
 ### Does RelicDig support C# and ASP.NET Core?
 
@@ -303,7 +354,7 @@ Yes. Set `runtime: dotnet` and `entry: path/to/App.csproj` for the backend, and 
 
 ### Does RelicDig send my code anywhere?
 
-Not by default: a run only talks to processes on `127.0.0.1`. The one outbound call it can make is the optional model call for suggested tests, to the provider you configured. The prompt is saved for you to read, `send: outline` sends no code, and `--dry-run` sends nothing. API keys are read from an environment variable and never written to disk.
+No. RelicDig sends no telemetry, and a run talks to the backends, dev servers and containers it starts through `127.0.0.1` and, in proxy mode, to the dev server at `frontend.proxy.upstream`. The outbound calls it can make are the ones you configure: fetching your Git sources from your own Git provider, posting the summary comment with `publish` (test titles, file paths, line numbers and each failed test's first error line, never code), and the optional model call for suggested tests, to the provider you configured. The prompt is saved for you to read, `send: outline` sends no code, and `--dry-run` sends nothing. API keys are read from an environment variable and never written to disk. See [Security](docs/security.md).
 
 ### Which AI models can suggest missing tests? Can I use a local model?
 
@@ -313,9 +364,13 @@ Ostra, Claude, OpenAI, Ollama, OpenRouter, or any OpenAI-compatible router or ga
 
 Each test ends with a settle window. RelicDig waits until no request is in flight and nothing has happened for `settle_ms` (capped by `max_settle_ms`), so a receipt sent 50 ms after the response is credited to the test that caused it. The report's telemetry shows the settle time per run and any late requests.
 
+### Can the code come from GitHub, GitLab, Bitbucket or Azure DevOps?
+
+Yes. Each of the frontend, backend and tests can be a local folder or a Git repository at a branch, tag or commit, on GitHub (and GitHub Enterprise Server), GitLab (and self-managed GitLab), Bitbucket Cloud or Azure DevOps. Store a token once with `relicdig auth login github --with-token` (it reads the token from stdin and keeps it in your OS keychain), or give CI its token in `RELICDIG_GITHUB_TOKEN`; GitHub Actions' `GITHUB_TOKEN` and Azure Pipelines' `SYSTEM_ACCESSTOKEN` work as they are. Browser login (device flow) for GitHub, GitLab and Azure DevOps needs TestRelic's OAuth apps, which are not registered yet: until then, it needs `--client-id` with an OAuth app you registered. Bitbucket has no browser login and always takes a token. RelicDig keeps one partial clone per repository, checks out each commit as a worktree, records the commit in `results.json`, and never writes a token into a log, a command line or `.git/config`. So far Git sources are tested against mock servers of all four providers, not yet against the real services. See [Git providers](docs/providers.md).
+
 ### Does it work in CI?
 
-Yes. RelicDig is one executable with no runtime dependencies; it writes LCOV, Cobertura and a Markdown summary, and its exit codes tell failed tests (1) apart from usage or configuration (2), environment (3) and collector (5) problems. PR comments and test impact analysis come with milestone M8.
+Yes. RelicDig is one executable with no runtime dependencies; it writes LCOV, Cobertura and a Markdown summary, and its exit codes tell failed tests (1) apart from usage or configuration (2), environment (3), coverage threshold (4) and collector (5) problems. In GitHub Actions, GitLab CI, Bitbucket Pipelines and Azure Pipelines, `relicdig publish` keeps one summary comment up to date on the pull or merge request, and `relicdig impact` prints the Playwright `--grep` pattern for the tests a change needs. The comment is tested live on GitHub; on GitLab, Bitbucket and Azure DevOps so far only against mock servers of their APIs. See [CI and pull requests](docs/ci.md).
 
 ### Is RelicDig free? What is the license?
 
@@ -329,6 +384,9 @@ The guides live in [`docs/`](docs/) and are also published to the **[wiki](https
 - [Install](docs/install.md)
 - [Configuration](docs/configuration.md)
 - [Commands](docs/commands.md)
+- [Git providers](docs/providers.md)
+- [CI and pull requests](docs/ci.md)
+- [Security](docs/security.md): how tokens, debugger ports, cloned repositories and reports are protected
 - [Changelog](CHANGELOG.md)
 - [Build status by milestone](docs/status.md)
 - [Design decisions](docs/decisions/)

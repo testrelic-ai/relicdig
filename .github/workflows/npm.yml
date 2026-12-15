@@ -1,0 +1,70 @@
+name: npm
+
+# Publishes the MIT fixture-mode package @relicdig/playwright (agents/playwright)
+# to npm at the release's version, after the Release workflow publishes a
+# version tag (the same trigger as install-check). It does nothing until the
+# repository has an NPM_TOKEN secret for an npm account that owns the
+# @relicdig scope. A prerelease tag (vX.Y.Z-rc.1) publishes under `next`.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag whose agents/playwright to publish (vX.Y.Z)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # npm provenance: a signed statement of which workflow built the package.
+      id-token: write
+    env:
+      TAG: ${{ github.event.inputs.tag || github.event.workflow_run.head_branch }}
+    steps:
+      - name: is there an npm token?
+        id: token
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::NPM_TOKEN is not set, so @relicdig/playwright was not published"
+          fi
+      # The default branch, never the run's own ref; the next step checks that
+      # the package is the same as in the release's tag.
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.set == 'true'
+        with:
+          fetch-depth: 0
+      - name: the package matches the release
+        if: steps.token.outputs.set == 'true'
+        run: |
+          case "$TAG" in v[0-9]*) ;; *) echo "::error::$TAG is not a version tag"; exit 1 ;; esac
+          git fetch --tags --quiet
+          if ! git diff --quiet "refs/tags/$TAG" HEAD -- agents/playwright; then
+            echo "::error::agents/playwright on the default branch differs from $TAG; publish it with workflow_dispatch from a matching commit"
+            exit 1
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.token.outputs.set == 'true'
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: npm publish
+        if: steps.token.outputs.set == 'true'
+        working-directory: agents/playwright
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          npm version "${TAG#v}" --no-git-tag-version --allow-same-version
+          case "$TAG" in *-*) DIST=next ;; *) DIST=latest ;; esac
+          npm publish --access public --provenance --tag "$DIST"

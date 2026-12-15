@@ -6,4 +6,4 @@
 
 A backend opts in with its loader, for example `entry: src/index.ts` and `env: { NODE_OPTIONS: "--import tsx" }`. `ready_timeout_s` covers servers that run migrations before they listen.
 
-**Consequences.** Blocks and lines are reported on the TypeScript source exactly as for JavaScript. First used on a production TypeScript server run through tsx (700+ files): no source mismatches. A map that describes another version of the file is reported as a source mismatch, as before. Frontend bundles still need milestone M4 (source maps for served bundles).
+**Consequences.** Blocks and lines are reported on the TypeScript source exactly as for JavaScript. First used on a production TypeScript server run through tsx (700+ files): no source mismatches. A map that describes another version of the file is reported as a source mismatch, as before. Frontend bundles were left to milestone M4 (source maps for served bundles), since built: [decision 0011](0011-proxy-mode.md).

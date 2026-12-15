@@ -4,6 +4,7 @@
 //! Walks a root folder and scans every code file in parallel, caching results
 //! by content hash.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -163,23 +164,114 @@ pub fn scan_dir(opts: &ScanOptions) -> Result<ScanOutput, ScanError> {
         .stack_size(16 << 20)
         .build()
         .map_err(|e| ScanError::Parse(e.to_string()))?;
-    let results: Vec<Result<(ScannedFile, bool), (String, String)>> =
-        pool.install(|| paths.par_iter().map(|path| scan_one(opts, path)).collect());
+    let packs = opts
+        .cache_dir
+        .as_ref()
+        .map(|d| Packs::new(d, &opts.source, &root));
+    let cached: Vec<HashMap<String, ScannedFile>> = match &packs {
+        Some(p) => pool.install(|| p.load()),
+        None => Vec::new(),
+    };
+    let results: Vec<Result<Scanned, (String, String)>> = pool.install(|| {
+        paths
+            .par_iter()
+            .map(|path| scan_one(opts, path, &cached))
+            .collect()
+    });
 
     let mut out = ScanOutput::default();
+    let mut fresh: Vec<HashMap<String, ScannedFile>> = vec![HashMap::new(); SHARDS];
     for r in results {
         match r {
-            Ok((f, hit)) => {
+            Ok((f, hit, key)) => {
                 out.cache_hits += usize::from(hit);
+                if packs.is_some() {
+                    fresh[shard(&key)].insert(key, f.clone());
+                }
                 out.files.push(f);
             }
             Err(skipped) => out.skipped.push(skipped),
         }
     }
+    // Rewrite only the shards whose entries changed (new, edited or removed files).
+    if let Some(p) = &packs {
+        pool.install(|| p.store(&cached, &fresh));
+    }
     Ok(out)
 }
 
-fn scan_one(opts: &ScanOptions, path: &Path) -> Result<(ScannedFile, bool), (String, String)> {
+/// The scan cache: per scanned root, a few shard files mapping a content key
+/// to its scan. A file per source file made a cold scan of a large tree spend
+/// most of its time creating small files (and, on Windows, having each one
+/// scanned by an antivirus).
+const SHARDS: usize = 16;
+
+fn shard(key: &str) -> usize {
+    usize::from_str_radix(&key[..1], 16).unwrap_or(0) % SHARDS
+}
+
+struct Packs {
+    dir: PathBuf,
+    scope: String,
+}
+
+impl Packs {
+    fn new(dir: &Path, source: &str, root: &Path) -> Packs {
+        let scope = rd_model::sha12(&format!(
+            "{SCANNER_VERSION}|{source}|{}",
+            root.to_string_lossy().replace('\\', "/")
+        ));
+        Packs {
+            dir: dir.to_path_buf(),
+            scope,
+        }
+    }
+
+    fn path(&self, i: usize) -> PathBuf {
+        self.dir.join(format!("pack-{}-{i:x}.json", self.scope))
+    }
+
+    fn load(&self) -> Vec<HashMap<String, ScannedFile>> {
+        (0..SHARDS)
+            .into_par_iter()
+            .map(|i| {
+                std::fs::read(self.path(i))
+                    .ok()
+                    .and_then(|d| serde_json::from_slice(&d).ok())
+                    .unwrap_or_default()
+            })
+            .collect()
+    }
+
+    fn store(&self, old: &[HashMap<String, ScannedFile>], new: &[HashMap<String, ScannedFile>]) {
+        let _ = std::fs::create_dir_all(&self.dir);
+        (0..SHARDS).into_par_iter().for_each(|i| {
+            let before = old.get(i);
+            let same = before.is_some_and(|b| {
+                b.len() == new[i].len() && new[i].keys().all(|k| b.contains_key(k))
+            });
+            if same || (before.is_none_or(|b| b.is_empty()) && new[i].is_empty()) {
+                return;
+            }
+            let path = self.path(i);
+            if let Ok(data) = serde_json::to_vec(&new[i]) {
+                let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+                if std::fs::write(&tmp, data).is_ok() {
+                    let _ = std::fs::rename(&tmp, &path);
+                }
+            }
+        });
+    }
+}
+
+/// A scanned file, whether it came from the cache, and its cache key.
+type Scanned = (ScannedFile, bool, String);
+
+fn scan_one(
+    opts: &ScanOptions,
+    path: &Path,
+    cached: &[HashMap<String, ScannedFile>],
+) -> Result<Scanned, (String, String)> {
     let rel = rel_path(&opts.source_dir, path);
     let lang =
         Lang::from_path(path).ok_or_else(|| (rel.clone(), "unknown language".to_string()))?;
@@ -190,29 +282,10 @@ fn scan_one(opts: &ScanOptions, path: &Path) -> Result<(ScannedFile, bool), (Str
         opts.source,
         lang.as_str()
     ));
-    let cache_file = opts
-        .cache_dir
-        .as_ref()
-        .map(|d| d.join(&key[..2]).join(format!("{key}.json")));
-    if let Some(cf) = &cache_file {
-        if let Ok(data) = std::fs::read(cf) {
-            if let Ok(f) = serde_json::from_slice::<ScannedFile>(&data) {
-                return Ok((f, true));
-            }
-        }
+    if let Some(f) = cached.get(shard(&key)).and_then(|m| m.get(&key)) {
+        return Ok((f.clone(), true, key));
     }
     let file =
         scan_source(&opts.source, &rel, lang, &text).map_err(|e| (rel.clone(), e.to_string()))?;
-    if let Some(cf) = &cache_file {
-        if let Some(parent) = cf.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if let Ok(data) = serde_json::to_vec(&file) {
-            let tmp = cf.with_extension(format!("tmp{}", std::process::id()));
-            if std::fs::write(&tmp, data).is_ok() {
-                let _ = std::fs::rename(&tmp, cf);
-            }
-        }
-    }
-    Ok((file, false))
+    Ok((file, false, key))
 }
