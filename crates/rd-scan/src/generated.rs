@@ -144,7 +144,24 @@ pub(crate) fn jsx_prop_name(func: Node<'_>, col: &Collector<'_>) -> Option<Strin
     Some(format!("{key} callback"))
 }
 
-/// A getter that only returns a binding: `() => x`, `() => (/* binding */ x)`.
+/// A name or a chain of property reads: `x`, `ns.x`, `ns["x"]`.
+fn is_binding(node: Node<'_>) -> bool {
+    let node = unparen(node);
+    match node.kind() {
+        "identifier" => true,
+        "member_expression" => node.child_by_field_name("object").is_some_and(is_binding),
+        "subscript_expression" => {
+            node.child_by_field_name("object").is_some_and(is_binding)
+                && node
+                    .child_by_field_name("index")
+                    .is_some_and(|i| i.kind() == "string" || i.kind() == "number")
+        }
+        _ => false,
+    }
+}
+
+/// The getter shape: an arrow with no parameters whose body is a binding,
+/// `() => x`, `() => (/* binding */ x)`, `() => (/* reexport */ ns.x)`.
 fn is_getter(func: Node<'_>) -> bool {
     if func.kind() != "arrow_function" {
         return false;
@@ -153,10 +170,8 @@ fn is_getter(func: Node<'_>) -> bool {
         && func
             .child_by_field_name("parameters")
             .is_some_and(|p| named(p).is_empty());
-    let returns_name = func
-        .child_by_field_name("body")
-        .is_some_and(|b| unparen(b).kind() == "identifier");
-    no_params && returns_name
+    let returns_binding = func.child_by_field_name("body").is_some_and(is_binding);
+    no_params && returns_binding
 }
 
 /// The call an argument (or something inside an argument) belongs to.
@@ -176,7 +191,8 @@ fn member_callee(call: Node<'_>, col: &Collector<'_>) -> Option<String> {
 /// An export getter of a bundler's module system, which is never a block:
 /// webpack's `__webpack_require__.d(exports, { name: () => name })` and
 /// Turbopack's `__turbopack_context__.s(["name", () => name])` (minified, the
-/// object is renamed, so only the `.d` / `.s` shape is checked).
+/// objects are renamed, so only the `.d` / `.s` call shape is checked). Only
+/// the getter shape is dropped there; any other function stays a block.
 pub(crate) fn is_export_getter(func: Node<'_>, col: &Collector<'_>) -> bool {
     if !is_getter(func) {
         return false;
@@ -184,21 +200,27 @@ pub(crate) fn is_export_getter(func: Node<'_>, col: &Collector<'_>) -> bool {
     let Some(parent) = func.parent() else {
         return false;
     };
+    // `list` is argument `n` (from 0) of a `.name(…)` call that has one of
+    // `count` arguments.
+    let nth_argument = |list: Node<'_>, name: &str, n: usize, count: &[usize]| {
+        call_of_argument(list).is_some_and(|call| {
+            let args = call
+                .child_by_field_name("arguments")
+                .map(named)
+                .unwrap_or_default();
+            member_callee(call, col).as_deref() == Some(name)
+                && count.contains(&args.len())
+                && args.get(n) == Some(&list)
+        })
+    };
     match parent.kind() {
-        // webpack: the getters object, second argument of `.d(…)`.
+        // webpack: `.d(exports, {…})`, the getters object second.
         "pair" => parent
             .parent()
             .filter(|o| o.kind() == "object")
-            .and_then(call_of_argument)
-            .is_some_and(|call| member_callee(call, col).as_deref() == Some("d")),
-        // Turbopack: the export list, first argument of `.s([…])`.
-        "array" => call_of_argument(parent).is_some_and(|call| {
-            member_callee(call, col).as_deref() == Some("s")
-                && call
-                    .child_by_field_name("arguments")
-                    .and_then(|a| named(a).first().copied())
-                    == Some(parent)
-        }),
+            .is_some_and(|o| nth_argument(o, "d", 1, &[2])),
+        // Turbopack: `.s([…])`, or `.s([…], moduleId)` minified.
+        "array" => nth_argument(parent, "s", 0, &[1, 2]),
         _ => false,
     }
 }
@@ -334,6 +356,43 @@ mod tests {
         // An original file keeps every arrow.
         let o = scan_source("web", "a.js", Lang::JavaScript, webpack).unwrap();
         assert_eq!(o.blocks.len(), 3);
+        // Re-exports read a property of the imported module.
+        let reexport = "__webpack_require__.d(__webpack_exports__, {\n  fmt: () => (/* reexport safe */ _util__WEBPACK_IMPORTED_MODULE_0__.fmt),\n  x: () => (_m[\"x\"])\n});\n";
+        let g = scan_generated("web", "a.js", Lang::JavaScript, reexport).unwrap();
+        assert!(g.blocks.is_empty(), "{:?}", g.blocks);
+    }
+
+    #[test]
+    fn user_functions_in_d_and_s_calls_stay_blocks() {
+        let names = |src: &str| -> Vec<String> {
+            scan_generated("web", "a.js", Lang::JavaScript, src)
+                .unwrap()
+                .blocks
+                .iter()
+                .map(|b| b.qualified_name.clone())
+                .collect()
+        };
+        // Arrows with a body, or with parameters, are code, not getters.
+        let src = "store.d(state, {\n  load: () => { fetchAll(); },\n  pick: () => pick(1),\n  by: (id) => id\n});\nlist.s([\"a\", () => go(), function () { run(); }]);\n";
+        assert_eq!(
+            names(src),
+            vec![
+                "load",
+                "pick",
+                "by",
+                "<anonymous> callback",
+                "<anonymous> callback"
+            ]
+        );
+        // The getter shape outside the bundlers' call shapes stays a block:
+        // `.d({…})` with one argument, `.s(x, […])`, `.d(x, {…}, y)`.
+        for src in [
+            "api.d({ get: () => value });",
+            "api.s(x, [\"a\", () => value]);",
+            "api.d(x, { get: () => value }, y);",
+        ] {
+            assert_eq!(names(src).len(), 1, "{src}");
+        }
     }
 
     #[test]
