@@ -1,0 +1,13 @@
+# Docker Compose setup for RelicDig's Docker test of this example
+# (relicdig.docker.yaml): `next dev` in a container, with this folder mounted
+# at /app. The container uses the node_modules that `npm ci` installed here,
+# so run it on a Linux x64 host with glibc, like the image.
+services:
+  next:
+    image: node:22-bookworm-slim
+    working_dir: /app
+    volumes:
+      - ./:/app
+    command: ["node", "node_modules/next/dist/bin/next", "dev", "--port", "3000"]
+    environment:
+      NEXT_TELEMETRY_DISABLED: "1"

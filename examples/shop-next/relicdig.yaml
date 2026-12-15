@@ -1,0 +1,20 @@
+# RelicDig example: a Next.js App Router app under `next dev` (Turbopack).
+# The gateway fronts the dev server (proxy mode); the dev server is also the
+# backend `next`, so the code Next.js runs on the server (the page, the route
+# handler, the server action) is measured per test too. RelicDig splits the
+# files of app/ by their 'use client' and 'use server' lines.
+version: 1
+project: shop-next
+frontend:
+  root: app
+  mode: proxy
+  proxy:
+    backend: next
+backend:
+  name: next
+  root: app
+  runtime: node
+  start: npx next dev --port ${PORT}
+  routes: [/api]
+  ready_timeout_s: 120
+e2e: { root: tests }

@@ -1,0 +1,19 @@
+# The same app under `next dev --webpack`: Next.js serves each module as an
+# `eval` string with its own inline source map, in the browser and on the
+# server. Same project name, so the IDs equal those of relicdig.yaml.
+#   relicdig -c relicdig.webpack.yaml run
+version: 1
+project: shop-next
+frontend:
+  root: app
+  mode: proxy
+  proxy:
+    backend: next
+backend:
+  name: next
+  root: app
+  runtime: node
+  start: npx next dev --webpack --port ${PORT}
+  routes: [/api]
+  ready_timeout_s: 120
+e2e: { root: tests }
