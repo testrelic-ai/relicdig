@@ -689,6 +689,12 @@ async fn proxy_instruments_eval_modules_and_puts_them_back() {
     let w = f.gw.warnings();
     assert_eq!(w.len(), 1, "{w:?}");
     assert_eq!(w[0].code, "no_sourcemap");
+    assert!(
+        w[0].message
+            .starts_with("src/app.ts: served in an eval module of /main.js,"),
+        "{}",
+        w[0].message
+    );
     // A chunk of library modules only is not parsed or changed.
     let (_, _, vendor) = get_full(&f.gw, "/vendor.js").await;
     assert!(!vendor.contains("__rd(") && !vendor.contains("prelude"));
@@ -710,10 +716,7 @@ async fn proxy_counts_scripts_by_reason() {
     assert_eq!(s.instrumented, 1);
     assert_eq!(s.no_map, 1);
     assert_eq!(s.library, 1);
-    assert_eq!(
-        s.reasons(),
-        "1 without a source map whose URL is none of your files, 1 library code"
-    );
+    assert_eq!(s.reasons(), "1 with no source map, 1 library code");
 }
 
 /// An upstream that drops the first connection after reading the request,

@@ -315,13 +315,10 @@ impl FrontendStats {
         }
     }
 
-    /// Why scripts were passed through, e.g. `3 library, 2 without a source map`.
+    /// Why scripts were passed through, e.g. `2 with no source map, 3 library code`.
     pub fn reasons(&self) -> String {
         let parts = [
-            (
-                self.no_map,
-                "without a source map whose URL is none of your files",
-            ),
+            (self.no_map, "with no source map"),
             (
                 self.map_unreadable,
                 "with a source map that could not be read",

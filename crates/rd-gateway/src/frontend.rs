@@ -572,7 +572,8 @@ async fn instrument(
         None => {
             let had_comment = comment.is_some() && cfg.sourcemaps;
             let orig = original_for_url(cfg, path);
-            without_map(inner, cfg, path, &text, orig, had_comment, idx, prelude).map_err(|e| {
+            let served = format!("served as {path}");
+            without_map(inner, cfg, &served, &text, orig, had_comment, idx, prelude).map_err(|e| {
                 if had_comment && e == Skip::NoMap {
                     Skip::MapUnreadable
                 } else {
@@ -697,11 +698,12 @@ fn with_map(
 }
 
 /// No usable map: the served code is matched to `orig` by block names.
+/// `served` says where the code came from, for the warning.
 #[allow(clippy::too_many_arguments)]
 fn without_map(
     inner: &Inner,
     cfg: &ProxyConfig,
-    path: &str,
+    served: &str,
     text: &str,
     orig: Option<&Original>,
     had_comment: bool,
@@ -732,7 +734,7 @@ fn without_map(
             "no_sourcemap",
             &orig.file.path,
             &format!(
-                "{}: served as {path}, which differs from the file on disk and {why}; blocks were matched by name, so lines may be off",
+                "{}: {served}, which differs from the file on disk and {why}; blocks were matched by name, so lines may be off",
                 orig.file.path
             ),
         );
@@ -870,7 +872,8 @@ fn eval_module(inner: &Inner, cfg: &ProxyConfig, path: &str, module: &str, idx: 
         None => {
             let orig = last_source_url(module).and_then(|u| resolve_source(cfg, path, u));
             let had_comment = comment.is_some() && cfg.sourcemaps;
-            without_map(inner, cfg, path, &text, orig, had_comment, idx, None)
+            let served = format!("served in an eval module of {path}");
+            without_map(inner, cfg, &served, &text, orig, had_comment, idx, None)
         }
     }
 }

@@ -1951,7 +1951,11 @@ mod tests {
             "{}",
             w[0].1
         );
-        assert!(w[0].1.contains("6 without a source map"), "{}", w[0].1);
+        assert!(
+            w[0].1.contains("(6 with no source map, 2 library code)"),
+            "{}",
+            w[0].1
+        );
         // No frontend files: nothing to instrument, nothing to say.
         assert!(frontend_warnings(&next, 0, true).is_empty());
         let codes = |s: &rd_gateway::FrontendStats| -> Vec<&str> {
