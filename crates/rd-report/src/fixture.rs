@@ -27,6 +27,7 @@ pub fn results() -> Results {
         sha256: "x".into(),
         language: Some("javascript".into()),
         backend: None,
+        scope: None,
         blocks: vec![
             block("b_render", BlockKind::Function, "render()", 1, 3),
             block(
@@ -48,6 +49,7 @@ pub fn results() -> Results {
         sha256: "y".into(),
         language: Some("javascript".into()),
         backend: Some("api".into()),
+        scope: None,
         blocks: vec![
             block("b_checkout", BlockKind::Function, "checkout()", 1, 4),
             block("b_refund", BlockKind::Function, "refund()", 6, 8),

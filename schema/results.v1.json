@@ -338,6 +338,13 @@
             "null"
           ]
         },
+        "scope": {
+          "description": "Set when another record reports the same source file too (a Next.js\nmodule that runs in the browser and on the server): this record's\nfile and block IDs are computed with this scope, e.g. `backend:next`.\nThe first role to report a file keeps the plain IDs.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "blocks": {
           "type": "array",
           "items": {
