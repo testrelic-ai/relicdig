@@ -960,6 +960,17 @@ impl DockerStack {
         Some((c, relay.port))
     }
 
+    /// Container folder → folder here, for a backend that runs in this stack;
+    /// empty for any other name. A dev server in a container writes container
+    /// paths into its browser maps too.
+    pub fn path_map_of(&self, name: &str) -> Vec<(String, PathBuf)> {
+        self.backends
+            .iter()
+            .find(|(d, _, _)| d.name == name)
+            .map(|(d, _, _)| d.map.entries().to_vec())
+            .unwrap_or_default()
+    }
+
     /// After the collectors attached: wait for `up` (it waits for the
     /// services' healthchecks), compare the code in each container with the
     /// repo, and wait for a Docker frontend to answer.

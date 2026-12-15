@@ -387,7 +387,11 @@ impl Stack {
                     sourcemaps: f.sourcemaps,
                     keep_devtools_maps: f.keep_devtools_maps,
                     originals: originals.clone(),
-                    path_map: Vec::new(),
+                    // A backend in Docker serves maps with container paths.
+                    path_map: docker
+                        .as_ref()
+                        .map(|d| d.path_map_of(name))
+                        .unwrap_or_default(),
                     linked_backend: Some(name.clone()),
                 },
                 p.ready.clone(),
