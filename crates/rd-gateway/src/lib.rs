@@ -63,7 +63,7 @@ pub struct ServeConfig {
 }
 
 /// A dev or preview server fronted in proxy mode.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ProxyConfig {
     /// `http://host:port` of the dev server.
     pub upstream: String,
@@ -78,6 +78,13 @@ pub struct ProxyConfig {
     pub keep_devtools_maps: bool,
     /// The scanned files under the root.
     pub originals: Arc<Originals>,
+    /// `frontend.docker.path_map`: container folder → folder on this machine,
+    /// for source paths a dev server in a container writes into its maps.
+    pub path_map: Vec<(String, PathBuf)>,
+    /// The backend that is this dev server (`frontend.proxy.backend`). Its
+    /// requests then count as in flight for the settle window, and those that
+    /// are not GET/HEAD or match its routes are recorded under its name.
+    pub linked_backend: Option<String>,
 }
 
 /// One scanned frontend file and its text.
@@ -245,6 +252,92 @@ pub struct GatewayWarning {
     pub message: String,
 }
 
+/// What proxy mode did with the pages and scripts it served, for run-level
+/// warnings. Scripts are counted once per gateway (cache misses).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FrontendStats {
+    /// HTML pages that got the prelude.
+    pub pages: u64,
+    /// JavaScript responses looked at.
+    pub scripts: u64,
+    /// Scripts that got counters.
+    pub instrumented: u64,
+    /// Passed through: library code (`node_modules`, bundler runtime).
+    pub library: u64,
+    /// Passed through: not UTF-8.
+    pub not_utf8: u64,
+    /// Passed through: no source map, and the URL is not a scanned file.
+    pub no_map: u64,
+    /// Passed through: a map comment, but the map could not be read.
+    pub map_unreadable: u64,
+    /// Passed through: no map source is a file under `frontend.root`.
+    pub not_ours: u64,
+    /// Passed through: no block mapped to a block of a scanned file.
+    pub no_block: u64,
+    /// Passed through: the served code did not parse.
+    pub scan_error: u64,
+    /// Of `no_map`: Next.js chunks (`/_next/static/`).
+    pub next_no_map: u64,
+    /// Block hits recorded in a test window.
+    pub hits: u64,
+    /// Dev server requests that failed after a retry (answered 502).
+    pub dev_server_errors: u64,
+    /// Dev server requests retried once after a connection error.
+    pub retries: u64,
+    /// The first few failed requests: `GET /path: error`.
+    pub error_samples: Vec<String>,
+}
+
+impl FrontendStats {
+    /// At most this many failed requests are kept as examples.
+    pub const SAMPLES: usize = 5;
+
+    /// Add another gateway's counts (one per worker).
+    pub fn add(&mut self, o: &FrontendStats) {
+        self.pages += o.pages;
+        self.scripts += o.scripts;
+        self.instrumented += o.instrumented;
+        self.library += o.library;
+        self.not_utf8 += o.not_utf8;
+        self.no_map += o.no_map;
+        self.map_unreadable += o.map_unreadable;
+        self.not_ours += o.not_ours;
+        self.no_block += o.no_block;
+        self.scan_error += o.scan_error;
+        self.next_no_map += o.next_no_map;
+        self.hits += o.hits;
+        self.dev_server_errors += o.dev_server_errors;
+        self.retries += o.retries;
+        for s in &o.error_samples {
+            if self.error_samples.len() < Self::SAMPLES {
+                self.error_samples.push(s.clone());
+            }
+        }
+    }
+
+    /// Why scripts were passed through, e.g. `2 with no source map, 3 library code`.
+    pub fn reasons(&self) -> String {
+        let parts = [
+            (self.no_map, "with no source map"),
+            (
+                self.map_unreadable,
+                "with a source map that could not be read",
+            ),
+            (self.not_ours, "whose source map names none of your files"),
+            (self.no_block, "with no block mapped to one of yours"),
+            (self.scan_error, "that did not parse"),
+            (self.not_utf8, "not UTF-8"),
+            (self.library, "library code"),
+        ];
+        parts
+            .iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, what)| format!("{n} {what}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
 /// What the gateway saw during one test window.
 #[derive(Debug, Clone, Default)]
 pub struct WindowData {
@@ -299,6 +392,7 @@ struct Inner {
     pending: Mutex<HashMap<u64, Pending>>,
     next_request: AtomicU64,
     client: proxy::Client,
+    stats: Mutex<FrontendStats>,
 }
 
 /// A backend request that has not finished yet.
@@ -324,6 +418,13 @@ impl Inner {
     fn touch(&self) {
         if let Ok(mut t) = self.last_activity.lock() {
             *t = Instant::now();
+        }
+    }
+
+    /// Update the proxy-mode counters.
+    fn count(&self, f: impl FnOnce(&mut FrontendStats)) {
+        if let Ok(mut s) = self.stats.lock() {
+            f(&mut s);
         }
     }
 
@@ -404,6 +505,7 @@ impl Gateway {
             pending: Mutex::new(HashMap::new()),
             next_request: AtomicU64::new(0),
             client: proxy::client(),
+            stats: Mutex::new(FrontendStats::default()),
         });
         let app = Router::new()
             .route("/__relicdig/{nonce}/hits", post(hits))
@@ -513,6 +615,15 @@ impl Gateway {
         self.inner.late_requests.load(Ordering::SeqCst)
     }
 
+    /// What proxy mode served and instrumented so far.
+    pub fn frontend_stats(&self) -> FrontendStats {
+        self.inner
+            .stats
+            .lock()
+            .map(|s| s.clone())
+            .unwrap_or_default()
+    }
+
     /// Files served without (some) counters, with the reason.
     pub fn warnings(&self) -> Vec<GatewayWarning> {
         self.inner
@@ -581,7 +692,9 @@ async fn hits(
             recorded = true;
         }
     }
-    if !recorded {
+    if recorded {
+        inner.count(|s| s.hits += ids.len() as u64);
+    } else {
         inner
             .between_tests_hits
             .fetch_add(ids.len() as u64, Ordering::SeqCst);

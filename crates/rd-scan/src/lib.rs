@@ -12,6 +12,7 @@
 
 mod cs;
 pub mod discover;
+mod generated;
 mod js;
 mod lines;
 mod py;
@@ -25,6 +26,7 @@ use rd_model::{BlockKind, FileRecord, Tier};
 use serde::{Deserialize, Serialize};
 
 pub use discover::{DiscoveredTest, discover_csharp_tests, discover_tests};
+pub use generated::eval_string_literals;
 pub use lines::LineInfo;
 pub use walk::{ScanOptions, ScanOutput, scan_dir};
 
@@ -232,6 +234,8 @@ pub(crate) struct Collector<'a> {
     pub src: &'a [u8],
     pub drafts: Vec<Draft>,
     pub stack: Vec<usize>,
+    /// Served bundler output rather than an original file ([`scan_generated`]).
+    pub generated: bool,
 }
 
 impl<'a> Collector<'a> {
@@ -240,6 +244,7 @@ impl<'a> Collector<'a> {
             src,
             drafts: Vec::new(),
             stack: Vec::new(),
+            generated: false,
         }
     }
 
@@ -302,9 +307,35 @@ pub fn scan_source(
     lang: Lang,
     text: &str,
 ) -> Result<ScannedFile, ScanError> {
+    scan_text(source, path, lang, text, false)
+}
+
+/// Scan JavaScript a bundler served, for the gateway. Like [`scan_source`],
+/// but bundler helpers are not blocks (webpack's and Turbopack's export
+/// getters) and compiled calls keep their original names: `(0, ns.useEffect)(…)`
+/// gives `useEffect callback`, and a function in the props of a
+/// `jsx`/`jsxDEV`/`createElement` call is `"{prop} callback"`, as the JSX
+/// attribute is. Scans of original files never use this.
+pub fn scan_generated(
+    source: &str,
+    path: &str,
+    lang: Lang,
+    text: &str,
+) -> Result<ScannedFile, ScanError> {
+    scan_text(source, path, lang, text, true)
+}
+
+fn scan_text(
+    source: &str,
+    path: &str,
+    lang: Lang,
+    text: &str,
+    generated: bool,
+) -> Result<ScannedFile, ScanError> {
     let tree = parse(lang, text)?;
     let src = text.as_bytes();
     let mut col = Collector::new(src);
+    col.generated = generated;
     let mut comments = Vec::new();
     match lang {
         Lang::JavaScript | Lang::TypeScript | Lang::Tsx => {

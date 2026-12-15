@@ -1220,6 +1220,15 @@ fn validate(
             }
             FrontendMode::Serve => {}
         }
+        if let Some(d) = &f.docker {
+            for k in d.path_map.keys().filter(|k| !k.starts_with('/')) {
+                push(
+                    "frontend.docker.path_map",
+                    format!("`{k}` is not an absolute container path"),
+                    "map container folders from the root to folders relative to the config, e.g. `path_map: { /app: . }`".into(),
+                );
+            }
+        }
         if f.docker.is_some() {
             if f.mode != FrontendMode::Proxy {
                 push(

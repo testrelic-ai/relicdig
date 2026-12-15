@@ -239,6 +239,8 @@ impl Stack {
                     sourcemaps: f.sourcemaps,
                     keep_devtools_maps: f.keep_devtools_maps,
                     originals: originals.clone(),
+                    path_map: Vec::new(),
+                    linked_backend: None,
                 },
                 p.ready.clone(),
                 Duration::from_secs(p.ready_timeout_s),

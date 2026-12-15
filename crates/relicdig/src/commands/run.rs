@@ -569,6 +569,8 @@ struct Shared {
     overheads: Mutex<Vec<u64>>,
     between_tests_hits: std::sync::atomic::AtomicU64,
     late_requests: std::sync::atomic::AtomicU64,
+    /// What proxy mode served and instrumented, over every worker.
+    frontend_stats: Mutex<rd_gateway::FrontendStats>,
     /// Lines to print once the stacks are down (`docker.keep`).
     notices: Mutex<Vec<String>>,
 }
@@ -654,6 +656,66 @@ fn stop_worker(sh: &Shared, reason: String) {
     }
 }
 
+/// Run-level warnings about what proxy mode served: nothing instrumented,
+/// no script through the gateway, no hit at all, dev server errors.
+fn frontend_warnings(
+    s: &rd_gateway::FrontendStats,
+    frontend_files: usize,
+    sourcemaps: bool,
+) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    if frontend_files > 0 && s.scripts > 0 && s.instrumented == 0 {
+        let fix = if s.next_no_map > 0 {
+            "Next.js serves its production chunks without source maps: set `productionBrowserSourceMaps: true` in next.config and run `next build` again"
+        } else if !sourcemaps {
+            "turn `frontend.sourcemaps` on"
+        } else if s.not_ours > 0 {
+            "check that `frontend.root` holds the files the dev server's source maps name"
+        } else if s.map_unreadable > 0 {
+            "check that the dev server serves the source maps its scripts name"
+        } else {
+            "have the dev server write source maps (for webpack, a `devtool` such as `source-map`)"
+        };
+        out.push((
+            "frontend_not_instrumented",
+            format!(
+                "the gateway served {} scripts and put counters in none, so no frontend block could be hit ({}); {fix}",
+                s.scripts,
+                s.reasons()
+            ),
+        ));
+    }
+    if s.pages > 0 && s.scripts == 0 {
+        out.push((
+            "frontend_no_scripts",
+            format!(
+                "the gateway served {} HTML pages but no script, so no frontend block could be hit; scripts from another host (a CDN `assetPrefix`, absolute script URLs) bypass the gateway",
+                s.pages
+            ),
+        ));
+    }
+    if s.instrumented > 0 && s.hits == 0 {
+        out.push((
+            "frontend_no_hits",
+            format!(
+                "{} scripts got counters, but no test hit a frontend block: the page may never have run them (it did not hydrate, or something blocked the prelude's requests to /__relicdig/)",
+                s.instrumented
+            ),
+        ));
+    }
+    if s.dev_server_errors > 0 {
+        out.push((
+            "dev_server_errors",
+            format!(
+                "{} requests to the frontend dev server failed after a retry and were answered 502, so tests that needed them may have failed for this reason; first: {}",
+                s.dev_server_errors,
+                s.error_samples.join("; ")
+            ),
+        ));
+    }
+    out
+}
+
 /// Hand the gateway's counters to the run and stop the stack.
 async fn retire(sh: &Shared, stack: Stack) {
     use std::sync::atomic::Ordering;
@@ -661,6 +723,9 @@ async fn retire(sh: &Shared, stack: Stack) {
         .fetch_add(stack.gateway.between_tests_hits(), Ordering::SeqCst);
     sh.late_requests
         .fetch_add(stack.gateway.late_requests(), Ordering::SeqCst);
+    if let Ok(mut s) = sh.frontend_stats.lock() {
+        s.add(&stack.gateway.frontend_stats());
+    }
     if let Ok(mut w) = sh.warnings.lock() {
         for g in stack.gateway.warnings() {
             w.insert((g.code, g.file), g.message);
@@ -1507,6 +1572,7 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
         overheads: Mutex::new(Vec::new()),
         between_tests_hits: Default::default(),
         late_requests: Default::default(),
+        frontend_stats: Mutex::new(Default::default()),
         notices: Mutex::new(Vec::new()),
     };
     let startup_ms = t0.elapsed().as_millis() as u64;
@@ -1603,6 +1669,7 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
     let crashes = sh.crashes.load(Ordering::SeqCst);
     let workers_stopped = sh.workers_stopped.load(Ordering::SeqCst);
     let overheads = sh.overheads.into_inner().unwrap_or_default();
+    let frontend_stats = sh.frontend_stats.into_inner().unwrap_or_default();
     let mut warnings = sh.warnings.into_inner().unwrap_or_default();
     let mut header = sh
         .header
@@ -1621,6 +1688,17 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
             ("late_requests".into(), String::new()),
             format!("{late} backend requests finished after their test's settle window closed and were not attributed (raise run.max_settle_ms if this is expected)"),
         );
+    }
+    if let Some(f) = project
+        .cfg
+        .frontend
+        .as_ref()
+        .filter(|f| f.mode == rd_config::FrontendMode::Proxy)
+    {
+        for (code, message) in frontend_warnings(&frontend_stats, scan.frontend.len(), f.sourcemaps)
+        {
+            warnings.insert((code.into(), String::new()), message);
+        }
     }
     // Results in the listing's order, whichever worker ran them.
     let position: HashMap<&str, usize> = tests
@@ -1843,5 +1921,62 @@ mod tests {
             .map(|b| b.iter().map(|&i| tests[i].title.as_str()).collect())
             .collect();
         assert_eq!(titles, vec![vec!["a", "d"], vec!["b", "c"]]);
+    }
+
+    #[test]
+    fn frontend_warnings_name_the_cause_and_the_fix() {
+        let quiet = rd_gateway::FrontendStats {
+            pages: 5,
+            scripts: 9,
+            instrumented: 2,
+            library: 7,
+            hits: 40,
+            ..Default::default()
+        };
+        assert!(frontend_warnings(&quiet, 3, true).is_empty());
+        // `next start` without browser source maps.
+        let next = rd_gateway::FrontendStats {
+            pages: 4,
+            scripts: 8,
+            no_map: 6,
+            next_no_map: 6,
+            library: 2,
+            ..Default::default()
+        };
+        let w = frontend_warnings(&next, 3, true);
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].0, "frontend_not_instrumented");
+        assert!(
+            w[0].1.contains("productionBrowserSourceMaps: true"),
+            "{}",
+            w[0].1
+        );
+        assert!(
+            w[0].1.contains("(6 with no source map, 2 library code)"),
+            "{}",
+            w[0].1
+        );
+        // No frontend files: nothing to instrument, nothing to say.
+        assert!(frontend_warnings(&next, 0, true).is_empty());
+        let codes = |s: &rd_gateway::FrontendStats| -> Vec<&str> {
+            frontend_warnings(s, 3, true)
+                .into_iter()
+                .map(|w| w.0)
+                .collect()
+        };
+        let cdn = rd_gateway::FrontendStats {
+            pages: 2,
+            ..Default::default()
+        };
+        assert_eq!(codes(&cdn), vec!["frontend_no_scripts"]);
+        let dark = rd_gateway::FrontendStats {
+            pages: 2,
+            scripts: 3,
+            instrumented: 1,
+            dev_server_errors: 2,
+            error_samples: vec!["GET /_next/static/chunks/a.js: closed".into()],
+            ..Default::default()
+        };
+        assert_eq!(codes(&dark), vec!["frontend_no_hits", "dev_server_errors"]);
     }
 }

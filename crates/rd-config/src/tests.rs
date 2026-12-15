@@ -558,6 +558,24 @@ e2e: { root: tests }
 }
 
 #[test]
+fn frontend_docker_takes_a_path_map() {
+    let dir = project();
+    let text = "version: 1
+frontend: { root: frontend/src, mode: proxy, docker: { service: web, port: 3000, path_map: { /app: frontend } } }
+e2e: { root: tests }
+";
+    let c = load_text(dir.path(), "relicdig.yaml", text).unwrap();
+    let d = c.frontend.unwrap().docker.unwrap();
+    assert_eq!(d.path_map.get("/app").map(String::as_str), Some("frontend"));
+    let bad = text.replace("/app: frontend", "app: frontend");
+    let p = problems(dir.path(), "relicdig.yaml", &bad);
+    assert!(
+        p.contains("frontend.docker.path_map: `app` is not an absolute container path"),
+        "{p}"
+    );
+}
+
+#[test]
 fn docker_errors_name_the_fix() {
     let dir = project();
     let text = "version: 1

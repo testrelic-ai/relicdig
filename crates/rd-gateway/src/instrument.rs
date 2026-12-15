@@ -64,6 +64,31 @@ pub fn instrument_js_masked(
     prelude: &str,
     mask: Option<&[bool]>,
 ) -> Instrumented {
+    instrument_js_opts(text, file, file_idx, Some(prelude), mask)
+}
+
+/// The script with the prelude put in once, after any hashbang and
+/// directive prologue, and the byte it went in at.
+pub fn insert_prelude(text: &str, prelude: &str) -> (String, usize) {
+    let at = prologue_end(text);
+    let mut out = String::with_capacity(text.len() + prelude.len() + 3);
+    out.push_str(&text[..at]);
+    out.push(';');
+    out.push_str(prelude);
+    out.push_str(";\n");
+    out.push_str(&text[at..]);
+    (out, at)
+}
+
+/// Like [`instrument_js_masked`]; `prelude: None` adds counters only (for
+/// code inside an `eval` string, whose chunk gets the prelude once).
+pub fn instrument_js_opts(
+    text: &str,
+    file: &ScannedFile,
+    file_idx: u32,
+    prelude: Option<&str>,
+    mask: Option<&[bool]>,
+) -> Instrumented {
     let mut inserts: Vec<Insert> = Vec::with_capacity(file.blocks.len() * 2 + 1);
     for (i, b) in file.blocks.iter().enumerate() {
         if mask.is_some_and(|m| !m.get(i).copied().unwrap_or(false)) {
@@ -109,12 +134,14 @@ pub fn instrument_js_masked(
             Counter::Body { .. } | Counter::None => {}
         }
     }
-    inserts.push(Insert {
-        pos: prologue_end(text),
-        closing: false,
-        order: i64::MIN,
-        text: format!(";{prelude};\n"),
-    });
+    if let Some(prelude) = prelude {
+        inserts.push(Insert {
+            pos: prologue_end(text),
+            closing: false,
+            order: i64::MIN,
+            text: format!(";{prelude};\n"),
+        });
+    }
     inserts.sort_by(|a, b| {
         a.pos
             .cmp(&b.pos)
