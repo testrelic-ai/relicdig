@@ -192,6 +192,75 @@ fn scan_puts_next_js_files_in_their_tiers() {
         ));
 }
 
+/// `framework: auto` looks for next.config only up to the frontend's own
+/// package: a Vite frontend in `web/src` next to a repository-root
+/// next.config.js keeps every file, `app/layout.tsx` and `'use server'`
+/// files included.
+#[test]
+fn a_next_config_above_the_frontend_s_package_is_not_its_own() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let write = |rel: &str, text: &str| {
+        let p = d.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    write("next.config.js", "module.exports = {};\n");
+    write("package.json", "{}\n");
+    write(
+        "web/package.json",
+        "{ \"scripts\": { \"dev\": \"vite\" } }\n",
+    );
+    write(
+        "web/src/app/layout.tsx",
+        "export default function Layout() {\n  return null;\n}\n",
+    );
+    write(
+        "web/src/app/page.tsx",
+        "export default function Page() {\n  return null;\n}\n",
+    );
+    write(
+        "web/src/lib/send.ts",
+        "'use server';\nexport async function send() {\n  return 1;\n}\n",
+    );
+    write("tests/a.spec.js", "test('a', async () => {});\n");
+    write(
+        "relicdig.yaml",
+        "version: 1\nproject: vite-app\nfrontend: { root: web/src, mode: proxy, proxy: { upstream: \"http://127.0.0.1:1\" } }\ne2e: { root: tests }\n",
+    );
+    let run_dir = d.join(".relicdig");
+    let out = bin()
+        .current_dir(d)
+        .args(["scan", "--json", "--run-dir"])
+        .arg(&run_dir)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let text = String::from_utf8(out).unwrap();
+    assert!(!text.contains("Next.js:"), "{text}");
+    let done = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .find(|v| v["event"] == "scan_done")
+        .expect("scan_done event");
+    let paths: Vec<&str> = done["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "web/src/app/layout.tsx",
+            "web/src/app/page.tsx",
+            "web/src/lib/send.ts"
+        ]
+    );
+}
+
 #[test]
 fn invalid_config_exits_2_with_line_numbers() {
     let tmp = tempfile::tempdir().unwrap();

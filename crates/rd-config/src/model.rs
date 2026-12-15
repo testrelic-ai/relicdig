@@ -233,7 +233,8 @@ impl FrontendMode {
 #[serde(rename_all = "lowercase")]
 pub enum Framework {
     /// `next` when a `next.config.*` file is in the frontend root or a folder
-    /// above it, up to the source folder; else `none`.
+    /// above it, up to the frontend's own package (the nearest folder with a
+    /// `package.json`) and never above the source folder; else `none`.
     #[default]
     Auto,
     Next,

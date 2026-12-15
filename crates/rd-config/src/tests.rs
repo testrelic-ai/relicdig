@@ -660,6 +660,58 @@ fn next_configs_are_found_from_the_root_up_to_the_source() {
     assert!(c.frontend.unwrap().next_config(src).is_some());
 }
 
+/// The critic's case: a next.config.js at the repository root and a Vite
+/// frontend with its own package in `web/src` is not Next.js.
+#[test]
+fn next_configs_stop_at_the_frontend_s_own_package() {
+    let dir = project();
+    let src = dir.path();
+    std::fs::create_dir_all(src.join("web/src/app")).unwrap();
+    std::fs::write(src.join("next.config.js"), "module.exports = {};\n").unwrap();
+    std::fs::write(src.join("package.json"), "{}\n").unwrap();
+    std::fs::write(src.join("web/package.json"), "{}\n").unwrap();
+    assert_eq!(find_next_config(&src.join("web/src"), src), None);
+    let c = load_text(
+        src,
+        "relicdig.yaml",
+        "version: 1\nfrontend: { root: web/src, mode: proxy, proxy: { upstream: \"http://127.0.0.1:1\" } }\ne2e: { root: tests }\n",
+    )
+    .unwrap();
+    assert_eq!(c.frontend.unwrap().next_config(src), None);
+    // The package's own config is found, also from below it.
+    std::fs::write(src.join("web/next.config.mjs"), "export default {};\n").unwrap();
+    assert_eq!(
+        find_next_config(&src.join("web/src/app"), src),
+        Some(normalize(&src.join("web/next.config.mjs")))
+    );
+    // A frontend root that is the package folder itself.
+    assert_eq!(
+        find_next_config(&src.join("web"), src),
+        Some(normalize(&src.join("web/next.config.mjs")))
+    );
+    // With no package.json below it, the search still stops at the source.
+    std::fs::remove_file(src.join("web/package.json")).unwrap();
+    std::fs::remove_file(src.join("web/next.config.mjs")).unwrap();
+    assert_eq!(
+        find_next_config(&src.join("web/src"), src),
+        Some(normalize(&src.join("next.config.js")))
+    );
+    // `framework: next` with no config: the package folder is the Next.js
+    // folder, not the root.
+    std::fs::remove_file(src.join("next.config.js")).unwrap();
+    std::fs::write(src.join("web/package.json"), "{}\n").unwrap();
+    let c = load_text(
+        src,
+        "relicdig.yaml",
+        "version: 1\nfrontend: { root: web/src/app, framework: next, mode: proxy, proxy: { upstream: \"http://127.0.0.1:1\" } }\ne2e: { root: tests }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        c.frontend.unwrap().next_config(src),
+        Some(normalize(&src.join("web")).join("next.config.js"))
+    );
+}
+
 #[test]
 fn proxy_backend_and_process_errors_name_the_fix() {
     let dir = project();
