@@ -5,18 +5,23 @@
 //!
 //! - Server-only files are no part of the frontend: `'use server'` files,
 //!   files that import `server-only`, App Router special files without
-//!   `'use client'` (`page`, `layout`, `route`, …), `pages/api/**`,
+//!   `'use client'` (`page`, `layout`, `route`, …) and metadata files
+//!   written in code (`sitemap`, `robots`, `manifest`, `icon`,
+//!   `opengraph-image`, …), `pages/api/**`, `pages/_document`,
 //!   `middleware`, `proxy` and `instrumentation`, and `next.config.*`.
 //! - `'use client'` files are no part of a backend that is the frontend's
 //!   dev server (`frontend.proxy.backend`): their browser code is the
 //!   frontend's, and their server-side render is not counted.
-//! - Everything else (shared modules) is in both tiers; the backend's copy
-//!   gets scoped IDs.
+//! - Everything else is in both tiers; the backend's copy gets scoped IDs.
+//!   That includes Server Components that are not special files (a
+//!   component without a directive that only `page.tsx` imports): their
+//!   frontend copy can never run. Telling them apart from shared modules
+//!   needs the import graph, which is not read.
 //!
 //! Path rules apply inside the Next.js folder only (where `next.config.*`
 //! is): App Router files under its `app/` or `src/app/`, `pages/api/**`
-//! under its `pages/` or `src/pages/`, and `middleware`, `proxy` and
-//! `instrumentation` in the folder itself or its `src/`.
+//! and `_document` under its `pages/` or `src/pages/`, and `middleware`,
+//! `proxy` and `instrumentation` in the folder itself or its `src/`.
 //!
 //! [`next_runs`] finds the `next` calls behind a start command, for doctor.
 
@@ -32,17 +37,37 @@ const APP_SPECIAL: &[&str] = &[
     "template",
     "default",
     "not-found",
+    "global-not-found",
     "loading",
     "route",
     "forbidden",
     "unauthorized",
 ];
 
+/// App Router metadata files written in code, which run on the server only,
+/// in any folder under `app/`. The image ones may end in a digit (`icon1`).
+const APP_METADATA: &[&str] = &["sitemap"];
+const APP_METADATA_IMAGES: &[&str] = &["icon", "apple-icon", "opengraph-image", "twitter-image"];
+
+/// Metadata files that count only in `app/` itself.
+const APP_ROOT_METADATA: &[&str] = &["robots", "manifest"];
+
 /// Files at the project root (or in `src/`) that run on the server only.
 const ROOT_SERVER: &[&str] = &["middleware", "proxy", "instrumentation"];
 
 fn stem_and_ext(name: &str) -> (&str, &str) {
     name.rsplit_once('.').unwrap_or((name, ""))
+}
+
+/// An App Router metadata file: `sitemap`, `icon1`, `robots` in `app/`, ….
+fn app_metadata(stem: &str, in_app_root: bool) -> bool {
+    let image = |s: &str| {
+        let s = s.strip_suffix(|c: char| c.is_ascii_digit()).unwrap_or(s);
+        APP_METADATA_IMAGES.contains(&s)
+    };
+    APP_METADATA.contains(&stem)
+        || image(stem)
+        || (in_app_root && APP_ROOT_METADATA.contains(&stem))
 }
 
 /// True for a file that runs only on the server. `rel` is the file's path
@@ -71,8 +96,12 @@ pub fn server_only(f: &ScannedFile, rel: Option<&str>) -> bool {
     if rel.starts_with("pages/api/") || rel.starts_with("src/pages/api/") {
         return true;
     }
+    if (dir == "pages" || dir == "src/pages") && stem == "_document" {
+        return true;
+    }
     let in_app = rel.starts_with("app/") || rel.starts_with("src/app/");
-    in_app && APP_SPECIAL.contains(&stem) && !d.use_client
+    let in_app_root = dir == "app" || dir == "src/app";
+    in_app && !d.use_client && (APP_SPECIAL.contains(&stem) || app_metadata(stem, in_app_root))
 }
 
 /// True for a file whose code a linked backend does not report.
@@ -447,6 +476,29 @@ mod tests {
             ("instrumentation.ts", plain, true),
             ("next.config.ts", "export default {};\n", true),
             ("components/page.tsx", plain, false),
+            ("app/global-not-found.tsx", plain, true),
+            // Metadata files written in code run on the server only.
+            ("app/sitemap.ts", plain, true),
+            ("app/blog/sitemap.ts", plain, true),
+            ("app/robots.ts", plain, true),
+            ("src/app/manifest.ts", plain, true),
+            ("app/icon.tsx", plain, true),
+            ("app/icon1.tsx", plain, true),
+            ("app/shop/opengraph-image.tsx", plain, true),
+            ("app/twitter-image2.tsx", plain, true),
+            ("src/app/apple-icon.tsx", plain, true),
+            // robots and manifest only in app/ itself; other names stay.
+            ("app/blog/robots.ts", plain, false),
+            ("app/shop/manifest.ts", plain, false),
+            ("app/icon12.tsx", plain, false),
+            ("app/Icon.tsx", plain, false),
+            ("app/icons.tsx", plain, false),
+            ("components/sitemap.ts", plain, false),
+            // The Pages Router's document renders on the server only.
+            ("pages/_document.tsx", plain, true),
+            ("src/pages/_document.js", plain, true),
+            ("pages/_app.tsx", plain, false),
+            ("pages/blog/_document.tsx", plain, false),
             // Special names count only in the Next.js folder's own app/,
             // pages/ and root (or src/).
             ("web/src/app/layout.tsx", plain, false),
