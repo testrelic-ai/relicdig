@@ -129,6 +129,12 @@ impl MapRemap {
         })
     }
 
+    /// True when some code of 0-based `line` of the file is in the script.
+    pub fn maps_line(&self, line: u32) -> bool {
+        let i = self.pairs.partition_point(|p| p.0 < line);
+        self.pairs.get(i).is_some_and(|p| p.0 == line)
+    }
+
     /// Every script byte the code at `orig` (a byte of the file) went to:
     /// from the nearest mapped byte at or before it on its line, moved on by
     /// the distance, or else the first mapped byte after it on that line.
@@ -159,11 +165,17 @@ impl MapRemap {
 }
 
 /// Coverage of `file` from one bundled script, painted once for all its files.
+/// A line the map says nothing about (a JSX closing tag, a type the compiler
+/// dropped) takes the status of the block it belongs to.
 pub fn correlate_mapped(file: &ScannedFile, paint: &Painting, remap: &MapRemap) -> FileCoverage {
     let hit = |orig: usize| remap.to_generated(orig).into_iter().any(|g| paint.hit(g));
     let block_hit: Vec<bool> = file.blocks.iter().map(|b| hit(b.probe)).collect();
     finish(file, &block_hit, |i| {
-        file.lines[i].first_code.is_some_and(hit)
+        if remap.maps_line(i as u32) {
+            file.lines[i].first_code.is_some_and(hit)
+        } else {
+            file.lines[i].owner.is_some_and(|o| block_hit[o])
+        }
     })
 }
 

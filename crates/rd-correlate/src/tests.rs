@@ -497,3 +497,24 @@ fn one_file_byte_can_go_to_several_script_bytes() {
     let c = correlate_mapped(&file, &Painting::new(script, &[second]), &remap);
     assert_eq!(names(&file, &c), ["f()"]);
 }
+
+#[test]
+fn a_line_with_no_mapping_follows_its_block() {
+    // Line 3 (`a,`, like a JSX closing tag) has no mapping; the function ran.
+    let disk = "export function f(a: number) {\n  return g(\n    a,\n  );\n}\n";
+    let file = scan_source("web", "f.ts", Lang::TypeScript, disk).unwrap();
+    // Not the whole script, so the function's range is not the top level.
+    let script = "function f(a){return g(a)};";
+    let map = serde_json::json!({
+        "version": 3, "sources": ["f.ts"], "names": [], "mappings": "AAAA,cACE"
+    });
+    let map = rd_srcmap::SourceMap::parse(map.to_string().as_bytes()).unwrap();
+    let remap = MapRemap::new(script, &map, &[0], disk).unwrap();
+    assert!(remap.maps_line(1) && !remap.maps_line(2));
+    let ran = func("f", &[(0, 26, 1)]);
+    let c = correlate_mapped(&file, &Painting::new(script, &[ran]), &remap);
+    assert_eq!(c.lines_hit, [1, 2, 3]);
+    let idle = func("f", &[(0, 26, 0)]);
+    let c = correlate_mapped(&file, &Painting::new(script, &[idle]), &remap);
+    assert_eq!(c.lines_miss, [1, 2, 3]);
+}
