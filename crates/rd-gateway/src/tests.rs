@@ -289,6 +289,11 @@ async fn proxy_fixture(keep_maps: bool) -> ProxyFixture {
     })
     .to_string();
     let evals = eval_chunk_fixture();
+    // A webpack HMR update: the same eval modules in another wrapper.
+    let hot = format!(
+        "self[\"webpackHotUpdateshop\"](\"main\", {{\"./src/app.ts\": ((m) => {{\neval({});\n}})}});\n",
+        serde_json::to_string("function pay(n) {\n  if (!n) {\n    return 0;\n  }\n  return n * 3;\n}\n\n//# sourceURL=webpack://shop/./src/app.ts?").unwrap()
+    );
     let lib_evals = format!(
         "eval({});\n",
         serde_json::to_string(
@@ -304,8 +309,13 @@ async fn proxy_fixture(keep_maps: bool) -> ProxyFixture {
     };
     let upstream = Router::new().fallback(any(move |req: axum::extract::Request| {
         let (inline, external, map, gz) = (inline.clone(), external.clone(), map.clone(), gz.clone());
-        let (indexed, index_map, evals, lib_evals) =
-            (indexed.clone(), index_map.clone(), evals.clone(), lib_evals.clone());
+        let (indexed, index_map, evals, lib_evals, hot) = (
+            indexed.clone(),
+            index_map.clone(),
+            evals.clone(),
+            lib_evals.clone(),
+            hot.clone(),
+        );
         async move {
             let js = [(header::CONTENT_TYPE, "text/javascript")];
             match req.uri().path() {
@@ -326,6 +336,7 @@ async fn proxy_fixture(keep_maps: bool) -> ProxyFixture {
                 "/src/idx.js.map" => ([(header::CONTENT_TYPE, "application/json")], index_map).into_response(),
                 "/main.js" => (js, evals).into_response(),
                 "/vendor.js" => (js, lib_evals).into_response(),
+                "/main.1a2b.hot-update.js" => (js, hot).into_response(),
                 "/node_modules/.vite/deps/lib.js" => (js, "export function lib() { return 1; }\n").into_response(),
                 "/src/other.js" => (js, "export function other() { return 1; }\n").into_response(),
                 "/hmr" => {
@@ -703,6 +714,29 @@ async fn proxy_instruments_eval_modules_and_puts_them_back() {
 }
 
 #[tokio::test]
+async fn webpack_hot_updates_get_counters_too() {
+    let f = proxy_fixture(false).await;
+    let (_, _, js) = get_full(&f.gw, "/main.1a2b.hot-update.js").await;
+    let modules = eval_modules(&js);
+    assert!(modules[0].contains("pay(n) {__rd("), "{js}");
+    let hits = hit_all(&f.gw, &f.nonce, &js).await;
+    assert_eq!(hits.len(), 2, "pay() and its if branch, by name");
+}
+
+#[tokio::test]
+async fn eval_modules_can_keep_a_rewritten_map() {
+    let f = proxy_fixture(true).await;
+    let (_, _, js) = get_full(&f.gw, "/main.js").await;
+    let module = &eval_modules(&js)[1];
+    let c = rd_srcmap::find_comment(module).expect("a fresh map comment in the module");
+    let map = rd_srcmap::SourceMap::parse(&rd_srcmap::data_url(&c.url).unwrap()).unwrap();
+    let starts = rd_srcmap::line_starts(module);
+    let at = module.find("return n * 2;").unwrap();
+    let (line, col) = rd_srcmap::position(module, &starts, at);
+    assert_eq!(map.lookup(line, col), Some((0, 4, 2)));
+}
+
+#[tokio::test]
 async fn proxy_counts_scripts_by_reason() {
     let f = proxy_fixture(false).await;
     get_full(&f.gw, "/").await;
@@ -853,12 +887,18 @@ async fn next_dev_origin_is_rewritten_on_next_paths_only() {
 
 #[tokio::test]
 async fn linked_backend_requests_are_in_flight_and_recorded() {
-    let upstream = Router::new().fallback(any(|req: axum::extract::Request| async move {
-        if req.uri().path() == "/slow" {
-            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    // `/slow` answers once the test has seen it in flight.
+    let release = Arc::new(tokio::sync::Notify::new());
+    let gate = release.clone();
+    let upstream = Router::new().fallback(any(move |req: axum::extract::Request| {
+        let gate = gate.clone();
+        async move {
+            if req.uri().path() == "/slow" {
+                gate.notified().await;
+            }
+            let tp = req.headers().get("traceparent").is_some();
+            format!("traceparent={tp}")
         }
-        let tp = req.headers().get("traceparent").is_some();
-        format!("traceparent={tp}")
     }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -880,8 +920,13 @@ async fn linked_backend_requests_are_in_flight_and_recorded() {
         let gw = gw.clone();
         tokio::spawn(async move { get(&gw, "/slow").await })
     };
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    // On a busy machine a new loopback connection can take many seconds.
+    let waited = std::time::Instant::now();
+    while gw.activity().inflight == 0 && waited.elapsed() < std::time::Duration::from_secs(60) {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     assert_eq!(gw.activity().inflight, 1, "a GET counts as in flight");
+    release.notify_one();
     let (_, body) = slow.await.unwrap();
     assert_eq!(body, "traceparent=false", "a page GET is not recorded");
     let (status, body) = request(&gw, "POST", "/cart", Bytes::from_static(b"x")).await;
