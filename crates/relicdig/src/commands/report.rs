@@ -256,3 +256,85 @@ pub fn run(global: &Global, args: &ReportArgs, out: &Out) -> Result<Code> {
     out.result(&format!("{} (run {id})", rd_report::one_line(&results)));
     Ok(Code::Success)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Results for a local source at `dir`: `app/shared.ts` in the frontend
+    /// and in backend `next` (scoped IDs), plus `app/route.ts`.
+    fn two_tiers(dir: &Path, shared_sha: &str) -> Results {
+        let record = |id: &str, tier: &str, path: &str, sha: &str, backend: Option<&str>| {
+            json!({
+                "id": id, "tier": tier, "source": "local", "path": path, "sha256": sha,
+                "backend": backend, "scope": backend.map(|b| format!("backend:{b}")),
+                "blocks": [{ "id": format!("b_{id}"), "kind": "function", "name": "fmt()",
+                             "start_line": 1, "end_line": 3, "parent": null }],
+                "code_lines": [1, 2, 3]
+            })
+        };
+        let route = std::fs::read(dir.join("app/route.ts")).unwrap();
+        serde_json::from_value(json!({
+            "schema_version": 1,
+            "tool": { "name": "relicdig", "version": "0.0.0" },
+            "run": { "id": "r", "project": "p", "started_at": "2026-12-15T00:00:00Z",
+                     "workers": 1, "mode": "spawn", "config_sha256": "c" },
+            "sources": [{ "name": "local", "kind": "local", "path": dir.display().to_string() }],
+            "files": [
+                record("f_shared", "frontend", "app/shared.ts", shared_sha, None),
+                record("f_shared_next", "backend", "app/shared.ts", shared_sha, Some("next")),
+                record("f_route", "backend", "app/route.ts", &rd_model::sha256_hex(&route), Some("next")),
+            ],
+            "tests": [],
+            "warnings": []
+        }))
+        .unwrap()
+    }
+
+    /// One file in two tiers: its source is read once, both records get
+    /// it, and the HTML report embeds it once.
+    #[test]
+    fn a_file_in_two_tiers_is_read_and_embedded_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        std::fs::create_dir_all(dir.join("app")).unwrap();
+        let shared = "export function fmt() {\n  return 'SHARED-MARKER';\n}\n";
+        std::fs::write(dir.join("app/shared.ts"), shared).unwrap();
+        std::fs::write(
+            dir.join("app/route.ts"),
+            "export function POST() {\n  return 1;\n}\n",
+        )
+        .unwrap();
+        let results = two_tiers(dir, &rd_model::sha256_hex(shared.as_bytes()));
+        let (src, problems) = sources(&results);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(src.len(), 3);
+        assert_eq!(src["f_shared"], shared);
+        assert_eq!(src["f_shared_next"], shared);
+        let report = dir.join("report");
+        write_report(
+            &report,
+            &HtmlInput {
+                results: &results,
+                sources: src,
+                redacted: false,
+                impact: None,
+                suggestions: None,
+                prompt: None,
+                ai: None,
+            },
+        )
+        .unwrap();
+        let data = std::fs::read_to_string(report.join("data.js")).unwrap();
+        assert_eq!(data.matches("SHARED-MARKER").count(), 1, "{data}");
+        assert_eq!(data.matches("return 1;").count(), 1);
+        // A file changed since the run is read (and reported) once too.
+        let stale = two_tiers(dir, "0000");
+        let (src, problems) = sources(&stale);
+        assert_eq!(src["f_shared_next"], shared);
+        assert_eq!(
+            problems,
+            ["app/shared.ts changed since the run; the report shows the current file"]
+        );
+    }
+}

@@ -137,11 +137,14 @@ fn record(
 /// record stands for the path; the others' block IDs map onto its blocks.
 struct PathFile<'a> {
     first: &'a FileRecord,
+    /// Every record of the path, in `results.files` order.
+    records: Vec<&'a FileRecord>,
     /// Block ID in any record of the path -> block ID in `first`.
     blocks: HashMap<&'a str, &'a str>,
 }
 
-/// File ID -> index into the returned paths, in `results.files` order.
+/// The records grouped by path, in one pass over `results.files`, and file
+/// ID -> index into the returned paths.
 fn paths(results: &Results) -> (Vec<PathFile<'_>>, HashMap<&str, usize>) {
     let mut out: Vec<PathFile<'_>> = Vec::new();
     let mut by_path: HashMap<(&str, &str), usize> = HashMap::new();
@@ -152,11 +155,13 @@ fn paths(results: &Results) -> (Vec<PathFile<'_>>, HashMap<&str, usize>) {
             .or_insert_with(|| {
                 out.push(PathFile {
                     first: f,
+                    records: Vec::new(),
                     blocks: HashMap::new(),
                 });
                 out.len() - 1
             });
         let p = &mut out[i];
+        p.records.push(f);
         // The same text scans to the same blocks in the same order; else
         // pair them by kind, name and line.
         let same = f.sha256 == p.first.sha256 && f.blocks.len() == p.first.blocks.len();
@@ -248,11 +253,7 @@ pub fn render(results: &Results, base: Option<&Path>) -> String {
     // Merged over all tests: counts are numbers of tests.
     for (pi, p) in paths.iter().enumerate() {
         let mut lines: BTreeMap<u32, u32> = BTreeMap::new();
-        for f in results
-            .files
-            .iter()
-            .filter(|f| by_id.get(f.id.as_str()) == Some(&pi))
-        {
+        for f in &p.records {
             for l in &f.code_lines {
                 lines.insert(*l, 0);
             }

@@ -1494,37 +1494,57 @@ pub const NEXT_CONFIG_NAMES: &[&str] = &[
     "next.config.mts",
 ];
 
-/// The first `next.config.*` in `from` or a folder above it, up to and
-/// including `stop` (the source folder). None when `from` is not inside
-/// `stop` and has no config itself.
-pub fn find_next_config(from: &Path, stop: &Path) -> Option<PathBuf> {
+/// The folders `from`, then each one above it up to the frontend's own
+/// package: the nearest folder with a `package.json`, or `stop` (the source
+/// folder) when there is none. Never above `stop`; only `from` itself when
+/// it is not inside `stop`.
+fn package_folders(from: &Path, stop: &Path) -> Vec<PathBuf> {
     let stop = normalize(stop);
     let mut dir = normalize(from);
+    let mut out = Vec::new();
     loop {
-        for name in NEXT_CONFIG_NAMES {
-            let p = dir.join(name);
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-        if dir == stop || !dir.starts_with(&stop) || !dir.pop() {
-            return None;
+        out.push(dir.clone());
+        if dir.join("package.json").is_file()
+            || dir == stop
+            || !dir.starts_with(&stop)
+            || !dir.pop()
+        {
+            return out;
         }
     }
+}
+
+/// The first `next.config.*` in `from` or a folder above it, up to the
+/// nearest folder with a `package.json` (the frontend's own package) and
+/// never above `stop` (the source folder). A config in a parent package
+/// (a repository root) belongs to another app.
+pub fn find_next_config(from: &Path, stop: &Path) -> Option<PathBuf> {
+    package_folders(from, stop).into_iter().find_map(|dir| {
+        NEXT_CONFIG_NAMES
+            .iter()
+            .map(|name| dir.join(name))
+            .find(|p| p.is_file())
+    })
 }
 
 impl Frontend {
     /// The Next.js config this frontend uses, when its framework is `next`,
     /// or `auto` and a `next.config.*` is found (see [`find_next_config`]).
-    /// For `next` without a config file found, the root itself stands in.
+    /// For `next` without a config file found, the package folder (else the
+    /// root) stands in.
     pub fn next_config(&self, source_dir: &Path) -> Option<PathBuf> {
         let root = normalize(&source_dir.join(&self.root));
         match self.framework {
             Framework::None => None,
             Framework::Auto => find_next_config(&root, source_dir),
-            Framework::Next => Some(
-                find_next_config(&root, source_dir).unwrap_or_else(|| root.join("next.config.js")),
-            ),
+            Framework::Next => Some(find_next_config(&root, source_dir).unwrap_or_else(|| {
+                let folders = package_folders(&root, source_dir);
+                let package = folders
+                    .iter()
+                    .find(|d| d.join("package.json").is_file())
+                    .unwrap_or(&root);
+                package.join("next.config.js")
+            })),
         }
     }
 }

@@ -394,18 +394,18 @@ impl Project {
         let Some(next_dir) = self.next_dir()? else {
             return Ok(());
         };
-        let rel = |f: &ScannedFile| -> String {
+        // The file's path in the Next.js folder; None outside it.
+        let rel = |f: &ScannedFile| -> Option<String> {
             let abs = self
                 .source_dirs
                 .get(&f.source)
-                .map(|d| rd_config::normalize(&d.join(&f.path)));
-            abs.as_deref()
-                .and_then(|a| a.strip_prefix(&next_dir).ok())
+                .map(|d| rd_config::normalize(&d.join(&f.path)))?;
+            abs.strip_prefix(&next_dir)
+                .ok()
                 .map(|r| r.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_else(|| f.path.clone())
         };
         let before = frontend.len();
-        frontend.retain(|f| !crate::nextjs::server_only(f, &rel(f)));
+        frontend.retain(|f| !crate::nextjs::server_only(f, rel(f).as_deref()));
         let left = before - frontend.len();
         if left > 0 {
             notes.push(format!(
