@@ -1037,6 +1037,12 @@ fn validate(
                     "`process` is for backends RelicDig starts; in Docker the image's NODE_OPTIONS decide".into(),
                     "remove `process`".into(),
                 );
+            } else if b.entry.is_some() {
+                push(
+                    &format!("{bp}.process"),
+                    "`process` is for backends started with `start`; with `entry` RelicDig measures the `node` process it starts".into(),
+                    "start the backend with `start: <command>`, or remove `process`".into(),
+                );
             } else if p.trim().is_empty() {
                 push(
                     &format!("{bp}.process"),

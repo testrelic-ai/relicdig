@@ -737,6 +737,18 @@ backend:
 e2e: { root: tests }
 ";
     insta::assert_snapshot!(problems(dir.path(), "relicdig.yaml", text));
+    // With `entry` RelicDig starts `node` itself, so `process` would do nothing.
+    let text = "version: 1
+backend:
+  - { name: api, root: backend/src, runtime: node, entry: backend/src/server.js, process: '**/worker.js' }
+e2e: { root: tests }
+";
+    let p = problems(dir.path(), "relicdig.yaml", text);
+    assert!(
+        p.contains("backend[0].process: `process` is for backends started with `start`")
+            && p.contains("fix: start the backend with `start: <command>`, or remove `process`"),
+        "{p}"
+    );
 }
 
 #[test]
