@@ -376,9 +376,8 @@ impl Stack {
                 )
             })?;
             let source_dir = project.source_dir(&f.source)?.to_path_buf();
-            // TODO(gateway track): set `ProxyConfig.linked_backend = Some(name.clone())`
-            // once rd-gateway has it, so requests through the frontend proxy
-            // count as in flight and land in the test's `requests`.
+            // Requests through the frontend proxy count as that backend's: in
+            // flight for the settle window, and in the test's `requests`.
             proxy = Some((
                 ProxyConfig {
                     upstream: format!("http://127.0.0.1:{}", route.upstream.port()),
@@ -389,7 +388,7 @@ impl Stack {
                     keep_devtools_maps: f.keep_devtools_maps,
                     originals: originals.clone(),
                     path_map: Vec::new(),
-                    linked_backend: None,
+                    linked_backend: Some(name.clone()),
                 },
                 p.ready.clone(),
                 Duration::from_secs(p.ready_timeout_s),
