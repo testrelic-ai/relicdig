@@ -5,6 +5,7 @@
 //! credentials, the config and the settings that break per-test coverage)
 //! and print a fix for each problem. `--start` also starts the stack once.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,6 +16,7 @@ use serde_json::json;
 
 use crate::cli::{DoctorArgs, Global};
 use crate::exit::{Code, code_of};
+use crate::nextjs::{NextCommand, NextRun};
 use crate::output::{Out, Style};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -322,47 +324,146 @@ fn check_ports(r: &mut Report, cfg: &Config) {
 /// still reads `.next`.
 pub const NEXT_WORKER_RECIPE: &str = "import { PHASE_DEVELOPMENT_SERVER } from 'next/constants'; export default (phase: string) => ({ distDir: phase === PHASE_DEVELOPMENT_SERVER && process.env.RD_WORKER ? `.next-w${process.env.RD_WORKER}` : '.next' });";
 
-/// Next.js settings a run needs: `(problem, fix)` pairs. `config` is the
-/// text of `next.config.*`, `command` the one that starts Next.js.
-pub fn next_problems(config: &str, command: &str, workers: u32) -> Vec<(String, String)> {
+/// What a Next.js server or build needs: `(problem, fix)` pairs. `config`
+/// is the text of `next.config.*`, `runs` the `next` calls of one start
+/// command. `frontend`: its pages are the frontend RelicDig instruments;
+/// `measured`: RelicDig measures its server code (a Node backend).
+pub fn next_problems(
+    config: &str,
+    runs: &[NextRun],
+    workers: u32,
+    frontend: bool,
+    measured: bool,
+) -> Vec<(String, String)> {
+    let has = |c: NextCommand| runs.iter().any(|r| r.command == c);
     let mut out = Vec::new();
-    if command.contains("next dev") && workers > 1 && !config.contains("RD_WORKER") {
+    if has(NextCommand::Dev) && workers > 1 && !config.contains("RD_WORKER") {
         out.push((
             format!("run.workers is {workers}, but `next dev` allows one server per folder: the second worker stops with \"Another next dev server is already running\""),
             format!("give each worker its own distDir in next.config: {NEXT_WORKER_RECIPE}"),
         ));
     }
-    if command.contains("next start") && !config.contains("productionBrowserSourceMaps") {
+    if frontend && has(NextCommand::Start) && !config.contains("productionBrowserSourceMaps") {
         out.push((
             "`next start` serves browser code with no source maps unless next.config sets productionBrowserSourceMaps, so no frontend block can be counted".to_string(),
             "set `productionBrowserSourceMaps: true` in next.config and run `next build` again".to_string(),
         ));
     }
+    let webpack_build = runs
+        .iter()
+        .any(|r| r.command == NextCommand::Build && r.webpack);
+    if measured && webpack_build && !config.contains("serverSourceMaps") {
+        out.push((
+            "`next build --webpack` writes no source maps for server code unless next.config sets experimental.serverSourceMaps, so no server block can be counted".to_string(),
+            "set `experimental: { serverSourceMaps: true }` in next.config".to_string(),
+        ));
+    }
     out
 }
 
-/// Next.js frontends: the dev server's (or linked backend's) command against
-/// next.config.
-fn check_next(r: &mut Report, cfg: &Config) {
-    let Some(f) = &cfg.frontend else { return };
-    let dirs = rd_config::local_source_dirs(cfg);
-    let Some(source_dir) = dirs.get(&f.source) else {
-        return;
-    };
-    let Some(config) = f.next_config(source_dir) else {
-        return;
-    };
-    let text = std::fs::read_to_string(&config).unwrap_or_default();
-    let command = f.proxy.as_ref().and_then(|p| {
-        p.start.clone().or_else(|| {
-            let name = p.backend.as_ref()?;
-            cfg.backends.iter().find(|b| &b.name == name)?.start.clone()
+/// A start command that runs Next.js, and the next.config it reads.
+struct NextUse {
+    runs: Vec<NextRun>,
+    config: Option<PathBuf>,
+    text: String,
+}
+
+/// The `next` calls of `command` run in `cwd` (npm, pnpm, yarn and bun
+/// scripts read from package.json), with the config of the folder Next.js
+/// runs in, else `fallback`. None when the command does not run Next.js.
+fn next_use(command: &str, cwd: &Path, fallback: Option<PathBuf>) -> Option<NextUse> {
+    let runs = crate::nextjs::next_runs(command, cwd);
+    if runs.is_empty() {
+        return None;
+    }
+    let config = runs
+        .iter()
+        .find_map(|r| {
+            rd_config::NEXT_CONFIG_NAMES
+                .iter()
+                .map(|n| r.dir.join(n))
+                .find(|p| p.is_file())
         })
-    });
-    let Some(command) = command else { return };
-    let problems = next_problems(&text, &command, cfg.run.workers);
-    if problems.is_empty() {
-        r.ok(format!("Next.js settings in {}", config.display()));
+        .or(fallback);
+    let text = config
+        .as_deref()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or_default();
+    Some(NextUse { runs, config, text })
+}
+
+/// The Next.js use of backend `b`'s start command, when it runs on this
+/// machine from a local source.
+fn backend_next_use(
+    cfg: &Config,
+    dirs: &BTreeMap<String, PathBuf>,
+    b: &rd_config::Backend,
+) -> Option<NextUse> {
+    if b.docker.is_some() {
+        return None;
+    }
+    let dir = dirs.get(&b.source)?;
+    // The frontend's dev server: its next.config when the folder has none.
+    let fallback = cfg
+        .frontend
+        .as_ref()
+        .filter(|_| linked_backend(cfg) == Some(b.name.as_str()))
+        .and_then(|f| f.next_config(dirs.get(&f.source)?));
+    next_use(b.start.as_deref()?, dir, fallback)
+}
+
+fn linked_backend(cfg: &Config) -> Option<&str> {
+    cfg.frontend
+        .as_ref()
+        .and_then(|f| f.proxy.as_ref())
+        .and_then(|p| p.backend.as_deref())
+}
+
+/// Next.js servers RelicDig starts (the frontend's dev server and Node
+/// backends) against their next.config.
+fn check_next(r: &mut Report, cfg: &Config) {
+    let dirs = rd_config::local_source_dirs(cfg);
+    let workers = cfg.run.workers;
+    let mut problems: Vec<(String, String)> = Vec::new();
+    let mut configs: Vec<String> = Vec::new();
+    let mut found = false;
+    let mut note = |u: &NextUse, frontend: bool, measured: bool| {
+        found = true;
+        if let Some(c) = &u.config {
+            let c = c.display().to_string();
+            if !configs.contains(&c) {
+                configs.push(c);
+            }
+        }
+        for p in next_problems(&u.text, &u.runs, workers, frontend, measured) {
+            if !problems.contains(&p) {
+                problems.push(p);
+            }
+        }
+    };
+    if let Some(f) = cfg.frontend.as_ref().filter(|f| f.docker.is_none()) {
+        let start = f.proxy.as_ref().and_then(|p| p.start.as_deref());
+        if let (Some(dir), Some(start)) = (dirs.get(&f.source), start) {
+            if let Some(u) = next_use(start, dir, f.next_config(dir)) {
+                note(&u, true, false);
+            }
+        }
+    }
+    for b in &cfg.backends {
+        if let Some(u) = backend_next_use(cfg, &dirs, b) {
+            note(
+                &u,
+                linked_backend(cfg) == Some(b.name.as_str()),
+                b.runtime == Runtime::Node,
+            );
+        }
+    }
+    if found && problems.is_empty() {
+        if configs.is_empty() {
+            r.ok("Next.js settings");
+        } else {
+            r.ok(format!("Next.js settings in {}", configs.join(", ")));
+        }
     }
     for (what, fix) in problems {
         r.warn(what, fix);
@@ -394,10 +495,17 @@ fn check_settings(r: &mut Report, cfg: &Config, e2e_root: &Path) {
             );
         }
     }
+    // A Next.js backend whose next.config reads RD_WORKER (the per-worker
+    // distDir) keeps its workers apart through the process environment.
+    let dirs = rd_config::local_source_dirs(cfg);
+    let others: Vec<&rd_config::Backend> = cfg
+        .backends
+        .iter()
+        .filter(|b| !backend_next_use(cfg, &dirs, b).is_some_and(|u| u.text.contains("RD_WORKER")))
+        .collect();
     if cfg.run.workers > 1
-        && !cfg.backends.is_empty()
-        && !cfg
-            .backends
+        && !others.is_empty()
+        && !others
             .iter()
             .any(|b| b.env.iter().any(|(_, v)| v.contains("${RD_WORKER}")))
     {
@@ -723,17 +831,144 @@ mod tests {
         assert!(python_start_problem("python manage.py runserver --noreload").is_none());
     }
 
+    fn runs(command: &str) -> Vec<NextRun> {
+        crate::nextjs::next_runs(command, Path::new("."))
+    }
+
     #[test]
     fn next_settings() {
         let recipe = "distDir: process.env.RD_WORKER ? `.next-w${process.env.RD_WORKER}` : '.next'";
-        assert!(next_problems("", "npx next dev --port ${PORT}", 1).is_empty());
-        let p = next_problems("export default {};", "npx next dev --port ${PORT}", 2);
+        let dev = runs("npx next dev --port ${PORT}");
+        assert!(next_problems("", &dev, 1, true, true).is_empty());
+        let p = next_problems("export default {};", &dev, 2, true, true);
         assert_eq!(p.len(), 1);
         assert!(p[0].1.contains("PHASE_DEVELOPMENT_SERVER"), "{}", p[0].1);
-        assert!(next_problems(recipe, "npx next dev --webpack", 4).is_empty());
-        let p = next_problems("export default {};", "npx next start --port ${PORT}", 1);
+        assert!(next_problems(recipe, &runs("npx next dev --webpack"), 4, true, true).is_empty());
+        let start = runs("npx next start --port ${PORT}");
+        let p = next_problems("export default {};", &start, 1, true, false);
         assert!(p[0].1.contains("productionBrowserSourceMaps: true"));
-        assert!(next_problems("productionBrowserSourceMaps: true", "npx next start", 3).is_empty());
+        assert!(
+            next_problems("productionBrowserSourceMaps: true", &start, 3, true, true).is_empty()
+        );
+        // A Next.js backend that is not the frontend's dev server serves no
+        // pages RelicDig instruments.
+        assert!(next_problems("export default {};", &start, 1, false, true).is_empty());
+        // `next build --webpack` writes server maps only when asked to.
+        let build = runs("next build --webpack && next start");
+        let p = next_problems("productionBrowserSourceMaps: true", &build, 1, true, true);
+        assert_eq!(p.len(), 1);
+        assert!(p[0].1.contains("serverSourceMaps: true"), "{}", p[0].1);
+        assert!(
+            next_problems(
+                "experimental: { serverSourceMaps: true }",
+                &build,
+                1,
+                false,
+                true
+            )
+            .is_empty()
+        );
+        assert!(next_problems("", &runs("next build && next start"), 1, false, true).is_empty());
+        assert!(next_problems("", &build, 1, false, false).is_empty());
+    }
+
+    /// The config at `dir/relicdig.yaml`, after writing it and the app's
+    /// package.json and next.config.ts.
+    fn next_project(dir: &Path, yaml: &str, next_config: &str) -> Config {
+        for d in ["app", "tests"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{ "scripts": { "dev": "next dev", "start": "next start", "build": "next build" } }"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("next.config.ts"), next_config).unwrap();
+        std::fs::write(dir.join("relicdig.yaml"), yaml).unwrap();
+        rd_config::load(None, dir, &|_| None).unwrap()
+    }
+
+    fn warnings(cfg: &Config) -> Vec<String> {
+        let mut r = Report::default();
+        check_next(&mut r, cfg);
+        check_settings(&mut r, cfg, &cfg.dir.join("tests"));
+        r.checks
+            .iter()
+            .filter(|c| c.level == Level::Warn)
+            .map(|c| c.what.clone())
+            .collect()
+    }
+
+    fn linked(start: &str) -> String {
+        format!(
+            "version: 1\nrun: {{ workers: 2 }}\nfrontend: {{ root: app, mode: proxy, proxy: {{ backend: next }} }}\nbackend:\n  - {{ name: next, root: app, runtime: node, start: \"{start}\" }}\ne2e: {{ root: tests }}\n"
+        )
+    }
+
+    /// The critic's case: two workers, an npm script that runs `next dev`,
+    /// and a next.config without RD_WORKER.
+    #[test]
+    fn next_checks_read_package_scripts() {
+        let plain = "export default { productionBrowserSourceMaps: true };\n";
+        for start in [
+            "npm run dev -- --port ${PORT}",
+            "npx next dev --port ${PORT}",
+            "pnpm dev --port ${PORT}",
+            "yarn dev --port ${PORT}",
+            "bun run dev --port ${PORT}",
+            "next --port ${PORT}",
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let cfg = next_project(tmp.path(), &linked(start), plain);
+            let w = warnings(&cfg);
+            assert!(
+                w.iter().any(|w| w.contains("Another next dev server")),
+                "{start}: {w:?}"
+            );
+            // The config does not read RD_WORKER, so the env warning stays.
+            assert!(
+                w.iter().any(|w| w.contains("no backend env uses")),
+                "{start}: {w:?}"
+            );
+        }
+        // `npm start` runs `next start`: browser maps are needed.
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = next_project(tmp.path(), &linked("npm start"), "export default {};\n");
+        let w = warnings(&cfg);
+        assert!(
+            w.iter().any(|w| w.contains("productionBrowserSourceMaps")),
+            "{w:?}"
+        );
+        assert!(
+            !w.iter().any(|w| w.contains("Another next dev server")),
+            "{w:?}"
+        );
+    }
+
+    /// With the per-worker distDir, neither warning: the recipe reads
+    /// RD_WORKER from the process environment, not from `backend.env`.
+    #[test]
+    fn a_next_backend_with_the_recipe_needs_no_worker_env() {
+        let recipe = format!("{NEXT_WORKER_RECIPE}\n");
+        for start in [
+            "npm run dev -- --port ${PORT}",
+            "npx next dev --port ${PORT}",
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let cfg = next_project(tmp.path(), &linked(start), &recipe);
+            let w = warnings(&cfg);
+            assert!(w.is_empty(), "{start}: {w:?}");
+        }
+        // Another backend without ${RD_WORKER} still gets the warning.
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("api")).unwrap();
+        let yaml = linked("npm run dev").replace(
+            "e2e:",
+            "  - { name: api, root: api, runtime: node, start: node api/server.js, routes: [/data] }\ne2e:",
+        );
+        let cfg = next_project(tmp.path(), &yaml, &recipe);
+        let w = warnings(&cfg);
+        assert!(w.iter().any(|w| w.contains("no backend env uses")), "{w:?}");
     }
 
     #[test]
