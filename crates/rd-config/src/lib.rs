@@ -508,7 +508,10 @@ pub fn load(
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let format = Format::from_path(&file)
         .ok_or_else(|| ConfigError::UnknownFormat { path: file.clone() })?;
-    let file = std::path::absolute(&file).unwrap_or(file);
+    // `..` resolved (std::path::absolute keeps it on Linux and macOS): the
+    // config folder is the implicit source, and its paths must match the
+    // normalised paths V8 and the scanned sets use.
+    let file = normalize(&std::path::absolute(&file).unwrap_or(file));
     let dir = file
         .parent()
         .map(Path::to_path_buf)

@@ -765,3 +765,32 @@ e2e: { root: tests }
             .contains("frontend.proxy.backend: a frontend in Docker is its own dev server")
     );
 }
+
+#[test]
+fn a_config_named_through_dot_dot_gets_plain_paths() {
+    // `relicdig -c ../relicdig.yaml` from a sub-folder. std::path::absolute
+    // keeps the `..` on Linux and macOS; the implicit source must not.
+    let dir = project();
+    std::fs::create_dir_all(dir.path().join("qa/sub")).unwrap();
+    std::fs::write(
+        dir.path().join("relicdig.yaml"),
+        "version: 1\nfrontend: { root: frontend/src }\ne2e: { root: tests }\n",
+    )
+    .unwrap();
+    let cwd = dir.path().join("qa/sub");
+    let cfg = load(Some(Path::new("../../relicdig.yaml")), &cwd, &env).unwrap();
+    let plain = |p: &Path| {
+        !p.components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    };
+    assert!(plain(&cfg.file), "{}", cfg.file.display());
+    assert!(plain(&cfg.dir), "{}", cfg.dir.display());
+    let SourceSpec::Local { path } = &cfg.sources[0].spec else {
+        panic!("the implicit source is local");
+    };
+    assert!(plain(path), "{}", path.display());
+    assert_eq!(
+        normalize(path),
+        normalize(&std::path::absolute(dir.path()).unwrap())
+    );
+}
