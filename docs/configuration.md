@@ -206,8 +206,10 @@ backend:
   runtime: node
   start: npx next dev --port ${PORT}   # or: npx next dev --webpack, npx next start
   routes: [/api]
-  ready_timeout_s: 120                 # Next.js compiles each page on its first request
+  ready_timeout_s: 120                 # start-up, up to the inspector and the port
 ```
+
+`backend[].ready_timeout_s` covers the dev server's start, up to its inspector and its port. The wait for the first page, which `next dev` compiles on that first request, is `frontend.proxy.ready_timeout_s` (default 120 s).
 
 - **One server, two tiers.** RelicDig starts the backend with its Node collector, then the gateway fronts its port; `proxy.start` and `proxy.upstream` are left out. Requests through the gateway count as that backend's for the settle window. Requests that are not GET or HEAD (a server action is a POST to the page's URL) and requests under its `routes` are listed in the test's `requests` under its name. Next.js's own requests (`/_next/…`, `/__nextjs…`) are not listed.
 - **Which file is in which tier.** For a Next.js app (`frontend.framework`, default `auto`), the frontend leaves out server-only files: `'use server'` files, files that `import 'server-only'`, App Router special files (`page`, `layout`, `template`, `default`, `not-found`, `global-not-found`, `loading`, `route`, `forbidden`, `unauthorized`) and metadata files written in code (`sitemap`, `icon`, `apple-icon`, `opengraph-image`, `twitter-image`, and `robots` and `manifest` in `app/` itself) under `app/` or `src/app/` that do not say `'use client'`, `pages/api/**`, `pages/_document`, `middleware`, `proxy`, `instrumentation` and `next.config.*`. The backend named in `proxy.backend` leaves out `'use client'` files: their browser code is the frontend's, and their server-side render is not counted. Every other file is in both tiers; the backend's copy gets its own file and block IDs and `scope: "backend:<name>"` in `results.json` (this holds for any backend whose root overlaps the frontend's). `relicdig scan` prints how many files each rule moved.
