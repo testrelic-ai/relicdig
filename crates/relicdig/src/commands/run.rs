@@ -901,7 +901,7 @@ fn frontend_warnings(
         out.push((
             "dev_server_errors",
             format!(
-                "{} requests to the frontend dev server failed after a retry and were answered 502, so tests that needed them may have failed for this reason; first: {}",
+                "{} requests to the frontend dev server failed (a GET, HEAD or OPTIONS after one retry) and were answered 502, so tests that needed them may have failed for this reason; first: {}",
                 s.dev_server_errors,
                 s.error_samples.join("; ")
             ),

@@ -314,7 +314,8 @@ pub struct FrontendStats {
     pub next_no_map: u64,
     /// Block hits recorded in a test window.
     pub hits: u64,
-    /// Dev server requests that failed after a retry (answered 502).
+    /// Requests from the browser to the frontend dev server that failed
+    /// (GET, HEAD and OPTIONS after one retry) and were answered 502.
     pub dev_server_errors: u64,
     /// Dev server requests retried once after a connection error.
     pub retries: u64,
