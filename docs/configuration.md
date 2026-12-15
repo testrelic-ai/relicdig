@@ -126,7 +126,9 @@ thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 | `frontend.mode` | `serve` \| `proxy` | `serve` | Serve static files, or front a dev server |
 | `frontend.serve.dir`, `.index` | path, string | `root`, `index.html` | Folder served in serve mode |
 | `frontend.proxy.start` / `.upstream` / `.ready` | command / URL / path | — / required / `/` | Dev server start command (optional if it is already running), its plain `http://` URL (`https://` upstreams are refused), and the path polled until it answers 2xx. `${PORT}` in either is a free port per stack |
+| `frontend.proxy.backend` | name | | A backend that is the dev server, such as `next dev` ([Next.js](#nextjs)): RelicDig starts it with its collector and the gateway fronts its port. `proxy.start` and `proxy.upstream` must then be left out |
 | `frontend.proxy.ready_timeout_s` | int | 120 | Longest wait for the dev server to answer `ready` |
+| `frontend.framework` | `auto` \| `next` \| `none` | `auto` | Which files of a Next.js app belong to which tier ([Next.js](#nextjs)). `auto` is `next` when a `next.config.*` is in `root` or a folder above it, up to the nearest folder with a `package.json` (never above the source folder) |
 | `frontend.sourcemaps` | bool | true | Map generated JS back to `root` |
 | `frontend.keep_devtools_maps` | bool | false | Proxy mode: keep a rewritten source map on instrumented scripts for the browser's devtools (slower); by default the stale map comment is dropped |
 | `backend` | object or list | | One entry per backend process |
@@ -135,11 +137,12 @@ thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 | `backend[].runtime` | `node` \| `dotnet` \| `python` | required | Python: see [Python backends](#python-backends) |
 | `backend[].entry` | path | | Node: started as `node --inspect-brk=... <entry>` (relative to the source). A TypeScript entry works with a loader, e.g. `env: { NODE_OPTIONS: "--import tsx" }`: coverage maps back to the `.ts` files through the loader's inline source maps. .NET (required): the app's `.csproj`, built with probes into `.relicdig/dotnet/<name>/` and started as `dotnet <app>.dll` from the project's folder |
 | `backend[].ready_timeout_s` | int | 30 | Longest wait for the backend's inspector (Node) or agent (Python) and its port (raise it for servers that migrate a database at start-up); kept between 1 and 1800 |
-| `backend[].start` | command | | Any start command, run by the shell from the source's folder; Node uses the bootloader. Required for Python ([below](#python-backends)). Not for .NET, which RelicDig builds and starts itself |
+| `backend[].start` | command | | Any start command, run by the shell from the source's folder; Node uses the bootloader, which measures one process (see `process`). Required for Python ([below](#python-backends)). Not for .NET, which RelicDig builds and starts itself |
+| `backend[].process` | glob | built-in rules | Node backends RelicDig starts (not in Docker): the process to measure, as a glob on the real path of its main script (`**`, `*`, `?`; a glob that does not start at the root matches the end of the path), such as `'**/next/dist/server/lib/start-server.js'`. When set it replaces the built-in rules: `next start` and the `next dev` child are measured, other Next.js processes, npm, npx, pnpm, yarn, corepack, jest-worker and `tsc` are not, and otherwise the process whose main script is under `root`, or under the source folder outside `node_modules` |
 | `backend[].port` | int | allocated | Exposed as `${PORT}` and the `PORT` variable. Refused next to `docker`, and with more than one worker |
 | `backend[].routes` | list | `[/api]` | Path prefixes forwarded to this backend, matched on whole segments (`/api` never matches `/api.js`); each starts with `/`, none overlaps another or uses `/__relicdig/` |
 | `backend[].env` | map | | Extra env vars; `${RD_WORKER}` is the worker index and `${PORT}` the backend's port |
-| `backend[].docker` / `frontend.docker` | `{ service, port }` | | Run that role in a Docker Compose service instead of a local process; backends also take `path_map` ([Docker](#docker)) |
+| `backend[].docker` / `frontend.docker` | `{ service, port }` | | Run that role in a Docker Compose service instead of a local process; both also take `path_map` ([Docker](#docker)) |
 | `docker.compose` / `.cli` / `.keep` / `.build` | list / enum / bool / bool | `compose.yaml` or `docker-compose.yml` / `docker` / false / true | Your Compose files, `docker` or `podman`, keep containers after the run, build images first ([Docker](#docker)) |
 | `e2e.source` / `.root` | name / path | config folder / required | Codebase and folder of the tests; `install` and the runner run from `root`, which is never scanned as app code |
 | `e2e.runner` / `.command` / `.install` | enum / command / command | `playwright` / `npx playwright test` / none | `runner: dotnet` runs C# tests with `dotnet test`, one at a time, and takes no `command`. `install` runs once before the stack starts (not in `serve`) |
@@ -161,7 +164,7 @@ Defaults always exclude `node_modules`, `dist`, `build`, `.next`, `coverage`, `*
 
 ## Proxy mode (dev servers)
 
-With `mode: proxy` the gateway fronts your dev or preview server (tested with Vite; for webpack and Next.js see **Source maps** below) instead of serving files. The browser still talks only to the gateway: it forwards every request, adds the prelude to HTML pages, and puts counters into the JavaScript the dev server returns. Each counter counts for the block in your source file that the script's source map points at, so the report shows your `.tsx`/`.ts`/`.jsx` lines, not bundler output.
+With `mode: proxy` the gateway fronts your dev or preview server (Vite, webpack dev server, Next.js; see [Next.js](#nextjs) for its own settings) instead of serving files. The browser still talks only to the gateway: it forwards every request, adds the prelude to HTML pages, and puts counters into the JavaScript the dev server returns. Each counter counts for the block in your source file that the script's source map points at, so the report shows your `.tsx`/`.ts`/`.jsx` lines, not bundler output.
 
 ```yaml
 frontend:
@@ -174,14 +177,63 @@ frontend:
 ```
 
 - **Start command.** RelicDig runs `proxy.start` from the frontend's source folder, one dev server per stack, with `${PORT}`, `RD_WORKER` and `BROWSER=none`, and waits until `ready` answers 2xx. Leave `start` out to use a server that is already running. If the dev server exits during a test, the test is `infra_error` with its log tail and the server restarts once.
-- **Source maps.** Plain source maps, inline or in a `sourceMappingURL` file, are read; the dev server must produce them. Vite does. webpack does with `devtool: 'source-map'`; with `cheap-module-source-map`, which maps lines but not columns, a callback that starts in the middle of a line counts for the function around it. Not read yet: webpack's `eval` devtools (webpack's development default, and what `next dev --webpack` always uses) and index maps with `sections` (what Turbopack, the default bundler of Next.js 16, serves). Those scripts pass through without counters and, for now, without a warning, so Next.js records 0 frontend blocks. A script with no usable map whose URL is one of your files (as with Vite) is matched to it by block names, with a `no_sourcemap` warning.
-- **HMR** works through the gateway: WebSocket upgrades pass straight through. A file you edit during a run is not counted until it matches the file RelicDig scanned again (`source_mismatch` warning).
+- **Source maps.** Maps inline or in a `sourceMappingURL` file are read, plain or index maps with `sections` (what Turbopack serves); the dev server must produce them. Vite and Next.js do; webpack does with a `devtool` such as `source-map`. With `cheap-module-source-map`, which maps lines but not columns, a callback that starts in the middle of a line counts for the function around it. A map source counts when it is one of your files: a `file://` path, a `webpack://`, `webpack-internal://` or `turbopack:///[project]/` path (tried from `root` up to the source folder, then as a unique path suffix), or a URL path. Library code (`node_modules`, and sources the map's `ignoreList` names) gets no counters.
+- **webpack's `eval` devtools** put each module in a string inside `eval(…)`. The gateway reads those modules one by one: through each module's own inline map (`eval-source-map`, and `next dev --webpack`), or, with webpack's development default `eval`, which writes no map, by block names against the file the module's `sourceURL` names. The lines then come from the scanned file, so each such file gets a `no_sourcemap` warning. A script with no usable map whose URL is one of your files (as with Vite) is matched the same way.
+- **Minified code** keeps fewer blocks: a function the minifier inlines, and an `if`/`else` it turns into `?:`, have no code of their own to count, and the lines of such a block count as missed.
+- **HMR** works through the gateway: WebSocket upgrades pass through, and the modules Turbopack sends over Next.js's HMR socket get counters too. Code you edit while the stack runs (`relicdig serve`) counts when the file on disk equals the dev server's copy: its blocks are matched by name to the scanned file, whose lines the report shows, and a `source_edited` warning says so. A dev server's copy that differs from the file on disk is not counted (`source_mismatch` warning).
+- **Failed requests.** A GET, HEAD or OPTIONS to the dev server that fails because the connection dropped is sent once more. A request that still fails is answered 502 and listed in a `dev_server_errors` warning.
+- **When nothing could be counted** the run records a warning in `results.json` and `summary.md`: `frontend_not_instrumented` (scripts were served but none got counters; it gives the reasons and a fix), `frontend_no_scripts` (pages but no script came through the gateway, for example scripts from a CDN) or `frontend_no_hits` (scripts got counters but no test ran one). See [warnings](commands.md#warnings).
 - **Content-Security-Policy** headers and `<meta>` tags get the prelude's hash and `connect-src 'self'` when they need them.
 - **Compression** is handled: RelicDig asks for uncompressed responses and decodes gzip, deflate and br when a server compresses anyway.
 - **Service workers** can serve cached, uninstrumented scripts. Set Playwright's `serviceWorkers: 'block'`.
 - **Inline `<script>` blocks** in HTML are not instrumented; code in modules is.
 
-`relicdig serve` starts the same stack with no tests: use the app in a browser through the gateway and press Enter to write a report of everything you did. [`examples/shop-vite`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-vite) is a Vite + React + TypeScript frontend with a TypeScript backend run by `tsx`; see [decision 0011](decisions/0011-proxy-mode.md).
+`relicdig serve` starts the same stack with no tests: use the app in a browser through the gateway and press Enter to write a report of everything you did. [`examples/shop-vite`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-vite) is a Vite + React + TypeScript frontend with a TypeScript backend run by `tsx`; its `relicdig.webpack.yaml` serves the same frontend with webpack-dev-server and the default `eval` devtool. [`examples/shop-next`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-next) is the same shop as a Next.js App Router app. See [decision 0011](decisions/0011-proxy-mode.md) and [decision 0017](decisions/0017-index-maps-and-eval-modules.md).
+
+### Next.js
+
+Next.js runs your pages in the browser and your Server Components, route handlers and server actions on its own server, from one folder. Make that server a backend and name it in `frontend.proxy.backend`, and RelicDig measures both sides per test ([decision 0018](decisions/0018-bundled-node-servers-and-nextjs.md)):
+
+```yaml
+frontend:
+  root: app
+  mode: proxy
+  proxy:
+    backend: next                      # this backend is the dev server
+backend:
+  name: next
+  root: app
+  runtime: node
+  start: npx next dev --port ${PORT}   # or: npx next dev --webpack, npx next start
+  routes: [/api]
+  ready_timeout_s: 120                 # Next.js compiles each page on its first request
+```
+
+- **One server, two tiers.** RelicDig starts the backend with its Node collector, then the gateway fronts its port; `proxy.start` and `proxy.upstream` are left out. Requests through the gateway count as that backend's for the settle window. Requests that are not GET or HEAD (a server action is a POST to the page's URL) and requests under its `routes` are listed in the test's `requests` under its name. Next.js's own requests (`/_next/…`, `/__nextjs…`) are not listed.
+- **Which file is in which tier.** For a Next.js app (`frontend.framework`, default `auto`), the frontend leaves out server-only files: `'use server'` files, files that `import 'server-only'`, App Router special files (`page`, `layout`, `template`, `default`, `not-found`, `loading`, `route`, `forbidden`, `unauthorized`) under `app/` or `src/app/` that do not say `'use client'`, `pages/api/**`, `middleware`, `proxy`, `instrumentation` and `next.config.*`. The backend named in `proxy.backend` leaves out `'use client'` files: their browser code is the frontend's, and their server-side render is not counted. A module both use is in both tiers; the backend's copy gets its own file and block IDs and `scope: "backend:<name>"` in `results.json` (this holds for any backend whose root overlaps the frontend's). `relicdig scan` prints how many files each rule moved.
+- **Server code.** RelicDig measures the process that runs your code: the `next dev` child (`next/dist/server/lib/start-server.js`) or `next start`, never the `next dev` parent, build workers or telemetry. A server script counts when its source map names one of your files: Turbopack writes the maps next to its chunks, and `next dev --webpack` puts them inline. `next build --webpack` writes no server maps unless next.config sets `experimental: { serverSourceMaps: true }`; without them a `backend_not_measured` warning says so. With a launcher of your own, set `backend[].process`.
+- **`next start`** serves what `next build` wrote, so build first: RelicDig does not run `next build`. Set `productionBrowserSourceMaps: true` in next.config, or nothing ties the minified chunks to your files and the run records a `frontend_not_instrumented` warning. The minifier still removes some frontend blocks (see **Minified code** above).
+- **No `allowedDevOrigins` needed.** `next dev` serves its scripts and HMR socket only to pages on `localhost` (or on a host in `allowedDevOrigins`), and the gateway is `127.0.0.1`. The gateway sends `Origin: http://localhost:<dev server port>` on requests to `/_next/…` and `/__nextjs…`; other requests keep their Origin. See [Security](security.md#things-to-know).
+- **Several workers.** `next dev` allows one server per build folder. Give each worker its own `distDir`, during `next dev` only, so `next build` and `next start` still use `.next` (`relicdig doctor` warns when next.config does not read `RD_WORKER`):
+
+  ```ts
+  import type { NextConfig } from 'next';
+  import { PHASE_DEVELOPMENT_SERVER } from 'next/constants';
+
+  export default (phase: string): NextConfig => ({
+    distDir:
+      phase === PHASE_DEVELOPMENT_SERVER && process.env.RD_WORKER
+        ? `.next-w${process.env.RD_WORKER}`
+        : '.next',
+  });
+  ```
+
+  Next.js adds each build folder it runs with to `tsconfig.json`'s `include`. To keep that file unchanged, list `.next-w0`, `.next-w1`, … there yourself, as `examples/shop-next` does for two workers.
+- **Files `next dev` writes.** It rewrites `next-env.d.ts` on every start (keep it out of Git). Since Next.js 16.5 it also writes an `AGENTS.md` into the app's folder unless next.config sets `agentRules: false`; `experimental: { agentUpgrade: false }` stops the upgrade check that `next dev` and `next build` run.
+- **Telemetry.** RelicDig sets `NEXT_TELEMETRY_DISABLED=1` for every dev server and backend it starts, unless you set it yourself.
+- **In Docker.** The backend that is the dev server can run in a Compose service (`backend[].docker`); the gateway then reads the container paths in the browser's source maps through that backend's `path_map`.
+
+What has been run, and what not yet: [known limits](status.md#known-limits-of-this-build).
 
 ## Parallel stacks, fixture mode and repeats
 
@@ -189,7 +241,7 @@ frontend:
 
 - Shared state is yours to split: `${RD_WORKER}` (0, 1, …) is set in every backend's `env` and the dev server's environment, for example `env: { DATABASE_URL: "postgres://localhost/shop_${RD_WORKER}" }`.
 - A fixed `backend[].port` cannot be shared, so it is refused with more than one worker; use `${PORT}`. For the same reason `frontend.proxy.start` must contain `${PORT}` (and `upstream` with it): each worker starts its own dev server.
-- Dev servers that keep caches in the project need one per worker. Vite: add `--bypass-lock` to the start command and ``cacheDir: process.env.RD_WORKER ? `node_modules/.vite-w${process.env.RD_WORKER}` : undefined`` to `vite.config` (as [`examples/shop-vite`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-vite) does).
+- Dev servers that keep caches in the project need one per worker. Vite: add `--bypass-lock` to the start command and ``cacheDir: process.env.RD_WORKER ? `node_modules/.vite-w${process.env.RD_WORKER}` : undefined`` to `vite.config` (as [`examples/shop-vite`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-vite) does). Next.js: a `distDir` per worker in next.config ([recipe](#nextjs)).
 - A backend or dev server that crashes is restarted once. If it crashes a second time, that worker stops: in spawn mode the other workers take its remaining tests (with no worker left, they are reported as `infra_error`); in fixture mode, where tests are dealt to stacks in advance, its remaining tests are reported as `infra_error` (not run).
 
 **Fixture mode** (`--mode fixture` or `run.mode: fixture`) runs each stack's tests in one Playwright process instead of one per test, which saves Playwright's start-up (about 1.5–2.5 s) on every test. It needs one change to the suite: import `test` (and `expect`) from the MIT [`@relicdig/playwright`](https://github.com/testrelic-ai/relicdig/tree/main/agents/playwright) package instead of `@playwright/test`. Before and after each test its fixture waits while RelicDig resets and reads the backends, through the gateway. Outside fixture mode the fixture does nothing. [`examples/shop-node`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-node) has the same suite in `tests-fixture/` and `relicdig.fixture.yaml`.
@@ -261,6 +313,7 @@ backend:
 | `<role>.docker.service` | required | The Compose service that runs this role |
 | `<role>.docker.port` | required | The port the app listens on inside the container |
 | `backend[].docker.path_map` | detected | Container folder to repo folder (relative to the backend's source folder); the longest matching prefix wins |
+| `frontend.docker.path_map` | detected | The same for the frontend's dev server, whose source maps name files by their container paths; relative to the frontend's source folder. When left out, the service's bind mounts and `working_dir` are used |
 
 A role has either `docker` or `entry`/`start` (`proxy.start`/`proxy.upstream` for the frontend), never both. A frontend in Docker runs in proxy mode; `proxy.ready` still names the path polled.
 
@@ -284,7 +337,7 @@ Services that no role names, such as `postgres` or `redis`, start as dependencie
 - **Playwright runs on this machine** and reaches the containers through their loopback ports. Playwright in a container (`e2e.docker`) and .NET backends in Docker are not supported yet: `relicdig run` refuses them before anything starts, with exit code 2.
 - **One service per role.** Two roles that name the same Compose service are refused.
 
-[`examples/shop-node`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-node) and [`examples/shop-python`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-python) each have a `compose.yaml` (the backend plus a Postgres dependency) and a `relicdig.docker.yaml`: `relicdig -c relicdig.docker.yaml run`.
+[`examples/shop-node`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-node) and [`examples/shop-python`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-python) each have a `compose.yaml` (the backend plus a Postgres dependency) and a `relicdig.docker.yaml`: `relicdig -c relicdig.docker.yaml run`. [`examples/shop-next`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-next) has a pair too, with `next dev` in a container as the backend that is the frontend's dev server; the container uses the `node_modules` installed on the host, so the host must be Linux x64 with glibc.
 
 ## AI-suggested tests
 
@@ -334,4 +387,4 @@ relicdig.yaml has 3 problems:
       fix: put it in an environment variable and write `${MY_TOKEN}` here
 ```
 
-Checks include: `version` is 1; there is an `e2e` section and a `frontend` or `backend`; every role points at an existing source and root; a source has `path` or `git`, not both, and a `repo` of the right shape; exactly one of `entry`/`start` per Node backend, `start` for Python, an `entry` `.csproj` and no `start` for .NET, or `docker` instead; runtimes other than `node`, `python` and `dotnet`, and runners other than `playwright` and `dotnet`, are refused; backend names are unique; routes start with `/`, don't overlap and don't use `/__relicdig/`; proxy mode has `upstream` (or `docker`); serve mode has an index file; a frontend in Docker uses proxy mode; `port` and `docker` are never set together; `path_map` keys are absolute container paths; values in `run`, `thresholds` and `ai` are in range and well formed (an `api_key_env` that looks like a key is refused); no typed-in tokens (`ghp_`, `glpat-`, JWTs, long base64); every `${VAR}` is set. At run time, the Compose files must exist and name every service the config uses, fixture mode needs `runner: playwright`, and with more than one worker a backend has no fixed `port` and `proxy.start` contains `${PORT}`.
+Checks include: `version` is 1; there is an `e2e` section and a `frontend` or `backend`; every role points at an existing source and root; a source has `path` or `git`, not both, and a `repo` of the right shape; exactly one of `entry`/`start` per Node backend, `start` for Python, an `entry` `.csproj` and no `start` for .NET, or `docker` instead; runtimes other than `node`, `python` and `dotnet`, and runners other than `playwright` and `dotnet`, are refused; backend names are unique; routes start with `/`, don't overlap and don't use `/__relicdig/`; proxy mode has `upstream` (or `docker`, or `proxy.backend`); `proxy.backend` names a backend, comes without `proxy.start` and `proxy.upstream`, and not with `frontend.docker`; `process` is only for Node backends that are not in Docker; serve mode has an index file; a frontend in Docker uses proxy mode; `port` and `docker` are never set together; `path_map` keys are absolute container paths; values in `run`, `thresholds` and `ai` are in range and well formed (an `api_key_env` that looks like a key is refused); no typed-in tokens (`ghp_`, `glpat-`, JWTs, long base64); every `${VAR}` is set. At run time, the Compose files must exist and name every service the config uses, fixture mode needs `runner: playwright`, and with more than one worker a backend has no fixed `port` and `proxy.start` contains `${PORT}`.

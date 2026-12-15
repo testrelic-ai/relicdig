@@ -11,7 +11,7 @@
 
 **Per-test end-to-end coverage: the frontend and backend code each E2E test ran.**
 
-RelicDig is an open-source command-line tool, one self-contained Rust executable, that runs your Playwright end-to-end suite (JavaScript, TypeScript or C#) and records, **for every single test**, which browser code and which server code that test executed, for Node.js, Python and .NET backends. The frontend can be static files or a dev server such as Vite or webpack (Next.js is not supported yet), and the code can come from local folders or from GitHub, GitLab, Bitbucket or Azure DevOps. It needs no changes to your app or your tests.
+RelicDig is an open-source command-line tool, one self-contained Rust executable, that runs your Playwright end-to-end suite (JavaScript, TypeScript or C#) and records, **for every single test**, which browser code and which server code that test executed, for Node.js, Python and .NET backends. The frontend can be static files or a dev server such as Vite, webpack or Next.js (whose server code is measured too), and the code can come from local folders or from GitHub, GitLab, Bitbucket or Azure DevOps. It needs no changes to your app or your tests.
 
 [![CI](https://github.com/testrelic-ai/relicdig/actions/workflows/ci.yml/badge.svg)](https://github.com/testrelic-ai/relicdig/actions/workflows/ci.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
@@ -117,9 +117,9 @@ $ relicdig run
 
 For larger suites, `relicdig run --workers 4` starts four independent stacks and deals the tests across them; each stack still runs one test at a time, so every test's coverage is only the code it caused. Fixture mode (`--mode fixture`) saves Playwright's start-up on every test with one changed import ([`@relicdig/playwright`](agents/playwright), not on npm yet). `--repeat 3` runs every test three times and flags the blocks only some runs reached. Node and Python backends, and the frontend, can also run in your own Docker Compose services. Details: [parallel stacks](docs/configuration.md#parallel-stacks-fixture-mode-and-repeats) and [Docker](docs/configuration.md#docker).
 
-### Dev servers (Vite, webpack)
+### Dev servers (Vite, webpack, Next.js)
 
-With `mode: proxy` RelicDig starts your dev server and sits in front of it. It maps the bundler's output back to your `.tsx`, `.ts` and `.jsx` files through the source maps the dev server already serves, and HMR keeps working through it. [`examples/shop-vite`](examples/shop-vite) is the shop as a Vite + React + TypeScript app, with a TypeScript backend started by `tsx`:
+With `mode: proxy` RelicDig starts your dev server and sits in front of it. It maps the bundler's output back to your `.tsx`, `.ts` and `.jsx` files through the source maps the dev server already serves, Turbopack's index maps and webpack's `eval` modules included, and HMR keeps working through it. [`examples/shop-vite`](examples/shop-vite) is the shop as a Vite + React + TypeScript app, with a TypeScript backend started by `tsx`:
 
 ```yaml
 frontend:
@@ -131,7 +131,26 @@ frontend:
 backend: { name: api, root: backend/src, runtime: node, start: npx tsx backend/src/server.ts, routes: [/api] }
 ```
 
-`--bypass-lock` lets Vite 8 start one dev server per worker. Proxy mode is tested end to end with Vite. A check by hand found that a webpack dev server works with `devtool: 'source-map'`, misses some one-line callbacks with `cheap-module-source-map`, and records nothing with webpack's default `eval` devtool. Next.js does not work yet: under `next dev` and `next start` the report shows 0 frontend blocks, with no warning, because RelicDig cannot read Turbopack's index source maps or the `eval` modules of `next dev --webpack`. `relicdig serve` starts the same stack with no tests: use the app in your browser through the gateway, then press Enter to write a report of everything you did. Details: [proxy mode](docs/configuration.md#proxy-mode-dev-servers).
+`--bypass-lock` lets Vite 8 start one dev server per worker. The same frontend also runs under webpack-dev-server with webpack's default `eval` devtool (`relicdig.webpack.yaml`): that devtool writes no source maps, so each module is matched to its file by block names, with a `no_sourcemap` warning per file. When a run puts counters in no script, or no test hits a frontend block, its `results.json` and `summary.md` get a warning that names the likely cause. `relicdig serve` starts the same stack with no tests: use the app in your browser through the gateway, then press Enter to write a report of everything you did. Details: [proxy mode](docs/configuration.md#proxy-mode-dev-servers).
+
+### Next.js
+
+[`examples/shop-next`](examples/shop-next) is the same shop as a Next.js 16 App Router app. Its dev server is also a backend, so RelicDig measures the code Next.js runs on the server (Server Components, route handlers and server actions) per test, next to the browser code:
+
+```yaml
+frontend:
+  root: app
+  mode: proxy
+  proxy: { backend: next }       # the backend `next` is the dev server
+backend:
+  name: next
+  root: app
+  runtime: node
+  start: npx next dev --port ${PORT}
+  routes: [/api]
+```
+
+RelicDig puts each file in a tier by its `'use client'` and `'use server'` lines and Next.js's file names (`page`, `layout`, `route`, …); a module both sides use is counted in each, with its own IDs. It works with `next dev` (Turbopack or `--webpack`) and with `next start` after `next build`, with `productionBrowserSourceMaps: true` in next.config. Production builds lose some frontend blocks to the minifier (an inlined function, an `if`/`else` turned into `?:`). With more than one worker, give each `next dev` its own `distDir`. Details: [Next.js](docs/configuration.md#nextjs), and what has and has not been run: [known limits](docs/status.md#known-limits-of-this-build).
 
 ### Python
 
@@ -272,10 +291,11 @@ Around every test:
 | `relicdig` | The CLI and run orchestration. |
 | `rd-config` | YAML, JSON and TXT configuration with every problem reported at once. |
 | `rd-scan` | tree-sitter scanner for JS, TS, JSX, TSX, Python and C#: blocks with stable IDs, line rules. |
-| `rd-gateway` | Serves static frontends or fronts a dev server, instruments the JavaScript (through source maps in proxy mode), proxies backend routes, per-test windows. |
-| `rd-collect` | Node: V8 precise coverage over the inspector protocol. Python: coverage.py through an agent in the app. .NET: probes built into the app. Docker: the Node and Python collectors attached to Compose services. |
+| `rd-gateway` | Serves static frontends or fronts a dev server, instruments the JavaScript (through source maps in proxy mode, webpack's `eval` modules and Next.js's hot-reload updates included), proxies backend routes, per-test windows. |
+| `rd-srcmap` | Source maps: decodes flat and index maps (Turbopack's `sections`), looks up where generated code came from, and tells what kind of path each source is; used by the gateway, the collectors and the correlator. |
+| `rd-collect` | Node: V8 precise coverage over the inspector protocol, with bundled scripts kept by their source maps (Next.js). Python: coverage.py through an agent in the app. .NET: probes built into the app. Docker: the Node and Python collectors attached to Compose services. |
 | `rd-runner` | The Playwright adapters (one process per test, or one per stack in fixture mode) and `dotnet test`. |
-| `rd-correlate` | Raw ranges into per-test blocks and lines; source maps. |
+| `rd-correlate` | Raw ranges into per-test blocks and lines, through inline source maps and the map files of bundled servers. |
 | `rd-model` | `results.json` and `suggestions.json` types and schemas. |
 | `rd-report` | HTML, LCOV, Cobertura and Markdown. |
 | `rd-suggest` | AI-suggested tests: prompt, providers, answer checks. |
@@ -291,8 +311,8 @@ RelicDig v1 was built in [ten milestones](docs/status.md); all ten are done, and
 | Area | Works today | Planned |
 | --- | --- | --- |
 | Test runner | Playwright (JavaScript, TypeScript); Playwright for .NET on NUnit, MSTest or xUnit (C#, `dotnet test`) | |
-| Backend | Node.js: JavaScript, and TypeScript through `tsx`. .NET: C#, such as ASP.NET Core. Python, such as FastAPI, through coverage.py | |
-| Frontend | Static frontends served by RelicDig (`serve` mode); dev servers such as Vite, and webpack with `devtool: 'source-map'` (`proxy` mode), mapped back to your `.ts`/`.tsx` files through source maps, with HMR; `relicdig serve` for a session you click through yourself | Next.js: its source maps (Turbopack's index maps, `next dev --webpack`'s `eval` modules) are not read yet, and its server code is not measured |
+| Backend | Node.js: JavaScript, TypeScript through `tsx`, and Next.js server code (Server Components, route handlers, server actions) under `next dev` and `next start`. .NET: C#, such as ASP.NET Core. Python, such as FastAPI, through coverage.py | |
+| Frontend | Static frontends served by RelicDig (`serve` mode); dev servers such as Vite, webpack dev server (with source maps, or its default `eval`) and Next.js (`next dev` with Turbopack or webpack, `next start`) in `proxy` mode, mapped back to your `.ts`/`.tsx`/`.jsx` files through source maps, with HMR; `relicdig serve` for a session you click through yourself | Next.js in CI: the `e2e-next` job (Linux, macOS, Windows) is new and has not run yet; so far Next.js has run on Windows only |
 | Reports | HTML, `results.json`, LCOV, Cobertura, Markdown, AI-suggested tests; `impact` (tests a change needs) | |
 | Pull requests | `publish`: one summary comment per pull or merge request on GitHub, GitLab, Bitbucket Cloud and Azure DevOps, edited on each run | Live tests on GitLab, Bitbucket and Azure DevOps (GitHub runs live on this repository's pull requests; the other three are tested against mock servers) |
 | Sources | Local folders; Git repositories on GitHub (and Enterprise Server), GitLab (and self-managed), Bitbucket Cloud and Azure DevOps, fetched by ref into worktrees; tokens from `auth login --with-token`, `RELICDIG_<PROVIDER>_TOKEN` or the CI | Browser login (device flow) without `--client-id`: TestRelic's OAuth apps for GitHub, gitlab.com and Azure DevOps are not registered yet. Live tests against real accounts. Bitbucket Data Center, Azure DevOps Server (v1.x) |
@@ -346,7 +366,7 @@ No. RelicDig starts your backend under its coverage collector and puts a gateway
 
 ### Which languages and frameworks are supported?
 
-Today: Playwright suites in JavaScript, TypeScript or C# (Playwright for .NET on NUnit, MSTest or xUnit); Node.js backends in JavaScript or TypeScript run through `tsx`; .NET backends in C#, such as ASP.NET Core; Python backends, such as FastAPI, measured with coverage.py; static frontends served by RelicDig, and dev servers such as Vite, or webpack with real source maps, mapped back to your TypeScript. Next.js is not supported yet. Cypress and WebdriverIO suites, and Go, JVM or Rust backends, are not supported in v1.
+Today: Playwright suites in JavaScript, TypeScript or C# (Playwright for .NET on NUnit, MSTest or xUnit); Node.js backends in JavaScript or TypeScript run through `tsx`, and the server code of Next.js apps; .NET backends in C#, such as ASP.NET Core; Python backends, such as FastAPI, measured with coverage.py; static frontends served by RelicDig, and dev servers such as Vite, webpack and Next.js, mapped back to your TypeScript through source maps. Cypress and WebdriverIO suites, and Go, JVM or Rust backends, are not supported in v1.
 
 ### Does RelicDig support C# and ASP.NET Core?
 

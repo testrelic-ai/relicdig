@@ -49,9 +49,10 @@ On a second App Router app (two client components, a shared module, a server act
 **Consequences.**
 
 - Production builds lose frontend blocks to the minifier: a function it inlines, and an `if`/`else` it turns into `?:`, have no code of their own to count. That is one or two blocks per test in shop-next.
-- `next start` needs `productionBrowserSourceMaps: true` and a new `next build`; without browser maps nothing ties the chunks to your files, and the run says so.
+- `next start` needs `productionBrowserSourceMaps: true` and a new `next build`; without browser maps nothing ties the chunks to your files, and the run records a `frontend_not_instrumented` warning.
+- The run-level warnings are in `results.json` and `summary.md` only; the terminal and the HTML report do not show them yet.
 - With webpack's default `eval` there is no map: a block counts when its name and ordinal match, and a block whose name the bundler changed would not count. Nothing was lost in shop-vite or the React app above.
 - When several mappings share one generated column (minified code), a lookup takes the last one, as before; for a function the minifier inlined, that can be its call site.
 - The gateway counts Turbopack updates it could not read, but neither `results.json` nor the report shows that count yet; such an update reaches the page without counters and without a warning.
 - Decision 0011's points 4 (finding the file a map names) and 5 (a differing `sourcesContent`) are changed by points 3 and 8 above.
-- Not run yet: a frontend or linked dev server in Docker (container paths through `path_map`; unit tests only, and the new Docker test of shop-next has not run), hot reloading with more than one worker, a Turbopack update during `relicdig run` (only `serve`), Next.js versions other than 16.5.1, the Pages Router, and the browser side of `next build --webpack`.
+- Not run yet: a dev server in Docker (the frontend's `path_map` has unit tests, the path map a linked backend lends the gateway has none, and the new Docker test of shop-next has not run), hot reloading with more than one worker, a Turbopack update during `relicdig run` (only `serve`), Next.js versions other than 16.5.1, the Pages Router, and the browser side of `next build --webpack`.

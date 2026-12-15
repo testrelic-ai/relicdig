@@ -10,7 +10,7 @@ All commands print human-readable output by default and an NDJSON event stream w
 | --- | --- | --- |
 | `init [--format yaml\|json\|txt] [--fe PATH] [--be PATH] [--tests PATH] [--force]` | ✅ | Writes a starter config (`--format` default `yaml`; `--force` overwrites an existing one), guessing folders, the backend runtime (a `.csproj` means .NET; `.py` files mean Python, started with `uvicorn`; a TypeScript entry such as `server.ts` is started with `npx tsx`) and the runner (a C# test project means `dotnet`) |
 | `init --from-git [--format yaml\|json\|txt] [--force]` | ✅ | Lists the repositories of a logged-in provider, asks which one holds the frontend, the backend and the tests (numbered prompts; needs a terminal), fetches them and guesses the folders in each |
-| `scan` | ✅ | Validates the config, resolves sources and lists files, blocks and tests; runs nothing from your project (`-v` lists every block) |
+| `scan` | ✅ | Validates the config, resolves sources and lists files, blocks and tests; runs nothing from your project (`-v` lists every block). For a Next.js app it also says how many files each tier left out, and how many files are in two tiers |
 | `run [--filter TEXT] [--open] [--fail-on tests,threshold] [--min-frontend-blocks PCT] [--min-backend-blocks PCT] [--settle-ms N] [--keep-raw] [--no-report] [--redact-source]` | ✅ | Runs the suite with coverage and writes all reports. `--filter`: only tests whose full title contains the text. `--fail-on`: `tests`, `threshold` or both, comma-separated (default `tests`). `--min-*-blocks` and `--settle-ms` override `thresholds` and `run.settle_ms`. `--keep-raw` keeps raw V8 dumps, agent snapshots and hit logs in `raw/`; `--no-report` writes only `results.json`; `--redact-source` leaves source code out of the HTML report; `--open` opens it when done (not when `CI` is set) |
 | `run --workers N`, `--mode spawn\|fixture`, `--repeat N` | ✅ | N stacks side by side, tests dealt longest first (default `run.workers`, 1); one Playwright process per stack with [`@relicdig/playwright`](configuration.md#parallel-stacks-fixture-mode-and-repeats) (default `run.mode`, `spawn`); every test N times, with blocks that differ between runs flagged |
 | `run --ref SOURCE=REF` | ✅ | Checks out another branch, tag or SHA of one Git source for this run (repeatable) |
@@ -27,11 +27,19 @@ All commands print human-readable output by default and an NDJSON event stream w
 | `repos list PROVIDER [--org O] [--host H]` | ✅ | Repositories the credential can read (`--org`: organisation, group, workspace or Azure DevOps organization) |
 | `sources sync` | ✅ | Fetches every Git source at its ref into `.relicdig/work/` and prints the commits (`scan` and `run` do this too) |
 | `cache clean [--repos] [--runs --keep N]` | ✅ | `--repos` removes the cached clones; `--runs` removes all but the newest N runs (default 5; never the run `latest` points at) and the worktrees no kept run uses. One of the two is required |
-| `doctor [--start] [--yes]` | ✅ | Checks git, node, Playwright and its browser, Python with coverage.py and the single-process start command, the .NET SDK, ports, the config, Git sources' credentials and refs, Docker and Compose, service workers, the `frontend.sourcemaps` setting and per-worker env, and prints a fix for each problem (exit 3 when something must be fixed, 2 when the config is invalid). `--start` also starts the stack once (backends, dev server, gateway; .NET backends are built first, as in a run) and stops it, after the same one-time approval as `run` when a backend or the dev server comes from a Git source (`--yes` skips it, for CI) |
+| `doctor [--start] [--yes]` | ✅ | Checks git, node, Playwright and its browser, Python with coverage.py and the single-process start command, the .NET SDK, ports, the config, Git sources' credentials and refs, Docker and Compose, service workers, the `frontend.sourcemaps` setting, Next.js settings and per-worker env, and prints a fix for each problem (exit 3 when something must be fixed, 2 when the config is invalid). `--start` also starts the stack once (backends, dev server, gateway; .NET backends are built first, as in a run) and stops it, after the same one-time approval as `run` when a backend or the dev server comes from a Git source (`--yes` skips it, for CI) |
 | `about` | ✅ | License, warranty notice, source URL, third-party notices |
 | `completions SHELL` | ✅ | Shell completions (bash, zsh, fish, powershell, elvish) |
 
 `run --gateway-host IP` makes the gateway listen on another address than the default 127.0.0.1 (for a browser in a container); anything but loopback prints a warning, see [Security](security.md).
+
+**doctor and Next.js.** For the frontend's dev server and every local backend, `doctor` finds the `next` calls behind the start command: `npx next …`, `pnpm exec next …`, `node …/next/dist/bin/next …`, a bare `next` (which is `next dev`), and the scripts that `npm run`, `npm start`, `pnpm`, `yarn` and `bun run` start, read from the nearest `package.json`, through commands joined with `&&`, `||` or `;`. It reads the next.config of the folder Next.js runs in and warns:
+
+- `next dev` with `run.workers` above 1 when next.config does not read `RD_WORKER`: the second worker would stop with "Another next dev server is already running". The fix is the per-worker `distDir` ([recipe](configuration.md#nextjs)).
+- `next start` for the frontend when next.config does not set `productionBrowserSourceMaps`: no frontend block could be counted.
+- `next build --webpack` in a measured backend's command when next.config does not set `experimental.serverSourceMaps`: no server block could be counted.
+
+With several workers, its "no backend env uses `${RD_WORKER}`" warning leaves out a Next.js backend whose next.config reads `RD_WORKER`.
 
 Git sources, logins, CI tokens and self-hosted servers are covered in **[Git providers](providers.md)**.
 
@@ -48,6 +56,25 @@ Git sources, logins, CI tokens and self-hosted servers are covered in **[Git pro
 | 130 | Interrupted with Ctrl+C (in `serve`, Ctrl+C ends the session normally) |
 
 When more than one applies, `run` exits with the first of 130, 5, 1 and 4.
+
+## Warnings
+
+A run's warnings are kept in `results.json` (`warnings`, each with a `code`, the `file` it is about when there is one, and a `message`) and listed in `summary.md`. The terminal and the HTML report do not show them yet, so read them there. None of them changes the exit code.
+
+| Code | What happened | What to do |
+| --- | --- | --- |
+| `hits_between_tests` | Browser block hits arrived while no test window was open, and were dropped | Nothing: those hits count for no test |
+| `late_requests` | Backend requests finished after their test's settle window closed, and were not given to any test | Raise `run.max_settle_ms` if this is expected |
+| `source_mismatch` | The code a backend ran, or a dev server's copy of a file (its source map's `sourcesContent`), differs from the file on disk; that file is not counted from that script | Rebuild, or restart the dev server, so it serves the files RelicDig scanned |
+| `source_edited` | Proxy mode: a file changed on disk after the scan (an edit while the stack runs). Its new code was counted by block name, and the report shows the lines of the scanned copy | Nothing; a new run reads the new file |
+| `no_sourcemap` | Proxy mode: a script or `eval` module with no usable source map was matched to a file by block names, so lines may be off | Have the dev server write source maps (webpack: a `devtool` such as `source-map`) |
+| `not_instrumented` | A page or script got no counters: its `Content-Encoding` could not be decoded, or its code could not be scanned | Check the server's `Content-Encoding` and the file named |
+| `not_probed` | .NET: a block could not take a probe (a lambda used as an expression tree, for example); it counts as run when its enclosing block runs | Nothing |
+| `frontend_not_instrumented` | Proxy mode: the gateway served scripts but put counters in none, so no frontend block could be hit. The message counts the scripts by reason (library code, no map, map unreadable, map sources not under `root`, …) | The message names the fix: for Next.js chunks with no map, `productionBrowserSourceMaps: true` and a new `next build` |
+| `frontend_no_scripts` | Proxy mode: HTML pages were served, but no script came through the gateway | Scripts from another host (a CDN `assetPrefix`, absolute script URLs) bypass the gateway: load them from the app's own origin in tests |
+| `frontend_no_hits` | Proxy mode: scripts got counters, but no test hit a frontend block | The page may never have run them: it did not hydrate, or something blocked the prelude's requests to `/__relicdig/` |
+| `dev_server_errors` | Requests to the frontend's dev server failed even after a retry and were answered 502; the message lists the first five | Tests that needed them may have failed for this reason. `relicdig.log` has each failure with its cause; the dev server's own log is `frontend-w<N>.log` (or the backend's log with `proxy.backend`) |
+| `backend_not_measured` | A Node backend has scanned files, but none of the scripts V8 ran in the whole run was one of them or had a source map that named one, so all its blocks count as not run | Check that `root` holds the code the server runs, and set `backend[].process` when a launcher forks the server. For `next build --webpack`, set `experimental.serverSourceMaps: true` |
 
 ## The run folder
 
