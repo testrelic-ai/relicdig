@@ -2,6 +2,13 @@
 
 What changed in each RelicDig release. Until 1.0, a minor version can change the config file, commands or reports; this page says what to update.
 
+## [Unreleased]
+
+### Fixed
+
+- Node backends started with `entry:` no longer hang when the app uses worker threads. Each worker inherited `--inspect-brk` and waited for a debugger, so its code never ran (pino transports, for one, wrote no log lines), and `process.report.getReport()`, which the Claude Agent SDK and some native-module loaders call, blocked the backend for good; every later test then failed as `infra_error` with no backend coverage. Worker threads now run; they are still not measured.
+- A backend whose inspector stops answering for 60 s is restarted like a crashed one, instead of failing every later test.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added

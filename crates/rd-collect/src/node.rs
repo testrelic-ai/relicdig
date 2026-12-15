@@ -237,6 +237,18 @@ impl Collector for NodeCollector {
         {
             cdp.call("Runtime.enable", json!({})).await?;
         }
+        // Worker threads inherit `--inspect-brk` and would wait for a debugger
+        // for ever: attach to each one, now and later, and let it run (the CDP
+        // reader does). Workers are not measured. Never fatal.
+        if let Err(e) = cdp
+            .call(
+                "NodeWorker.enable",
+                json!({ "waitForDebuggerOnStart": false }),
+            )
+            .await
+        {
+            tracing::warn!(backend = %ctx.name, error = %e, "worker threads may not start");
+        }
         cdp.call("Runtime.runIfWaitingForDebugger", json!({}))
             .await?;
         self.cdp = Some(cdp);
@@ -305,7 +317,7 @@ impl Collector for NodeCollector {
             && self
                 .cdp
                 .as_ref()
-                .is_some_and(|c| !c.is_closed() && !c.is_exiting())
+                .is_some_and(|c| !c.is_closed() && !c.is_exiting() && !c.is_unresponsive())
     }
 
     async fn stop(&mut self) -> Result<()> {
