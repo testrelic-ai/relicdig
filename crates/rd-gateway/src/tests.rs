@@ -225,6 +225,11 @@ fn vlq(out: &mut String, v: i64) {
 
 /// A map where every line's first code column maps to the same place.
 fn identity_map(js: &str, source: &str) -> String {
+    identity_map_of(js, source, APP_TS)
+}
+
+/// [`identity_map`] with `content` as the source's `sourcesContent`.
+fn identity_map_of(js: &str, source: &str, content: &str) -> String {
     let mut mappings = String::new();
     let mut prev_line = 0i64;
     let mut prev_col = 0i64;
@@ -244,7 +249,7 @@ fn identity_map(js: &str, source: &str) -> String {
         prev_col = col;
     }
     serde_json::json!({
-        "version": 3, "sources": [source], "sourcesContent": [APP_TS], "names": [], "mappings": mappings
+        "version": 3, "sources": [source], "sourcesContent": [content], "names": [], "mappings": mappings
     })
     .to_string()
 }
@@ -944,6 +949,580 @@ async fn linked_backend_requests_are_in_flight_and_recorded() {
         ),
         ("POST", "/cart", 200, "next")
     );
+}
+
+#[tokio::test]
+async fn next_internal_requests_are_in_flight_but_not_recorded() {
+    // The dev overlay POSTs `/__nextjs_original-stack-frames` when it shows an
+    // error; it answers once the test has seen it in flight.
+    let release = Arc::new(tokio::sync::Notify::new());
+    let gate = release.clone();
+    let upstream = Router::new().fallback(any(move |req: axum::extract::Request| {
+        let gate = gate.clone();
+        async move {
+            if req.uri().path() == "/__nextjs_original-stack-frames" {
+                gate.notified().await;
+            }
+            "x"
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, upstream).await.unwrap();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = GatewayConfig::new("n".into());
+    cfg.proxy = Some(ProxyConfig {
+        upstream: format!("http://{addr}"),
+        source_dir: dir.path().to_path_buf(),
+        root: dir.path().to_path_buf(),
+        linked_backend: Some("next".into()),
+        ..Default::default()
+    });
+    let gw = Arc::new(Gateway::start(cfg).await.unwrap());
+    gw.open_window("t_overlay");
+    let frames = {
+        let gw = gw.clone();
+        tokio::spawn(async move {
+            request(
+                &gw,
+                "POST",
+                "/__nextjs_original-stack-frames",
+                Bytes::from_static(b"{}"),
+            )
+            .await
+        })
+    };
+    let waited = std::time::Instant::now();
+    while gw.activity().inflight == 0 && waited.elapsed() < std::time::Duration::from_secs(60) {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(gw.activity().inflight, 1, "in flight for the settle window");
+    release.notify_one();
+    assert_eq!(frames.await.unwrap().0, 200);
+    for path in ["/_next/static/chunks/x.js", "/shop/_next/data/a.json"] {
+        let (status, _) = request(&gw, "POST", path, Bytes::new()).await;
+        assert_eq!(status, 200);
+    }
+    // A server action posts to the page: that one is the test's.
+    request(&gw, "POST", "/", Bytes::from_static(b"[]")).await;
+    assert_eq!(gw.activity().inflight, 0);
+    let w = gw.close_window();
+    let seen: Vec<(&str, &str)> = w
+        .requests
+        .iter()
+        .map(|r| (r.method.as_str(), r.path.as_str()))
+        .collect();
+    assert_eq!(seen, vec![("POST", "/")]);
+}
+
+// ---- Next.js HMR socket (Turbopack updates) and files edited after the scan ----
+
+/// One unmasked frame.
+fn ws_frame(fin: bool, opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = vec![if fin { 0x80 } else { 0 } | opcode];
+    match payload.len() {
+        n if n < 126 => out.push(n as u8),
+        n if n <= 0xffff => {
+            out.push(126);
+            out.extend_from_slice(&(n as u16).to_be_bytes());
+        }
+        n => {
+            out.push(127);
+            out.extend_from_slice(&(n as u64).to_be_bytes());
+        }
+    }
+    out.extend_from_slice(payload);
+    out
+}
+
+/// One masked frame, as a browser sends it.
+fn ws_masked(opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let key = [7u8, 1, 2, 9];
+    assert!(payload.len() < 126);
+    let mut out = vec![0x80 | opcode, 0x80 | payload.len() as u8];
+    out.extend_from_slice(&key);
+    out.extend(payload.iter().enumerate().map(|(i, b)| b ^ key[i % 4]));
+    out
+}
+
+/// Split a byte stream into frames: (fin, opcode, payload).
+fn ws_frames(mut b: &[u8]) -> Vec<(bool, u8, Vec<u8>)> {
+    let mut out = Vec::new();
+    while b.len() >= 2 {
+        let (fin, opcode) = (b[0] & 0x80 != 0, b[0] & 0x0f);
+        assert_eq!(b[1] & 0x80, 0, "frames to the browser are not masked");
+        let (len, at) = match b[1] & 0x7f {
+            126 => (u16::from_be_bytes([b[2], b[3]]) as usize, 4),
+            127 => (
+                u64::from_be_bytes(b[2..10].try_into().unwrap()) as usize,
+                10,
+            ),
+            n => (n as usize, 2),
+        };
+        out.push((fin, opcode, b[at..at + len].to_vec()));
+        b = &b[at + len..];
+    }
+    assert!(b.is_empty(), "a partial frame at the end");
+    out
+}
+
+/// A Turbopack update message with one module of `code`, `url` and a map
+/// whose source is `source`.
+fn turbopack_update(code: &str, url: &str, source: &str) -> String {
+    serde_json::json!({
+        "type": "turbopack-message",
+        "data": [{
+            "resource": { "path": "static/chunks/app.js", "headers": null },
+            "type": "partial",
+            "instruction": {
+                "type": "ChunkListUpdate",
+                "merged": [{
+                    "type": "EcmascriptMergedUpdate",
+                    "entries": { "[project]/src/app.ts [app-client] (ecmascript)": {
+                        "code": code, "url": url, "map": identity_map(code, source)
+                    }},
+                    "chunks": { "static/chunks/app.js": { "type": "partial" } }
+                }]
+            }
+        }],
+        "hmrVersion": "1"
+    })
+    .to_string()
+}
+
+/// A gateway in front of a dev server whose `/_next/hmr` socket reads the
+/// browser's first frame (`client_frame` bytes long), then sends `frames`
+/// and closes. Returns the gateway, nonce, the upgrade request's headers
+/// and the bytes the dev server got.
+#[allow(clippy::type_complexity)]
+async fn hmr_fixture(
+    frames: Vec<u8>,
+    client_frame: usize,
+) -> (
+    ProxyFixture,
+    Arc<Mutex<Option<HeaderMap>>>,
+    Arc<Mutex<Vec<u8>>>,
+) {
+    use axum::response::IntoResponse;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("web/src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(src.join("app.ts"), APP_TS).unwrap();
+    let scanned =
+        rd_scan::scan_source("web", "src/app.ts", rd_scan::Lang::TypeScript, APP_TS).unwrap();
+    let originals = Arc::new(Originals::new(vec![(
+        src.join("app.ts"),
+        scanned,
+        APP_TS.to_string(),
+    )]));
+    let headers: Arc<Mutex<Option<HeaderMap>>> = Arc::default();
+    let got: Arc<Mutex<Vec<u8>>> = Arc::default();
+    let (h2, g2) = (headers.clone(), got.clone());
+    let upstream = Router::new().fallback(any(move |mut req: axum::extract::Request| {
+        let (headers, got, frames) = (h2.clone(), g2.clone(), frames.clone());
+        async move {
+            if req.uri().path() != "/_next/hmr" {
+                return StatusCode::NOT_FOUND.into_response();
+            }
+            *headers.lock().unwrap() = Some(req.headers().clone());
+            let on = hyper::upgrade::on(&mut req);
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let Ok(io) = on.await else { return };
+                let mut io = hyper_util::rt::TokioIo::new(io);
+                let mut buf = vec![0u8; client_frame];
+                if io.read_exact(&mut buf).await.is_ok() {
+                    *got.lock().unwrap() = buf;
+                }
+                let _ = io.write_all(&frames).await;
+                let _ = io.shutdown().await;
+            });
+            (
+                StatusCode::SWITCHING_PROTOCOLS,
+                [
+                    (axum::http::header::CONNECTION, "upgrade"),
+                    (axum::http::header::UPGRADE, "websocket"),
+                ],
+            )
+                .into_response()
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, upstream).await.unwrap();
+    });
+    let nonce = new_trace_id();
+    let mut cfg = GatewayConfig::new(nonce.clone());
+    cfg.proxy = Some(ProxyConfig {
+        upstream: format!("http://{addr}"),
+        source: "web".into(),
+        source_dir: dir.path().join("web"),
+        root: src,
+        sourcemaps: true,
+        originals: originals.clone(),
+        ..Default::default()
+    });
+    let gw = Gateway::start(cfg).await.unwrap();
+    (
+        ProxyFixture {
+            gw,
+            nonce,
+            originals,
+            _dir: dir,
+        },
+        headers,
+        got,
+    )
+}
+
+#[tokio::test]
+async fn turbopack_updates_on_the_hmr_socket_get_counters() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let update = turbopack_update(
+        APP_JS,
+        "static/chunks/app.js?id=%5Bproject%5D/src/app.ts",
+        "turbopack:///[project]/src/app.ts",
+    );
+    let library = turbopack_update(
+        "function lib() { return 1; }\n",
+        "static/chunks/lib.js?id=%5Bproject%5D/node_modules/lib/index.js",
+        "turbopack:///[project]/node_modules/lib/index.js",
+    );
+    // What the dev server sends: the update in three fragments, with a
+    // control frame between two of them.
+    let building = ws_frame(true, 1, br#"{"type":"building"}"#);
+    let ping = ws_frame(true, 9, b"p1");
+    let pong = ws_frame(true, 10, b"p2");
+    let (a, rest) = update.as_bytes().split_at(40);
+    let (b, c) = rest.split_at(100);
+    let binary = ws_frame(true, 2, b"\x00\x01\"turbopack-message\"");
+    let lib = ws_frame(true, 1, library.as_bytes());
+    let close = ws_frame(true, 8, &[0x03, 0xe8]);
+    let mut frames = Vec::new();
+    for f in [
+        building.clone(),
+        ping.clone(),
+        ws_frame(false, 1, a),
+        pong.clone(),
+        ws_frame(false, 0, b),
+        ws_frame(true, 0, c),
+        binary.clone(),
+        lib.clone(),
+        close.clone(),
+    ] {
+        frames.extend(f);
+    }
+    let browser = ws_masked(1, br#"{"event":"client-success"}"#);
+    let (f, headers, got) = hmr_fixture(frames, browser.len()).await;
+
+    let mut s = tokio::net::TcpStream::connect(f.gw.addr()).await.unwrap();
+    s.write_all(
+        b"GET /_next/hmr?id=x HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nOrigin: http://127.0.0.1:9\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Extensions: permessage-deflate; client_max_window_bits\r\n\r\n",
+    )
+    .await
+    .unwrap();
+    let mut buf = Vec::new();
+    let mut chunk = vec![0u8; 4096];
+    let head_end = loop {
+        let n = s.read(&mut chunk).await.unwrap();
+        assert!(n > 0, "closed before the 101");
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break i + 4;
+        }
+    };
+    assert!(buf.starts_with(b"HTTP/1.1 101"));
+    s.write_all(&browser).await.unwrap();
+    let mut body = buf.split_off(head_end);
+    tokio::time::timeout(std::time::Duration::from_secs(30), s.read_to_end(&mut body))
+        .await
+        .unwrap()
+        .unwrap();
+
+    // The browser's frame reached the dev server as it was sent; the upgrade
+    // went up without compression and with a localhost Origin.
+    assert_eq!(*got.lock().unwrap(), browser);
+    let h = headers.lock().unwrap().clone().unwrap();
+    assert!(h.get("sec-websocket-extensions").is_none());
+    assert!(
+        h.get("origin")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("http://localhost:")
+    );
+
+    let got = ws_frames(&body);
+    let as_frame = |f: &(bool, u8, Vec<u8>)| ws_frame(f.0, f.1, &f.2);
+    assert_eq!(got.len(), 7, "{got:?}");
+    assert_eq!(as_frame(&got[0]), building);
+    assert_eq!(as_frame(&got[1]), ping);
+    // The control frame goes on at once; the update follows in one frame.
+    assert_eq!(as_frame(&got[2]), pong);
+    let (fin, opcode, payload) = &got[3];
+    assert!(*fin && *opcode == 1);
+    assert_eq!(as_frame(&got[4]), binary);
+    assert_eq!(as_frame(&got[5]), lib, "library modules are left alone");
+    assert_eq!(as_frame(&got[6]), close);
+
+    let msg: serde_json::Value = serde_json::from_slice(payload).unwrap();
+    let entry = &msg["data"][0]["instruction"]["merged"][0]["entries"]["[project]/src/app.ts [app-client] (ecmascript)"];
+    let code = entry["code"].as_str().unwrap();
+    assert!(code.starts_with("export function pay(n) {__rd("), "{code}");
+    assert!(!code.contains("RelicDig prelude"));
+    assert!(
+        entry["map"].is_null(),
+        "the old map no longer fits the code"
+    );
+    // Everything else is as it was.
+    let mut want: serde_json::Value = serde_json::from_str(&update).unwrap();
+    let mut have = msg.clone();
+    for m in [&mut want, &mut have] {
+        let e = &mut m["data"][0]["instruction"]["merged"][0]["entries"]["[project]/src/app.ts [app-client] (ecmascript)"];
+        e["code"] = serde_json::Value::Null;
+        e["map"] = serde_json::Value::Null;
+    }
+    assert_eq!(have, want);
+
+    let hits = hit_all(&f.gw, &f.nonce, code).await;
+    let orig = f.originals.by_suffix("src/app.ts").unwrap();
+    let all: BTreeSet<String> = orig.file.blocks.iter().map(|b| b.id.clone()).collect();
+    assert_eq!(hits, all);
+    let st = f.gw.frontend_stats();
+    assert_eq!(
+        (st.hmr_updates, st.hmr_modules, st.hmr_errors),
+        (2, 1, 0),
+        "{st:?}"
+    );
+}
+
+#[tokio::test]
+async fn hmr_updates_that_cannot_be_read_go_on_unchanged() {
+    let (f, _, _) = hmr_fixture(Vec::new(), 0).await;
+    let cfg = f.gw.inner.cfg.proxy.as_ref().unwrap();
+    let run = |p: &[u8]| crate::hmr::rewrite_update(&f.gw.inner, cfg, "/_next/", p);
+    assert_eq!(run(br#"{"type":"turbopack-message","data":[}"#), None);
+    assert_eq!(run(br#"{"type":"building"}"#), None);
+    // An update with no `instruction` or `entries` is not given any.
+    assert_eq!(
+        run(br#"{"type":"turbopack-message","data":[{"type":"restart"}]}"#),
+        None
+    );
+    let st = f.gw.frontend_stats();
+    assert_eq!((st.hmr_updates, st.hmr_errors), (1, 1));
+}
+
+#[tokio::test]
+async fn hmr_updates_can_keep_a_rewritten_map() {
+    let (f, _, _) = hmr_fixture(Vec::new(), 0).await;
+    let mut cfg = f.gw.inner.cfg.proxy.clone().unwrap();
+    cfg.keep_devtools_maps = true;
+    let update = turbopack_update(
+        APP_JS,
+        "static/chunks/app.js",
+        "turbopack:///[project]/src/app.ts",
+    );
+    let out = crate::hmr::rewrite_update(&f.gw.inner, &cfg, "/_next/", update.as_bytes()).unwrap();
+    let msg: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    let entry = &msg["data"][0]["instruction"]["merged"][0]["entries"]["[project]/src/app.ts [app-client] (ecmascript)"];
+    let code = entry["code"].as_str().unwrap();
+    assert!(
+        !code.contains("sourceMappingURL"),
+        "the page adds the comment"
+    );
+    let map = rd_srcmap::SourceMap::parse(entry["map"].as_str().unwrap().as_bytes()).unwrap();
+    let starts = rd_srcmap::line_starts(code);
+    let at = code.find("return n * 2;").unwrap();
+    let (line, col) = rd_srcmap::position(code, &starts, at);
+    assert_eq!(map.lookup(line, col), Some((0, 4, 2)));
+}
+
+#[tokio::test]
+async fn real_turbopack_hmr_update_of_an_edited_file_counts_by_name() {
+    // A real `next dev` update after an edit to Cart.tsx (two string
+    // literals changed and a comment added); the map's sourcesContent is the
+    // edited file.
+    let message = testdata("turbopack-hmr-update.json");
+    let parsed: serde_json::Value = serde_json::from_str(&message).unwrap();
+    let id = "[project]/app/Cart.tsx [app-client] (ecmascript)";
+    let entry = &parsed["data"][0]["instruction"]["merged"][0]["entries"][id];
+    let map: serde_json::Value = serde_json::from_str(entry["map"].as_str().unwrap()).unwrap();
+    let edited = map["sections"][0]["map"]["sourcesContent"][0]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let scanned = edited
+        .replace(
+            "setMessage('Item added (hot)'); // edit 0",
+            "setMessage('Item added');",
+        )
+        .replace("Add item (hot)", "Add item");
+    assert_ne!(scanned, edited);
+    // The edited copy is on disk; the run scanned the one before the edit.
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(app.join("Cart.tsx"), &edited).unwrap();
+    let url = format!(
+        "file:///{}/app/Cart.tsx",
+        dir.path()
+            .to_string_lossy()
+            .replace('\\', "/")
+            .trim_start_matches('/')
+    );
+    let message = message.replace("file:///C:/project/app/Cart.tsx", &url);
+    let files = [(app.join("Cart.tsx"), "app/Cart.tsx", scanned.as_str())];
+    let (gw, nonce, o) = real_fixture(Vec::new(), dir.path(), &app, &files).await;
+    let cfg = gw.inner.cfg.proxy.as_ref().unwrap();
+    let out = crate::hmr::rewrite_update(&gw.inner, cfg, "/_next/", message.as_bytes())
+        .expect("the update gets counters");
+    let msg: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    let code = msg["data"][0]["instruction"]["merged"][0]["entries"][id]["code"]
+        .as_str()
+        .unwrap();
+    let hits = hit_all(&gw, &nonce, code).await;
+    let (hit, missed) = split_hits(&o, "app/Cart.tsx", &hits);
+    assert!(missed.is_empty(), "{missed:?}");
+    assert!(hit.contains(&"Cart/addItem".to_string()), "{hit:?}");
+    let w = gw.warnings();
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!(
+        (w[0].code.as_str(), w[0].file.as_str()),
+        ("source_edited", "app/Cart.tsx")
+    );
+
+    // A copy on disk that differs from the update too: not counted.
+    std::fs::write(app.join("Cart.tsx"), format!("{edited}\n// later\n")).unwrap();
+    let (gw, _, _) = real_fixture(Vec::new(), dir.path(), &app, &files).await;
+    let cfg = gw.inner.cfg.proxy.as_ref().unwrap();
+    assert!(crate::hmr::rewrite_update(&gw.inner, cfg, "/_next/", message.as_bytes()).is_none());
+    let codes: Vec<String> = gw.warnings().into_iter().map(|w| w.code).collect();
+    assert_eq!(codes, vec!["source_mismatch"]);
+}
+
+#[tokio::test]
+async fn served_code_of_a_file_edited_after_the_scan_counts_by_name() {
+    // A new function above `pay`: `pay` and its branch keep their IDs, `tax`
+    // is not a block of the run.
+    const EDITED_TS: &str = "export function tax(n: number): number {\n  return n;\n}\nexport function pay(n: number): number {\n  if (!n) {\n    return 0;\n  }\n  return n * 2;\n}\n";
+    const EDITED_JS: &str = "export function tax(n) {\n  return n;\n}\nexport function pay(n) {\n  if (!n) {\n    return 0;\n  }\n  return n * 2;\n}\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(src.join("app.ts"), EDITED_TS).unwrap();
+    let inline = |content: &str| {
+        format!(
+            "{EDITED_JS}//# sourceMappingURL=data:application/json;base64,{}\n",
+            rd_srcmap::base64_encode(identity_map_of(EDITED_JS, "app.ts", content).as_bytes())
+        )
+    };
+    let routes = vec![
+        ("/src/app.ts", inline(EDITED_TS)),
+        ("/src/stale.ts", inline("export const other = 1;\n")),
+    ];
+    let files = [(src.join("app.ts"), "src/app.ts", APP_TS)];
+    let (gw, nonce, o) = real_fixture(routes, dir.path(), &src, &files).await;
+    let (_, _, js) = get_full(&gw, "/src/app.ts").await;
+    assert_eq!(counters(&js).len(), 2, "pay() and its branch only: {js}");
+    let hits = hit_all(&gw, &nonce, &js).await;
+    let (_, missed) = split_hits(&o, "src/app.ts", &hits);
+    assert!(missed.is_empty(), "{missed:?}");
+    let (_, _, stale) = get_full(&gw, "/src/stale.ts").await;
+    assert!(!stale.contains("__rd("));
+    let codes: Vec<String> = gw.warnings().into_iter().map(|w| w.code).collect();
+    assert_eq!(codes, vec!["source_edited", "source_mismatch"]);
+}
+
+// ---- script cache ----------------------------------------------------------
+
+#[tokio::test]
+async fn concurrent_requests_for_a_script_instrument_it_once() {
+    let project = std::path::PathBuf::from("C:/project");
+    let files = [
+        (project.join("app/Cart.tsx"), "app/Cart.tsx", NEXT_CART),
+        (project.join("app/Help.tsx"), "app/Help.tsx", NEXT_HELP),
+    ];
+    let routes = vec![(
+        "/_next/static/chunks/app/page.js",
+        testdata("next-webpack-page.js"),
+    )];
+    let (gw, _, _) = real_fixture(routes, &project, &project.join("app"), &files).await;
+    let gw = Arc::new(gw);
+    let jobs: Vec<_> = (0..8)
+        .map(|_| {
+            let gw = gw.clone();
+            tokio::spawn(async move { get_full(&gw, "/_next/static/chunks/app/page.js").await.2 })
+        })
+        .collect();
+    let mut bodies = BTreeSet::new();
+    for j in jobs {
+        bodies.insert(j.await.unwrap());
+    }
+    assert_eq!(bodies.len(), 1, "every request got the same counters");
+    let s = gw.frontend_stats();
+    assert_eq!((s.scripts, s.instrumented), (1, 1), "{s:?}");
+    assert!(gw.inner.pending_scripts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn only_the_newest_copy_of_a_script_is_kept() {
+    // A dev server that serves a new version of `/src/app.ts` on every request.
+    let n = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let n2 = n.clone();
+    let upstream = Router::new().fallback(any(move || {
+        let v = n2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        async move {
+            (
+                [(axum::http::header::CONTENT_TYPE, "text/javascript")],
+                format!(
+                    "{APP_JS}// v{}\n//# sourceMappingURL=data:application/json;base64,{}\n",
+                    v % 2,
+                    rd_srcmap::base64_encode(identity_map(APP_JS, "app.ts").as_bytes())
+                ),
+            )
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, upstream).await.unwrap();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("web/src");
+    std::fs::create_dir_all(&src).unwrap();
+    let scanned =
+        rd_scan::scan_source("web", "src/app.ts", rd_scan::Lang::TypeScript, APP_TS).unwrap();
+    let originals = Arc::new(Originals::new(vec![(
+        src.join("app.ts"),
+        scanned,
+        APP_TS.to_string(),
+    )]));
+    let mut cfg = GatewayConfig::new("n".into());
+    cfg.proxy = Some(ProxyConfig {
+        upstream: format!("http://{addr}"),
+        source: "web".into(),
+        source_dir: dir.path().join("web"),
+        root: src,
+        sourcemaps: true,
+        originals,
+        ..Default::default()
+    });
+    let gw = Gateway::start(cfg).await.unwrap();
+    let mut first = None;
+    for _ in 0..3 {
+        let (_, _, js) = get_full(&gw, "/src/app.ts").await;
+        first.get_or_insert(counters(&js)[0].0);
+    }
+    let reg = gw.inner.registry.read().unwrap();
+    assert_eq!(reg.scripts.by_path.len(), 1, "one copy per URL path");
+    // v0, v1, then v0 again: instrumented anew in a new slot, and the first
+    // slot still counts for a page that loaded it.
+    assert_eq!(gw.frontend_stats().scripts, 3);
+    let slot = &reg.files[first.unwrap() as usize];
+    assert_eq!(slot.iter().flatten().count(), 2);
 }
 
 // ---- real bundler output (testdata from Next.js 16.5.1 and webpack 5.113 probes) ----

@@ -6,18 +6,23 @@
 //! Content-Security-Policy; JavaScript gets counters on the generated blocks
 //! that its source map ties to files under `frontend.root`, each registered
 //! as an alias of the innermost original block; WebSocket upgrades (HMR) pass
-//! straight through.
+//! through.
 //!
 //! Source maps may be plain or index maps (Turbopack). Modules inside
 //! webpack's `eval("…")` strings are decoded, instrumented through their
 //! inline map (or, with plain `eval`, by name against the file their
-//! `sourceURL` names) and put back. Scripts with nothing of ours pass
-//! through and are counted by reason for the run-level warnings.
+//! `sourceURL` names) and put back. Next.js's HMR socket is read too (see
+//! `hmr`). Scripts with nothing of ours pass through and are counted by
+//! reason for the run-level warnings.
+//!
+//! A file edited after the scan (hot reloading) counts by block name: the
+//! map's `sourcesContent` must then equal the file on disk.
 
 use std::collections::HashSet;
 use std::io::Read as _;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use axum::body::Body;
@@ -30,10 +35,11 @@ use hyper_util::rt::TokioIo;
 use rd_model::RequestRecord;
 use rd_scan::Lang;
 use rd_srcmap::{self as srcmap, SourceMap, SourceRef};
+use serde_json::Value;
 
 use crate::instrument::{inject_prelude, insert_prelude, instrument_js_opts};
 use crate::proxy::{InflightGuard, add_trace_headers, error_chain, send, trace_context};
-use crate::{FrontendStats, Inner, Original, Pending, ProxyConfig, csp, route_matches};
+use crate::{FrontendStats, Inner, Original, Pending, ProxyConfig, csp, hmr, route_matches};
 
 /// Largest body the gateway buffers or decodes (64 MiB).
 const MAX_BODY: usize = 64 << 20;
@@ -122,14 +128,19 @@ fn set_host(headers: &mut HeaderMap, up: &Upstream) {
     }
 }
 
-/// Next.js refuses its dev resources (`/_next/…`, `/__nextjs…` and the HMR
-/// socket) to an Origin that is not localhost or in `allowedDevOrigins`, and
-/// the page then never hydrates; the gateway is `127.0.0.1`. Those requests
-/// get `Origin: <scheme>://localhost:<upstream port>`; the paths are matched
-/// as Next matches them (anywhere in the path, for a `basePath`). Other
-/// requests keep their Origin: server actions compare it with the Host.
+/// A Next.js dev resource (`/_next/…`, `/__nextjs…`, the HMR socket),
+/// matched as Next.js matches them: anywhere in the path, for a `basePath`.
+fn next_internal(path: &str) -> bool {
+    path.contains("/_next") || path.contains("/__nextjs")
+}
+
+/// Next.js refuses its dev resources to an Origin that is not localhost or
+/// in `allowedDevOrigins`, and the page then never hydrates; the gateway is
+/// `127.0.0.1`. Those requests get `Origin: <scheme>://localhost:<upstream
+/// port>`. Other requests keep their Origin: server actions compare it with
+/// the Host.
 fn rewrite_dev_origin(headers: &mut HeaderMap, path: &str, up: &Upstream) {
-    if !(path.contains("/_next") || path.contains("/__nextjs")) {
+    if !next_internal(path) {
         return;
     }
     let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
@@ -158,6 +169,11 @@ fn linked_request<'a>(
     headers: &mut HeaderMap,
 ) -> Option<InflightGuard<'a>> {
     let name = cfg.linked_backend.as_deref()?;
+    // Next.js's own requests (chunks, the dev overlay's stack frames) are not
+    // the test's: in flight for the settle window, but not recorded.
+    if next_internal(path) {
+        return Some(InflightGuard::begin(inner, None));
+    }
     let routed = inner
         .cfg
         .backends
@@ -184,12 +200,12 @@ fn linked_request<'a>(
     ))
 }
 
-pub(crate) async fn proxy(inner: &Inner, cfg: &ProxyConfig, req: Request<Body>) -> Response {
+pub(crate) async fn proxy(inner: &Arc<Inner>, cfg: &ProxyConfig, req: Request<Body>) -> Response {
     let Some(up) = inner.upstream.clone() else {
         return StatusCode::BAD_GATEWAY.into_response();
     };
     if is_upgrade(req.headers()) {
-        return tunnel(&up, req).await;
+        return tunnel(inner, &up, req).await;
     }
     let started = Instant::now();
     let (parts, body) = req.into_parts();
@@ -312,7 +328,7 @@ pub(crate) async fn proxy(inner: &Inner, cfg: &ProxyConfig, req: Request<Body>) 
     let new_body = if is_html {
         Some(html(inner, &mut rparts.headers, &decoded))
     } else {
-        js(inner, cfg, &up, &path, &decoded).await
+        js(inner, &up, &path, decoded).await
     };
     match new_body {
         Some(b) => {
@@ -468,69 +484,127 @@ impl Skip {
     }
 }
 
-/// Block IDs per generated block of the registry slot, and the new text.
-type Done = Result<(Vec<Option<String>>, String), Skip>;
+/// What instrumenting one script or module gave: the block ID each
+/// generated block of its registry slot counts for, the new text, and (with
+/// `keep_devtools_maps`) its source map moved past the counters.
+pub(crate) struct Instr {
+    pub ids: Vec<Option<String>>,
+    pub text: String,
+    pub map: Option<Value>,
+}
+
+pub(crate) type Done = Result<Instr, Skip>;
 
 /// Reserve a registry slot; an unused one is harmless.
-fn reserve(inner: &Inner) -> Option<u32> {
+pub(crate) fn reserve(inner: &Inner) -> Option<u32> {
     let mut reg = inner.registry.write().ok()?;
     reg.files.push(Vec::new());
     Some((reg.files.len() - 1) as u32)
 }
 
-async fn js(
-    inner: &Inner,
-    cfg: &ProxyConfig,
-    up: &Upstream,
-    path: &str,
-    data: &[u8],
-) -> Option<Bytes> {
+/// Give a reserved slot its block IDs.
+pub(crate) fn fill(inner: &Inner, idx: u32, ids: Vec<Option<String>>) {
+    if let Ok(mut reg) = inner.registry.write() {
+        if let Some(slot) = reg.files.get_mut(idx as usize) {
+            *slot = ids;
+        }
+    }
+}
+
+/// Run CPU work (parsing, scanning, instrumenting) on tokio's blocking
+/// threads, so the runtime goes on serving other requests. None if the job
+/// panicked or the gateway is not in proxy mode.
+async fn off_runtime<T: Send + 'static>(
+    inner: &Arc<Inner>,
+    job: impl FnOnce(&Inner, &ProxyConfig) -> T + Send + 'static,
+) -> Option<T> {
+    let inner = inner.clone();
+    tokio::task::spawn_blocking(move || {
+        let cfg = inner.cfg.proxy.as_ref()?;
+        Some(job(&inner, cfg))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// The cached outcome for this version of a script: `Some(None)` when it is
+/// served unchanged.
+fn cached(inner: &Inner, path: &str, key: &str) -> Option<Option<Bytes>> {
+    inner.registry.read().ok()?.scripts.get(path, key)
+}
+
+/// The cache key of one version of a script: sha256(path + content).
+fn script_key(path: &str, data: &[u8]) -> String {
     let mut key_input = Vec::with_capacity(path.len() + 1 + data.len());
     key_input.extend_from_slice(path.as_bytes());
     key_input.push(0);
     key_input.extend_from_slice(data);
-    let key = rd_model::sha256_hex(&key_input);
-    if let Ok(reg) = inner.registry.read() {
-        if let Some((_, body)) = reg.cache.get(&key) {
-            return Some(body.clone());
-        }
-        if reg.passthrough.contains(&key) {
-            return None;
+    rd_model::sha256_hex(&key_input)
+}
+
+/// Scripts larger than this are hashed off the async runtime.
+const HASH_INLINE: usize = 256 << 10;
+
+async fn js(inner: &Arc<Inner>, up: &Upstream, path: &str, data: Bytes) -> Option<Bytes> {
+    let key = if data.len() > HASH_INLINE {
+        let (p, d) = (path.to_string(), data.clone());
+        tokio::task::spawn_blocking(move || script_key(&p, &d))
+            .await
+            .ok()?
+    } else {
+        script_key(path, &data)
+    };
+    if let Some(done) = cached(inner, path, &key) {
+        return done;
+    }
+    // Requests for a script that is being instrumented wait for that result
+    // instead of doing the work (and taking registry slots) again.
+    let cell = {
+        let mut pending = inner.pending_scripts.lock().ok()?;
+        pending.entry(key.clone()).or_default().clone()
+    };
+    let out = cell
+        .get_or_init(|| new_script(inner, up, path, &key, data))
+        .await
+        .clone();
+    if let Ok(mut pending) = inner.pending_scripts.lock() {
+        if pending.get(&key).is_some_and(|c| Arc::ptr_eq(c, &cell)) {
+            pending.remove(&key);
         }
     }
+    out
+}
+
+/// Instrument a script version not seen before, and cache the outcome.
+async fn new_script(
+    inner: &Arc<Inner>,
+    up: &Upstream,
+    path: &str,
+    key: &str,
+    data: Bytes,
+) -> Option<Bytes> {
+    // Finished by another request since this one looked in the cache.
+    if let Some(done) = cached(inner, path, key) {
+        return done;
+    }
     inner.count(|s| s.scripts += 1);
-    let result = match std::str::from_utf8(data) {
-        Err(_) => Err(Skip::NotUtf8),
-        Ok(_) if library_path(path) => Err(Skip::Library),
-        Ok(text) => {
-            let idx = reserve(inner)?;
-            instrument(inner, cfg, up, path, text, idx)
-                .await
-                .map(|(ids, text)| (idx, ids, text))
-        }
-    };
-    match result {
-        Ok((idx, ids, text)) => {
-            let body = Bytes::from(text);
-            {
-                let mut reg = inner.registry.write().ok()?;
-                if let Some(slot) = reg.files.get_mut(idx as usize) {
-                    *slot = ids;
-                }
-                reg.cache.insert(key, (idx, body.clone()));
-            }
+    let body = match instrument(inner, up, path, data).await {
+        Ok((idx, done)) => {
+            fill(inner, idx, done.ids);
             inner.count(|s| s.instrumented += 1);
-            Some(body)
+            Some(Bytes::from(done.text))
         }
         Err(skip) => {
-            if let Ok(mut reg) = inner.registry.write() {
-                reg.passthrough.insert(key);
-            }
             tracing::debug!(%path, reason = ?skip, "script passed through");
             inner.count(|s| skip.count(s, path));
             None
         }
+    };
+    if let Ok(mut reg) = inner.registry.write() {
+        reg.scripts.put(path, key.to_string(), body.clone());
     }
+    body
 }
 
 /// `text` with the map comment (if any) blanked out, same length, so every
@@ -548,40 +622,99 @@ fn blank_comment(text: &str, comment: Option<&srcmap::MapComment>) -> String {
     }
 }
 
-/// Instrumented text and the block ID each generated block counts for.
+/// `text` with a fresh map comment for `map`, when there is one.
+fn with_comment(mut text: String, map: Option<Value>) -> String {
+    if let Some(json) = map.and_then(|m| serde_json::to_vec(&m).ok()) {
+        text.push_str("\n//# sourceMappingURL=data:application/json;base64,");
+        text.push_str(&srcmap::base64_encode(&json));
+        text.push('\n');
+    }
+    text
+}
+
+/// The registry slot of a script, its instrumented text and the block ID
+/// each generated block counts for. The decoding, parsing and scanning run
+/// off the async runtime; only the map fetch runs on it.
 async fn instrument(
-    inner: &Inner,
-    cfg: &ProxyConfig,
+    inner: &Arc<Inner>,
     up: &Upstream,
     path: &str,
-    text: &str,
-    idx: u32,
-) -> Done {
-    if let Some(done) = eval_chunk(inner, cfg, path, text) {
-        return done;
+    data: Bytes,
+) -> Result<(u32, Instr), Skip> {
+    // 1. UTF-8 and library checks, webpack `eval` modules, else the map comment.
+    enum First {
+        Done(Result<(u32, Instr), Skip>),
+        Map(u32, Arc<str>, Option<srcmap::MapComment>),
     }
-    let comment = srcmap::find_comment(text);
-    let map = match (&comment, cfg.sourcemaps) {
-        (Some(c), true) => load_map(inner, up, path, &c.url).await,
+    let first = {
+        let path = path.to_string();
+        off_runtime(inner, move |inner, cfg| {
+            let Ok(text) = std::str::from_utf8(&data) else {
+                return First::Done(Err(Skip::NotUtf8));
+            };
+            if library_path(&path) {
+                return First::Done(Err(Skip::Library));
+            }
+            let Some(idx) = reserve(inner) else {
+                return First::Done(Err(Skip::ScanError));
+            };
+            match eval_chunk(inner, cfg, &path, text) {
+                Some(done) => First::Done(done.map(|d| (idx, d))),
+                None => First::Map(idx, Arc::from(text), srcmap::find_comment(text)),
+            }
+        })
+        .await
+        .ok_or(Skip::ScanError)?
+    };
+    let (idx, text, comment) = match first {
+        First::Done(done) => return done,
+        First::Map(idx, text, comment) => (idx, text, comment),
+    };
+    let sourcemaps = inner.cfg.proxy.as_ref().is_some_and(|c| c.sourcemaps);
+    // 2. The map's bytes (fetched from the dev server, or still in a data: URL).
+    let map = match (&comment, sourcemaps) {
+        (Some(c), true) => map_bytes(inner, up, path, &c.url).await,
         _ => None,
     };
-    let text = blank_comment(text, comment.as_ref());
-    let prelude = Some(inner.prelude.as_str());
-    match map {
-        Some((map, base)) => with_map(inner, cfg, path, &text, &map, &base, idx, prelude),
-        None => {
-            let had_comment = comment.is_some() && cfg.sourcemaps;
-            let orig = original_for_url(cfg, path);
-            let served = format!("served as {path}");
-            without_map(inner, cfg, &served, &text, orig, had_comment, idx, prelude).map_err(|e| {
-                if had_comment && e == Skip::NoMap {
-                    Skip::MapUnreadable
-                } else {
-                    e
-                }
-            })
+    // 3. Counters.
+    let path = path.to_string();
+    off_runtime(inner, move |inner, cfg| {
+        let map = map.and_then(|(bytes, base)| {
+            let bytes = match bytes {
+                MapBytes::Fetched(b) => b,
+                MapBytes::DataUrl(url) => srcmap::data_url(&url)?,
+            };
+            SourceMap::parse(&bytes).map(|m| (m, base))
+        });
+        let text = blank_comment(&text, comment.as_ref());
+        let prelude = Some(inner.prelude.as_str());
+        match map {
+            Some((map, base)) => {
+                with_map(inner, cfg, &path, &text, &map, &base, idx, prelude).map(|d| Instr {
+                    text: with_comment(d.text, d.map),
+                    map: None,
+                    ids: d.ids,
+                })
+            }
+            None => {
+                let had_comment = comment.is_some() && cfg.sourcemaps;
+                let orig = original_for_url(cfg, &path);
+                let served = format!("served as {path}");
+                without_map(inner, cfg, &served, &text, orig, had_comment, idx, prelude).map_err(
+                    |e| {
+                        if had_comment && e == Skip::NoMap {
+                            Skip::MapUnreadable
+                        } else {
+                            e
+                        }
+                    },
+                )
+            }
         }
-    }
+    })
+    .await
+    .unwrap_or(Err(Skip::ScanError))
+    .map(|d| (idx, d))
 }
 
 /// Text compared with the file on disk: no BOM, `\n` line ends.
@@ -589,8 +722,60 @@ fn norm(s: &str) -> String {
     s.trim_start_matches('\u{feff}').replace("\r\n", "\n")
 }
 
+/// A map source that is a scanned file, and the copy the served code was
+/// built from when the file was edited after the scan.
+struct Src<'a> {
+    scanned: &'a Original,
+    edited: Option<Arc<Original>>,
+}
+
+impl Src<'_> {
+    fn orig(&self) -> &Original {
+        self.edited.as_deref().unwrap_or(self.scanned)
+    }
+
+    /// Whether a block ID of [`Src::orig`] is one the run knows: an edit can
+    /// add, rename or remove blocks.
+    fn counts(&self, id: &str) -> bool {
+        self.edited.is_none() || self.scanned.file.blocks.iter().any(|b| b.id == id)
+    }
+}
+
+/// The file on disk scanned again, when it now holds `content`: it was
+/// edited after the scan (hot reloading while `relicdig serve` runs). Its
+/// blocks keep their IDs where their names do. Only the newest copy per file
+/// is kept. None when the disk copy differs too.
+fn edited(inner: &Inner, o: &Original, content: &str) -> Option<Arc<Original>> {
+    let want = norm(content);
+    let key = path_key(&o.abs);
+    if let Some(e) = inner.registry.read().ok()?.edited.get(&key) {
+        if norm(&e.text) == want {
+            return Some(e.clone());
+        }
+    }
+    let disk = std::fs::read_to_string(&o.abs).ok()?;
+    if norm(&disk) != want {
+        return None;
+    }
+    let mut file = rd_scan::scan_source(&o.file.source, &o.file.path, o.file.lang, &disk).ok()?;
+    if let Some(scope) = &o.file.scope {
+        file.rescope(scope);
+    }
+    let e = Arc::new(Original::new(o.abs.clone(), file, disk));
+    inner.registry.write().ok()?.edited.insert(key, e.clone());
+    inner.warn(
+        "source_edited",
+        &o.file.path,
+        &format!(
+            "{}: changed on disk after the scan; blocks in its new code were matched by name to the scanned copy, whose lines the report shows",
+            o.file.path
+        ),
+    );
+    Some(e)
+}
+
 #[allow(clippy::too_many_arguments)]
-fn with_map(
+pub(crate) fn with_map(
     inner: &Inner,
     cfg: &ProxyConfig,
     path: &str,
@@ -600,26 +785,33 @@ fn with_map(
     idx: u32,
     prelude: Option<&str>,
 ) -> Done {
-    let ours: Vec<Option<&Original>> = (0..map.sources.len())
+    let ours: Vec<Option<Src<'_>>> = (0..map.sources.len())
         .map(|i| {
             if map.is_ignored(i) {
                 return None;
             }
             let o = resolve_source(cfg, base, &map.source_path(i)?)?;
+            let mut src = Src {
+                scanned: o,
+                edited: None,
+            };
             if let Some(Some(content)) = map.sources_content.get(i) {
                 if norm(content) != norm(&o.text) {
-                    inner.warn(
-                        "source_mismatch",
-                        &o.file.path,
-                        &format!(
-                            "{}: the dev server's copy differs from the file on disk; its blocks were not counted from {path}",
-                            o.file.path
-                        ),
-                    );
-                    return None;
+                    src.edited = edited(inner, o, content);
+                    if src.edited.is_none() {
+                        inner.warn(
+                            "source_mismatch",
+                            &o.file.path,
+                            &format!(
+                                "{}: the dev server's copy differs from the file on disk; its blocks were not counted from {path}",
+                                o.file.path
+                            ),
+                        );
+                        return None;
+                    }
                 }
             }
-            Some(o)
+            Some(src)
         })
         .collect();
     if ours.iter().all(Option::is_none) {
@@ -633,19 +825,17 @@ fn with_map(
         }
     };
     let starts = srcmap::line_starts(text);
-    // Where a generated position came from, as (original file, byte).
-    let original_at = |pos: usize, shifted: bool| -> Option<(&Original, usize)> {
+    // Where a generated position came from, as (map source, byte).
+    let original_at = |pos: usize, shifted: bool| -> Option<(&Src<'_>, usize)> {
         let (line, col) = srcmap::position(text, &starts, pos);
         let (src, oline, ocol) = if shifted {
             map.lookup_shifted(line, col)?
         } else {
             map.lookup(line, col)?
         };
-        let orig = (*ours.get(src as usize)?)?;
-        Some((
-            orig,
-            srcmap::byte_at(&orig.text, &orig.starts, oline, ocol)?,
-        ))
+        let src = ours.get(src as usize)?.as_ref()?;
+        let orig = src.orig();
+        Some((src, srcmap::byte_at(&orig.text, &orig.starts, oline, ocol)?))
     };
     let ids: Vec<Option<String>> = generated
         .blocks
@@ -653,15 +843,16 @@ fn with_map(
         .map(|b| {
             // 1. The block's own start lands on the start of an original block
             //    of the same kind: that block.
-            if let Some((orig, byte)) = original_at(b.start_byte, true) {
-                if let Some(o) = orig
+            if let Some((src, byte)) = original_at(b.start_byte, true) {
+                if let Some(o) = src
+                    .orig()
                     .file
                     .blocks
                     .iter()
                     .rev()
                     .find(|o| o.start_byte == byte && o.kind == b.kind)
                 {
-                    return Some(o.id.clone());
+                    return src.counts(&o.id).then(|| o.id.clone());
                 }
             }
             // 2. Else the innermost original block around its first statement
@@ -669,7 +860,12 @@ fn with_map(
             //    Refresh's `_s()`), then around its start.
             original_at(b.probe, false)
                 .or_else(|| original_at(b.start_byte, false))
-                .and_then(|(orig, byte)| orig.innermost(byte).map(str::to_string))
+                .and_then(|(src, byte)| {
+                    src.orig()
+                        .innermost(byte)
+                        .filter(|id| src.counts(id))
+                        .map(str::to_string)
+                })
         })
         .collect();
     if ids.iter().all(Option::is_none) {
@@ -677,24 +873,22 @@ fn with_map(
     }
     let mask: Vec<bool> = ids.iter().map(Option::is_some).collect();
     let inst = instrument_js_opts(text, &generated, idx, prelude, Some(&mask));
-    let mut out = inst.text.clone();
-    if cfg.keep_devtools_maps {
+    let map = cfg.keep_devtools_maps.then(|| {
         // Move every mapping by the text inserted before it.
-        let new_starts = srcmap::line_starts(&out);
+        let new_starts = srcmap::line_starts(&inst.text);
         let shift = |line: u32, col: u32| -> (u32, u32) {
             match srcmap::byte_at(text, &starts, line, col) {
-                Some(b) => srcmap::position(&out, &new_starts, inst.shift(b)),
+                Some(b) => srcmap::position(&inst.text, &new_starts, inst.shift(b)),
                 None => (line, col),
             }
         };
-        let rewritten = map.rewritten(shift);
-        if let Ok(json) = serde_json::to_vec(&rewritten) {
-            out.push_str("\n//# sourceMappingURL=data:application/json;base64,");
-            out.push_str(&srcmap::base64_encode(&json));
-            out.push('\n');
-        }
-    }
-    Ok((ids, out))
+        map.rewritten(shift)
+    });
+    Ok(Instr {
+        ids,
+        text: inst.text,
+        map,
+    })
 }
 
 /// No usable map: the served code is matched to `orig` by block names.
@@ -741,7 +935,11 @@ fn without_map(
     }
     let mask: Vec<bool> = ids.iter().map(Option::is_some).collect();
     let inst = instrument_js_opts(text, &generated, idx, prelude, Some(&mask));
-    Ok((ids, inst.text))
+    Ok(Instr {
+        ids,
+        text: inst.text,
+        map: None,
+    })
 }
 
 // ---- webpack `eval` modules -------------------------------------------------
@@ -824,15 +1022,11 @@ fn eval_chunk(inner: &Inner, cfg: &ProxyConfig, path: &str, text: &str) -> Optio
             continue;
         };
         match eval_module(inner, cfg, path, &module, idx) {
-            Ok((ids, out)) => {
-                let Ok(encoded) = serde_json::to_string(&out) else {
+            Ok(done) => {
+                let Ok(encoded) = serde_json::to_string(&with_comment(done.text, done.map)) else {
                     continue;
                 };
-                if let Ok(mut reg) = inner.registry.write() {
-                    if let Some(slot) = reg.files.get_mut(idx as usize) {
-                        *slot = ids;
-                    }
-                }
+                fill(inner, idx, done.ids);
                 edits.push((range, encoded));
             }
             Err(s) => {
@@ -854,7 +1048,11 @@ fn eval_chunk(inner: &Inner, cfg: &ProxyConfig, path: &str, text: &str) -> Optio
         last = range.end;
     }
     out.push_str(&text[last..]);
-    Some(Ok((Vec::new(), insert_prelude(&out, &inner.prelude).0)))
+    Some(Ok(Instr {
+        ids: Vec::new(),
+        text: insert_prelude(&out, &inner.prelude).0,
+        map: None,
+    }))
 }
 
 /// One `eval` module: through its inline map (`eval-source-map`, Next.js),
@@ -900,15 +1098,22 @@ pub(crate) fn join_url_path(base: &str, rel: &str) -> String {
     format!("/{}", segs.join("/"))
 }
 
-async fn load_map(
+/// A map's bytes: fetched, or still in a `data:` URL (decoded off the runtime).
+enum MapBytes {
+    Fetched(Vec<u8>),
+    DataUrl(String),
+}
+
+/// The bytes of the map a script's comment names, and the URL path its
+/// sources are relative to.
+async fn map_bytes(
     inner: &Inner,
     up: &Upstream,
     js_path: &str,
     url: &str,
-) -> Option<(SourceMap, String)> {
+) -> Option<(MapBytes, String)> {
     if url.starts_with("data:") {
-        let bytes = srcmap::data_url(url)?;
-        return SourceMap::parse(&bytes).map(|m| (m, js_path.to_string()));
+        return Some((MapBytes::DataUrl(url.to_string()), js_path.to_string()));
     }
     let map_path = if let Some(rest) = url
         .strip_prefix("http://")
@@ -924,7 +1129,7 @@ async fn load_map(
         join_url_path(js_path, url)
     };
     let bytes = fetch(inner, up, &map_path).await?;
-    SourceMap::parse(&bytes).map(|m| (m, map_path))
+    Some((MapBytes::Fetched(bytes), map_path))
 }
 
 async fn fetch(inner: &Inner, up: &Upstream, path: &str) -> Option<Vec<u8>> {
@@ -1074,8 +1279,9 @@ fn original_for_url<'a>(cfg: &'a ProxyConfig, path: &str) -> Option<&'a Original
         .or_else(|| o.by_suffix(&rel))
 }
 
-/// Pass a WebSocket (or other) upgrade straight through to the upstream.
-async fn tunnel(up: &Upstream, mut req: Request<Body>) -> Response {
+/// Pass a WebSocket (or other) upgrade through to the upstream: as it is,
+/// except Next.js's HMR socket, whose module updates get counters.
+async fn tunnel(inner: &Arc<Inner>, up: &Upstream, mut req: Request<Body>) -> Response {
     let client_upgrade = hyper::upgrade::on(&mut req);
     let (parts, _) = req.into_parts();
     let pq = parts
@@ -1083,6 +1289,7 @@ async fn tunnel(up: &Upstream, mut req: Request<Body>) -> Response {
         .path_and_query()
         .map(|p| p.as_str().to_string())
         .unwrap_or_else(|| "/".into());
+    let hmr = hmr::chunk_base(parts.uri.path());
     let stream = match tokio::net::TcpStream::connect(&up.authority).await {
         Ok(s) => s,
         Err(e) => {
@@ -1108,6 +1315,10 @@ async fn tunnel(up: &Upstream, mut req: Request<Body>) -> Response {
     let mut headers = parts.headers;
     set_host(&mut headers, up);
     rewrite_dev_origin(&mut headers, parts.uri.path(), up);
+    if hmr.is_some() {
+        // No permessage-deflate, so the frames can be read and rewritten.
+        headers.remove(header::SEC_WEBSOCKET_EXTENSIONS);
+    }
     let mut builder = hyper::Request::builder().method(parts.method).uri(&pq);
     if let Some(h) = builder.headers_mut() {
         *h = headers;
@@ -1133,11 +1344,17 @@ async fn tunnel(up: &Upstream, mut req: Request<Body>) -> Response {
     }
     let resp_headers = resp.headers().clone();
     let upstream_upgrade = hyper::upgrade::on(resp);
+    let inner = inner.clone();
     tokio::spawn(async move {
         if let (Ok(c), Ok(u)) = (client_upgrade.await, upstream_upgrade.await) {
             let mut c = TokioIo::new(c);
             let mut u = TokioIo::new(u);
-            let _ = tokio::io::copy_bidirectional(&mut c, &mut u).await;
+            match hmr {
+                Some(base) => hmr::relay(inner, base, c, u).await,
+                None => {
+                    let _ = tokio::io::copy_bidirectional(&mut c, &mut u).await;
+                }
+            }
         }
     });
     let mut out = Response::new(Body::empty());
