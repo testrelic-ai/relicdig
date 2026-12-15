@@ -222,6 +222,8 @@ struct DockerFrontend {
     port: u16,
     ready: String,
     timeout: Duration,
+    /// Container folder → folder here, for the dev server's map sources.
+    path_map: Vec<(String, PathBuf)>,
 }
 
 /// What every worker's Docker stack shares; prepared once per run.
@@ -478,17 +480,28 @@ impl DockerRun {
                 ready_timeout: Duration::from_secs(b.ready_timeout_s),
             });
         }
-        let frontend = cfg.frontend.as_ref().and_then(|f| {
-            f.docker.as_ref().map(|d| DockerFrontend {
-                service: d.service.clone(),
-                port: d.port,
-                ready: f
-                    .proxy
-                    .as_ref()
-                    .map_or_else(|| "/".to_string(), |p| p.ready.clone()),
-                timeout: Duration::from_secs(f.proxy.as_ref().map_or(120, |p| p.ready_timeout_s)),
-            })
-        });
+        let frontend = match cfg.frontend.as_ref() {
+            Some(f) => match f.docker.as_ref() {
+                Some(d) => Some(DockerFrontend {
+                    service: d.service.clone(),
+                    port: d.port,
+                    ready: f
+                        .proxy
+                        .as_ref()
+                        .map_or_else(|| "/".to_string(), |p| p.ready.clone()),
+                    timeout: Duration::from_secs(
+                        f.proxy.as_ref().map_or(120, |p| p.ready_timeout_s),
+                    ),
+                    path_map: frontend_path_map(
+                        d,
+                        model.services.get(&d.service),
+                        project.source_dir(&f.source)?,
+                    ),
+                }),
+                None => None,
+            },
+            None => None,
+        };
         Ok(Some(DockerRun {
             run_id: run_id.to_string(),
             run_dir: run_dir.to_path_buf(),
@@ -543,6 +556,36 @@ impl DockerRun {
             services,
         }
     }
+}
+
+/// Where the frontend's container paths are here: `frontend.docker.path_map`
+/// (relative to the frontend's source folder) when set, else the service's
+/// bind mounts and `working_dir` (its build context, or the source folder).
+fn frontend_path_map(
+    d: &rd_config::RawRoleDocker,
+    svc: Option<&rd_collect::docker::Service>,
+    source_dir: &Path,
+) -> Vec<(String, PathBuf)> {
+    let mut map = PathMap::new();
+    if d.path_map.is_empty() {
+        for bind in svc.iter().flat_map(|s| &s.binds) {
+            map.insert(&bind.target, rebase(&bind.source, source_dir));
+        }
+        if let Some(w) = svc.and_then(|s| s.working_dir.as_ref()) {
+            if map.to_host(w).is_none() {
+                let host = svc
+                    .and_then(|s| s.build_context.as_deref())
+                    .map(|c| rebase(c, source_dir))
+                    .unwrap_or_else(|| source_dir.to_path_buf());
+                map.insert(w, host);
+            }
+        }
+    } else {
+        for (container, repo) in &d.path_map {
+            map.insert(container, rd_config::normalize(&source_dir.join(repo)));
+        }
+    }
+    map.entries().to_vec()
 }
 
 fn describe(map: &PathMap) -> String {
@@ -1084,7 +1127,7 @@ impl DockerStack {
                 sourcemaps: f.sourcemaps,
                 keep_devtools_maps: f.keep_devtools_maps,
                 originals: originals.clone(),
-                path_map: Vec::new(),
+                path_map: rt.spec.path_map.clone(),
                 linked_backend: None,
             },
             rt.spec.ready.clone(),

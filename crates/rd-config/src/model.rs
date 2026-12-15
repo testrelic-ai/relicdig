@@ -477,6 +477,10 @@ pub struct RawRoleDocker {
     pub service: String,
     #[serde(deserialize_with = "de::num")]
     pub port: u16,
+    /// Container folder to repo folder, for the source paths a dev server in
+    /// the container writes into its maps (frontend only).
+    #[serde(default, deserialize_with = "de::string_map")]
+    pub path_map: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize, Debug, Clone, PartialEq)]
