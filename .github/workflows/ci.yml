@@ -67,7 +67,7 @@ jobs:
       - name: install the example suites
         working-directory: examples/shop-node/tests
         run: npm ci && npx playwright install --with-deps chromium
-      - name: install the Vite example (proxy mode, TypeScript backend under tsx)
+      - name: install the Vite example (proxy mode, TypeScript backend under tsx, webpack variant)
         working-directory: examples/shop-vite
         run: npm ci && cd tests && npm ci
       - name: install the fixture-mode suite (@relicdig/playwright from agents/playwright)
@@ -199,6 +199,54 @@ jobs:
           sudo apt-get install -y lcov libxml2-utils
           genhtml "$RUN/lcov.info" --branch-coverage --function-coverage -o "$RUNNER_TEMP/genhtml"
           xmllint --noout --dtdvalid ../../crates/rd-report/tests/coverage-04.dtd "$RUN/cobertura.xml"
+
+  e2e-next:
+    name: Next.js example end to end (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    # Six RelicDig runs and two `next build`s; Next.js compiles each page and
+    # route on its first request, which is slow on a cold runner.
+    timeout-minutes: 60
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            examples/shop-next/package-lock.json
+            examples/shop-next/tests/package-lock.json
+      - name: install the example and its suite
+        working-directory: examples/shop-next
+        run: npm ci && cd tests && npm ci && npx playwright install --with-deps chromium
+      - name: golden results (next dev with Turbopack and webpack, next start, two workers), the warning without browser maps, hot reloading
+        timeout-minutes: 40
+        env:
+          RELICDIG_E2E_NEXT: "1"
+        run: cargo test -p relicdig --test examples shop_next -- --test-threads=1
+      - name: a run's reports open cleanly and validate (a file in two tiers)
+        shell: bash
+        run: |
+          (cd examples/shop-next && cargo run -q -p relicdig -- run --run-dir "$RUNNER_TEMP/next" || test $? -eq 1)
+          NEXT_RUN="$RUNNER_TEMP/next/$(cat "$RUNNER_TEMP/next/latest" 2>/dev/null || readlink "$RUNNER_TEMP/next/latest")"
+          PLAYWRIGHT_MODULE="$PWD/examples/shop-next/tests/node_modules/@playwright/test" node tests/report/check.cjs "$NEXT_RUN/report/index.html"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get install -y lcov libxml2-utils
+            (cd examples/shop-next && genhtml "$NEXT_RUN/lcov.info" --branch-coverage --function-coverage -o "$RUNNER_TEMP/genhtml-next")
+            xmllint --noout --dtdvalid crates/rd-report/tests/coverage-04.dtd "$NEXT_RUN/cobertura.xml"
+          fi
+      - name: the runs left the example as checked out
+        shell: bash
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
 
   e2e-docker:
     name: Docker Compose stacks end to end (Linux)
