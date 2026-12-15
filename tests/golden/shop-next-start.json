@@ -1,0 +1,905 @@
+{
+  "files": [
+    {
+      "id": "f_3e489380edcb",
+      "tier": "frontend",
+      "path": "app/App.tsx",
+      "blocks": 12,
+      "code_lines": [
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        25,
+        26,
+        27,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        48,
+        49,
+        50,
+        52,
+        53,
+        54,
+        56,
+        57,
+        61,
+        62,
+        63,
+        64,
+        65,
+        66,
+        67,
+        68,
+        69,
+        70,
+        71,
+        72,
+        73,
+        74,
+        75,
+        76,
+        77,
+        78,
+        79,
+        80
+      ]
+    },
+    {
+      "id": "f_69a1978dc8b2",
+      "tier": "frontend",
+      "path": "app/Heading.tsx",
+      "blocks": 1,
+      "code_lines": [
+        7,
+        8
+      ]
+    },
+    {
+      "id": "f_e6280e036a84",
+      "tier": "frontend",
+      "path": "app/api.ts",
+      "blocks": 2,
+      "code_lines": [
+        13,
+        14,
+        15,
+        16,
+        17,
+        19,
+        22,
+        23,
+        24
+      ]
+    },
+    {
+      "id": "f_6c320ad7d5f6",
+      "tier": "frontend",
+      "path": "app/format.ts",
+      "blocks": 1,
+      "code_lines": [
+        6,
+        7
+      ]
+    },
+    {
+      "id": "f_6d27610089d1",
+      "tier": "backend",
+      "path": "app/actions.ts",
+      "blocks": 4,
+      "code_lines": [
+        22,
+        23,
+        24,
+        25,
+        27,
+        28,
+        30,
+        31,
+        33,
+        34
+      ]
+    },
+    {
+      "id": "f_4f003a036364",
+      "tier": "backend",
+      "path": "app/api/checkout/route.ts",
+      "blocks": 6,
+      "code_lines": [
+        16,
+        17,
+        18,
+        21,
+        22,
+        25,
+        26,
+        27,
+        28,
+        30,
+        31,
+        32,
+        34,
+        36,
+        37,
+        38,
+        39
+      ]
+    },
+    {
+      "id": "f_078411b3de35",
+      "tier": "backend",
+      "path": "app/format.ts",
+      "blocks": 1,
+      "code_lines": [
+        6,
+        7
+      ],
+      "scope": "backend:next"
+    },
+    {
+      "id": "f_18255cd795b4",
+      "tier": "backend",
+      "path": "app/layout.tsx",
+      "blocks": 1,
+      "code_lines": [
+        9,
+        10,
+        11,
+        12,
+        13
+      ]
+    },
+    {
+      "id": "f_5efd9f23a071",
+      "tier": "backend",
+      "path": "app/page.tsx",
+      "blocks": 1,
+      "code_lines": [
+        11,
+        12
+      ]
+    }
+  ],
+  "tests": [
+    {
+      "title": "checkout › declined card shows error",
+      "id": "t_49f406a3cd73",
+      "status": "failed",
+      "frontend_blocks": 7,
+      "backend_blocks": 6,
+      "requests": [
+        "POST /api/checkout 402"
+      ],
+      "files": {
+        "app/App.tsx": {
+          "blocks": [
+            "App()",
+            "useEffect callback",
+            "onPay()",
+            "onChange callback"
+          ],
+          "lines_hit": [
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            25,
+            26,
+            27,
+            41,
+            42,
+            43,
+            44,
+            48,
+            49,
+            50,
+            53,
+            56,
+            61,
+            62,
+            63,
+            64,
+            65,
+            66,
+            67,
+            68,
+            70,
+            71,
+            72,
+            73,
+            74,
+            75,
+            76,
+            77,
+            78,
+            79,
+            80
+          ],
+          "lines_miss": [
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            45,
+            46,
+            52,
+            54,
+            57,
+            69
+          ]
+        },
+        "app/Heading.tsx": {
+          "blocks": [
+            "Heading()"
+          ],
+          "lines_hit": [
+            7,
+            8
+          ],
+          "lines_miss": []
+        },
+        "app/api.ts": {
+          "blocks": [
+            "post()",
+            "pay()"
+          ],
+          "lines_hit": [
+            13,
+            14,
+            15,
+            16,
+            17,
+            19,
+            22,
+            23,
+            24
+          ],
+          "lines_miss": []
+        },
+        "app/api/checkout/route.ts": {
+          "blocks": [
+            "chargeCard()",
+            "POST()",
+            "if (!charge.ok)"
+          ],
+          "lines_hit": [
+            16,
+            17,
+            18,
+            25,
+            26,
+            27,
+            30,
+            31,
+            32
+          ],
+          "lines_miss": [
+            21,
+            22,
+            28,
+            34,
+            36,
+            37,
+            38,
+            39
+          ]
+        },
+        "app/format.ts [backend:next]": {
+          "blocks": [
+            "formatTotal()"
+          ],
+          "lines_hit": [
+            6,
+            7
+          ],
+          "lines_miss": []
+        },
+        "app/layout.tsx": {
+          "blocks": [
+            "RootLayout()"
+          ],
+          "lines_hit": [
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "lines_miss": []
+        },
+        "app/page.tsx": {
+          "blocks": [
+            "Page()"
+          ],
+          "lines_hit": [
+            11,
+            12
+          ],
+          "lines_miss": []
+        }
+      }
+    },
+    {
+      "title": "checkout › empty card number blocked",
+      "id": "t_1f6a8043337b",
+      "status": "passed",
+      "frontend_blocks": 5,
+      "backend_blocks": 3,
+      "requests": [],
+      "files": {
+        "app/App.tsx": {
+          "blocks": [
+            "App()",
+            "useEffect callback",
+            "onPay()",
+            "if (!number)"
+          ],
+          "lines_hit": [
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            25,
+            26,
+            27,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            48,
+            49,
+            50,
+            53,
+            56,
+            61,
+            62,
+            63,
+            64,
+            65,
+            66,
+            67,
+            68,
+            70,
+            71,
+            72,
+            73,
+            74,
+            76,
+            77,
+            78,
+            79,
+            80
+          ],
+          "lines_miss": [
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            52,
+            54,
+            57,
+            69,
+            75
+          ]
+        },
+        "app/Heading.tsx": {
+          "blocks": [
+            "Heading()"
+          ],
+          "lines_hit": [
+            7,
+            8
+          ],
+          "lines_miss": []
+        },
+        "app/format.ts [backend:next]": {
+          "blocks": [
+            "formatTotal()"
+          ],
+          "lines_hit": [
+            6,
+            7
+          ],
+          "lines_miss": []
+        },
+        "app/layout.tsx": {
+          "blocks": [
+            "RootLayout()"
+          ],
+          "lines_hit": [
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "lines_miss": []
+        },
+        "app/page.tsx": {
+          "blocks": [
+            "Page()"
+          ],
+          "lines_hit": [
+            11,
+            12
+          ],
+          "lines_miss": []
+        }
+      }
+    },
+    {
+      "title": "checkout › guest pays with card",
+      "id": "t_d508438eea8f",
+      "status": "passed",
+      "frontend_blocks": 7,
+      "backend_blocks": 7,
+      "requests": [
+        "POST /api/checkout 201"
+      ],
+      "files": {
+        "app/App.tsx": {
+          "blocks": [
+            "App()",
+            "useEffect callback",
+            "onPay()",
+            "onChange callback"
+          ],
+          "lines_hit": [
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            25,
+            26,
+            27,
+            41,
+            42,
+            43,
+            44,
+            48,
+            49,
+            50,
+            53,
+            56,
+            61,
+            62,
+            63,
+            64,
+            65,
+            66,
+            67,
+            68,
+            70,
+            71,
+            72,
+            73,
+            74,
+            75,
+            76,
+            77,
+            78,
+            79,
+            80
+          ],
+          "lines_miss": [
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            45,
+            46,
+            52,
+            54,
+            57,
+            69
+          ]
+        },
+        "app/Heading.tsx": {
+          "blocks": [
+            "Heading()"
+          ],
+          "lines_hit": [
+            7,
+            8
+          ],
+          "lines_miss": []
+        },
+        "app/api.ts": {
+          "blocks": [
+            "post()",
+            "pay()"
+          ],
+          "lines_hit": [
+            13,
+            14,
+            15,
+            16,
+            17,
+            19,
+            22,
+            23,
+            24
+          ],
+          "lines_miss": []
+        },
+        "app/api/checkout/route.ts": {
+          "blocks": [
+            "chargeCard()",
+            "sendReceipt()",
+            "POST()",
+            "setTimeout callback"
+          ],
+          "lines_hit": [
+            16,
+            17,
+            18,
+            21,
+            22,
+            25,
+            26,
+            27,
+            30,
+            31,
+            34,
+            36,
+            37,
+            38,
+            39
+          ],
+          "lines_miss": [
+            28,
+            32
+          ]
+        },
+        "app/format.ts [backend:next]": {
+          "blocks": [
+            "formatTotal()"
+          ],
+          "lines_hit": [
+            6,
+            7
+          ],
+          "lines_miss": []
+        },
+        "app/layout.tsx": {
+          "blocks": [
+            "RootLayout()"
+          ],
+          "lines_hit": [
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "lines_miss": []
+        },
+        "app/page.tsx": {
+          "blocks": [
+            "Page()"
+          ],
+          "lines_hit": [
+            11,
+            12
+          ],
+          "lines_miss": []
+        }
+      }
+    },
+    {
+      "title": "coupon › apply valid coupon",
+      "id": "t_247e8c28dd68",
+      "status": "passed",
+      "frontend_blocks": 5,
+      "backend_blocks": 4,
+      "requests": [
+        "POST / 200"
+      ],
+      "files": {
+        "app/App.tsx": {
+          "blocks": [
+            "App()",
+            "useEffect callback",
+            "onApply()",
+            "onChange callback"
+          ],
+          "lines_hit": [
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            25,
+            26,
+            27,
+            29,
+            30,
+            31,
+            32,
+            33,
+            35,
+            61,
+            62,
+            63,
+            64,
+            65,
+            66,
+            67,
+            68,
+            69,
+            70,
+            71,
+            72,
+            73,
+            74,
+            76,
+            77,
+            78,
+            79,
+            80
+          ],
+          "lines_miss": [
+            34,
+            36,
+            37,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            48,
+            49,
+            50,
+            52,
+            53,
+            54,
+            56,
+            57,
+            75
+          ]
+        },
+        "app/Heading.tsx": {
+          "blocks": [
+            "Heading()"
+          ],
+          "lines_hit": [
+            7,
+            8
+          ],
+          "lines_miss": []
+        },
+        "app/actions.ts": {
+          "blocks": [
+            "applyCoupon()"
+          ],
+          "lines_hit": [
+            22,
+            23,
+            24,
+            27,
+            30,
+            33,
+            34
+          ],
+          "lines_miss": [
+            25,
+            28,
+            31
+          ]
+        },
+        "app/format.ts [backend:next]": {
+          "blocks": [
+            "formatTotal()"
+          ],
+          "lines_hit": [
+            6,
+            7
+          ],
+          "lines_miss": []
+        },
+        "app/layout.tsx": {
+          "blocks": [
+            "RootLayout()"
+          ],
+          "lines_hit": [
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "lines_miss": []
+        },
+        "app/page.tsx": {
+          "blocks": [
+            "Page()"
+          ],
+          "lines_hit": [
+            11,
+            12
+          ],
+          "lines_miss": []
+        }
+      }
+    },
+    {
+      "title": "coupon › reject expired coupon",
+      "id": "t_fe2fb8097feb",
+      "status": "passed",
+      "frontend_blocks": 5,
+      "backend_blocks": 5,
+      "requests": [
+        "POST / 200"
+      ],
+      "files": {
+        "app/App.tsx": {
+          "blocks": [
+            "App()",
+            "useEffect callback",
+            "onApply()",
+            "onChange callback"
+          ],
+          "lines_hit": [
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            25,
+            26,
+            27,
+            29,
+            30,
+            31,
+            32,
+            33,
+            35,
+            61,
+            62,
+            63,
+            64,
+            65,
+            66,
+            67,
+            68,
+            69,
+            70,
+            71,
+            72,
+            73,
+            74,
+            76,
+            77,
+            78,
+            79,
+            80
+          ],
+          "lines_miss": [
+            34,
+            36,
+            37,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            48,
+            49,
+            50,
+            52,
+            53,
+            54,
+            56,
+            57,
+            75
+          ]
+        },
+        "app/Heading.tsx": {
+          "blocks": [
+            "Heading()"
+          ],
+          "lines_hit": [
+            7,
+            8
+          ],
+          "lines_miss": []
+        },
+        "app/actions.ts": {
+          "blocks": [
+            "applyCoupon()",
+            "if (new Date(coupon.expires) < new Date…)"
+          ],
+          "lines_hit": [
+            22,
+            23,
+            24,
+            27,
+            28
+          ],
+          "lines_miss": [
+            25,
+            30,
+            31,
+            33,
+            34
+          ]
+        },
+        "app/format.ts [backend:next]": {
+          "blocks": [
+            "formatTotal()"
+          ],
+          "lines_hit": [
+            6,
+            7
+          ],
+          "lines_miss": []
+        },
+        "app/layout.tsx": {
+          "blocks": [
+            "RootLayout()"
+          ],
+          "lines_hit": [
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "lines_miss": []
+        },
+        "app/page.tsx": {
+          "blocks": [
+            "Page()"
+          ],
+          "lines_hit": [
+            11,
+            12
+          ],
+          "lines_miss": []
+        }
+      }
+    }
+  ]
+}

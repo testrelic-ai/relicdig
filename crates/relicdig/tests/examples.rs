@@ -60,7 +60,14 @@ fn normalise(results: &Value) -> Value {
     let mut tiers = BTreeMap::new();
     for f in results["files"].as_array().unwrap() {
         let id = f["id"].as_str().unwrap().to_string();
-        paths.insert(id.clone(), f["path"].as_str().unwrap().to_string());
+        // A file in two tiers (a Next.js module used by browser and server
+        // code) has two records; the second one's scope tells them apart.
+        let path = f["path"].as_str().unwrap();
+        let path = match f["scope"].as_str() {
+            Some(scope) => format!("{path} [{scope}]"),
+            None => path.to_string(),
+        };
+        paths.insert(id.clone(), path);
         tiers.insert(id, f["tier"].as_str().unwrap().to_string());
         for b in f["blocks"].as_array().unwrap() {
             names.insert(
@@ -103,9 +110,52 @@ fn normalise(results: &Value) -> Value {
         .as_array()
         .unwrap()
         .iter()
-        .map(|f| json!({ "id": f["id"], "tier": f["tier"], "path": f["path"], "blocks": f["blocks"].as_array().unwrap().len(), "code_lines": f["code_lines"] }))
+        .map(|f| {
+            let mut v = json!({ "id": f["id"], "tier": f["tier"], "path": f["path"], "blocks": f["blocks"].as_array().unwrap().len(), "code_lines": f["code_lines"] });
+            if let Some(scope) = f.get("scope").filter(|s| !s.is_null()) {
+                v["scope"] = scope.clone();
+            }
+            v
+        })
         .collect();
     json!({ "files": files, "tests": tests })
+}
+
+/// Per test: title, frontend blocks, backend blocks and number of requests.
+fn table(n: &Value) -> Vec<(String, u64, u64, usize)> {
+    n["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["title"].as_str().unwrap().to_string(),
+                t["frontend_blocks"].as_u64().unwrap(),
+                t["backend_blocks"].as_u64().unwrap(),
+                t["requests"].as_array().unwrap().len(),
+            )
+        })
+        .collect()
+}
+
+fn owned(rows: &[(&str, u64, u64, usize)]) -> Vec<(String, u64, u64, usize)> {
+    rows.iter()
+        .map(|(t, f, b, r)| (t.to_string(), *f, *b, *r))
+        .collect()
+}
+
+/// The block names a test hit in one file (by path, as `normalise` keys it).
+fn blocks_of<'a>(n: &'a Value, title: &str, path: &str) -> Vec<&'a str> {
+    let t = n["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == title)
+        .unwrap_or_else(|| panic!("no test {title}"));
+    t["files"][path]["blocks"]
+        .as_array()
+        .map(|b| b.iter().map(|b| b.as_str().unwrap()).collect())
+        .unwrap_or_default()
 }
 
 fn check_golden(name: &str, actual: &Value) {
@@ -611,6 +661,49 @@ fn shop_vite_hot_reloads_through_the_gateway() {
     assert_eq!(session["backend_blocks"], 4, "{session}");
 }
 
+/// shop-vite's frontend under webpack-dev-server with webpack's default
+/// development devtool, `eval`: every module is an `eval` string with no
+/// source map. The gateway matches each module to the file its `sourceURL`
+/// names, by block names, and says so in one `no_sourcemap` warning per file.
+#[test]
+fn shop_vite_webpack_eval_matches_golden() {
+    if !enabled() {
+        eprintln!("skipped: set RELICDIG_E2E=1");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let (code, results) = run(
+        "shop-vite",
+        &["-c", "relicdig.webpack.yaml"],
+        &[],
+        tmp.path(),
+    );
+    assert_eq!(code, 1, "one test fails on purpose, so the exit code is 1");
+    assert_eq!(results["run"]["frontend_mode"], "proxy");
+    let n = normalise(&results);
+    // The warnings are part of this golden file: each names a file and the
+    // eval module it was found in.
+    let mut warnings: Vec<String> = results["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| {
+            format!(
+                "{} {}",
+                w["code"].as_str().unwrap(),
+                w["message"].as_str().unwrap()
+            )
+        })
+        .collect();
+    warnings.sort();
+    let mut golden = n.clone();
+    golden["warnings"] = json!(warnings);
+    check_golden("shop-vite-webpack", &golden);
+    // Matching by name loses nothing in this app: the blocks and lines equal
+    // those Vite's source maps give.
+    assert_golden("shop-vite", &n, "webpack eval");
+}
+
 // ---- M7: parallel stacks, fixture mode, repeats ----------------------------
 
 /// The golden file as committed (never blessed from here).
@@ -752,4 +845,255 @@ fn shop_dotnet_four_workers_match_one() {
         &["--workers", "4"],
         "--workers 4",
     );
+}
+
+// ---- Next.js: examples/shop-next --------------------------------------------
+
+/// The Next.js example needs its own `npm ci` (Next.js and its compilers are
+/// large), so it runs only with `RELICDIG_E2E_NEXT=1`.
+fn next_enabled() -> bool {
+    std::env::var_os("RELICDIG_E2E_NEXT").is_some()
+}
+
+/// `next build` in examples/shop-next, for `next start` (relicdig.start.yaml).
+/// Run through `node`: `npx` is a `.cmd` file on Windows.
+fn next_build(env: &[(&str, &str)]) {
+    let mut cmd = std::process::Command::new("node");
+    cmd.current_dir(root().join("examples/shop-next"))
+        .args(["node_modules/next/dist/bin/next", "build"])
+        .env("NEXT_TELEMETRY_DISABLED", "1");
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().unwrap();
+    assert!(
+        out.status.success(),
+        "next build failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Hand-verified (examples/shop-next/README.md): `next dev`, with Turbopack
+/// and with webpack. The frontend is shop-vite's plus the `useEffect`
+/// callback that marks the page hydrated, minus api.ts's coupon call (a
+/// server action here). The backend is the page, the layout, the shared
+/// formatTotal() rendered on the server, and the route handler or action.
+const SHOP_NEXT_DEV: [(&str, u64, u64, usize); 5] = [
+    ("checkout › declined card shows error", 9, 6, 1),
+    ("checkout › empty card number blocked", 6, 3, 0),
+    ("checkout › guest pays with card", 9, 7, 1),
+    ("coupon › apply valid coupon", 7, 4, 1),
+    ("coupon › reject expired coupon", 7, 5, 1),
+];
+
+/// The server code each test runs, the same in every mode.
+fn check_shop_next_server(n: &Value) {
+    // The receipt goes out 50 ms after the response and must belong to "guest pays".
+    let route = blocks_of(
+        n,
+        "checkout › guest pays with card",
+        "app/api/checkout/route.ts",
+    );
+    assert!(
+        route.contains(&"sendReceipt()") && route.contains(&"setTimeout callback"),
+        "{route:?}"
+    );
+    // The coupon is a server action, posted to the page's URL.
+    let action = blocks_of(n, "coupon › reject expired coupon", "app/actions.ts");
+    assert!(action.contains(&"applyCoupon()"), "{action:?}");
+    for t in n["tests"].as_array().unwrap() {
+        let title = t["title"].as_str().unwrap();
+        assert_eq!(blocks_of(n, title, "app/page.tsx"), ["Page()"], "{title}");
+        // format.ts is in both tiers: the server renders the total too.
+        assert_eq!(
+            blocks_of(n, title, "app/format.ts [backend:next]"),
+            ["formatTotal()"],
+            "{title}"
+        );
+    }
+}
+
+#[test]
+fn shop_next_matches_golden() {
+    if !next_enabled() {
+        eprintln!("skipped: set RELICDIG_E2E_NEXT=1");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let (code, results) = run("shop-next", &[], &[], tmp.path());
+    assert_eq!(code, 1, "one test fails on purpose, so the exit code is 1");
+    assert_eq!(
+        results["warnings"],
+        json!([]),
+        "every client chunk maps through Turbopack's index maps"
+    );
+    assert_eq!(results["run"]["frontend_mode"], "proxy");
+    let n = normalise(&results);
+    assert_eq!(table(&n), owned(&SHOP_NEXT_DEV));
+    check_shop_next_server(&n);
+    check_golden("shop-next", &n);
+}
+
+#[test]
+fn shop_next_webpack_dev_matches_golden() {
+    if !next_enabled() {
+        eprintln!("skipped: set RELICDIG_E2E_NEXT=1");
+        return;
+    }
+    // `next dev --webpack` serves eval modules with inline maps; the results
+    // equal Turbopack's.
+    let results = same_as_golden(
+        "shop-next",
+        "shop-next",
+        &["-c", "relicdig.webpack.yaml"],
+        "next dev --webpack",
+    );
+    assert_eq!(results["warnings"], json!([]));
+}
+
+#[test]
+fn shop_next_two_workers_match_one() {
+    if !next_enabled() {
+        eprintln!("skipped: set RELICDIG_E2E_NEXT=1");
+        return;
+    }
+    // next.config.ts gives each worker's `next dev` its own distDir.
+    let results = same_as_golden("shop-next", "shop-next", &["--workers", "2"], "--workers 2");
+    assert_eq!(results["run"]["workers"], 2);
+    assert_eq!(results["warnings"], json!([]));
+}
+
+#[test]
+fn shop_next_production_matches_golden() {
+    if !next_enabled() {
+        eprintln!("skipped: set RELICDIG_E2E_NEXT=1");
+        return;
+    }
+    next_build(&[]);
+    let tmp = tempfile::tempdir().unwrap();
+    let (code, results) = run("shop-next", &["-c", "relicdig.start.yaml"], &[], tmp.path());
+    assert_eq!(code, 1, "one test fails on purpose, so the exit code is 1");
+    assert_eq!(results["warnings"], json!([]));
+    let n = normalise(&results);
+    // The minifier removes frontend blocks: formatTotal() is inlined into
+    // App(), and both `if (!result.ok) … else …` become `?:` expressions, so
+    // each test has one or two blocks fewer than under `next dev`. The
+    // server code keeps every block.
+    let expect = [
+        ("checkout › declined card shows error", 7, 6, 1),
+        ("checkout › empty card number blocked", 5, 3, 0),
+        ("checkout › guest pays with card", 7, 7, 1),
+        ("coupon › apply valid coupon", 5, 4, 1),
+        ("coupon › reject expired coupon", 5, 5, 1),
+    ];
+    assert_eq!(table(&n), owned(&expect));
+    check_shop_next_server(&n);
+    check_golden("shop-next-start", &n);
+}
+
+#[test]
+fn shop_next_without_browser_maps_warns() {
+    if !next_enabled() {
+        eprintln!("skipped: set RELICDIG_E2E_NEXT=1");
+        return;
+    }
+    // A production build with no browser source maps: nothing maps the
+    // minified chunks to the .tsx files, and the run says how to fix it.
+    next_build(&[("SHOP_BROWSER_MAPS", "off")]);
+    let tmp = tempfile::tempdir().unwrap();
+    let (code, results) = run("shop-next", &["-c", "relicdig.start.yaml"], &[], tmp.path());
+    assert_eq!(code, 1, "one test fails on purpose, so the exit code is 1");
+    let warnings = results["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0]["code"], "frontend_not_instrumented");
+    let message = warnings[0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("productionBrowserSourceMaps: true"),
+        "{message}"
+    );
+    // No frontend block is hit; the server code is measured as with maps.
+    let n = normalise(&results);
+    let expect: Vec<(String, u64, u64, usize)> = owned(&SHOP_NEXT_DEV)
+        .into_iter()
+        .map(|(t, _, b, r)| (t, 0, b, r))
+        .collect();
+    assert_eq!(table(&n), expect);
+    check_shop_next_server(&n);
+}
+
+#[test]
+fn shop_next_hot_reloads_through_the_gateway() {
+    if !next_enabled() {
+        eprintln!("skipped: set RELICDIG_E2E_NEXT=1");
+        return;
+    }
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    let tmp = tempfile::tempdir().unwrap();
+    let example = root().join("examples/shop-next");
+    let mut serve = std::process::Command::new(assert_cmd::cargo::cargo_bin("relicdig"))
+        .current_dir(&example)
+        .env("NO_COLOR", "1")
+        .args(["serve", "--json", "--run-dir"])
+        .arg(tmp.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(serve.stdout.take().unwrap()).lines();
+    let mut url = None;
+    for line in lines.by_ref() {
+        let line = line.unwrap();
+        let event: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        if event["event"] == "stack_ready" {
+            url = event["gateway"].as_str().map(str::to_string);
+            break;
+        }
+    }
+    let url = url.expect("serve never reported stack_ready");
+    let module = example.join("tests/node_modules/@playwright/test");
+    let status = std::process::Command::new("node")
+        .arg(root().join("tests/proxy/hmr-next.cjs"))
+        .arg(&url)
+        .arg(example.join("app/App.tsx"))
+        .env("PLAYWRIGHT_MODULE", &module)
+        .status()
+        .unwrap();
+    // Enter ends the session and writes the report.
+    serve.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
+    let code = serve.wait().unwrap();
+    for _ in lines {}
+    assert!(status.success(), "the HMR check failed");
+    assert!(code.success(), "serve exited with {code}");
+    let latest = std::fs::read_to_string(tmp.path().join("latest"))
+        .ok()
+        .map(|s| tmp.path().join(s.trim()))
+        .or_else(|| {
+            std::fs::read_link(tmp.path().join("latest"))
+                .ok()
+                .map(|p| tmp.path().join(p))
+        })
+        .unwrap();
+    let results: Value =
+        serde_json::from_slice(&std::fs::read(latest.join("results.json")).unwrap()).unwrap();
+    assert_eq!(results["run"]["mode"], "manual");
+    let n = normalise(&results);
+    assert_eq!(n["tests"][0]["title"], "manual session");
+    // onApply() first ran after the edit: its hits came from the updated
+    // module the gateway put counters in.
+    let app = blocks_of(&n, "manual session", "app/App.tsx");
+    assert!(
+        app.contains(&"onApply()") && app.contains(&"else of if (!result.ok)"),
+        "the session recorded the edited coupon handler: {app:?}"
+    );
+    let edited = results["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|w| w["code"] == "source_edited" && w["file"] == "app/App.tsx");
+    assert!(edited, "{}", results["warnings"]);
+    let action = blocks_of(&n, "manual session", "app/actions.ts");
+    assert!(action.contains(&"applyCoupon()"), "{action:?}");
 }
