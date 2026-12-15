@@ -25,6 +25,27 @@ pub struct ScriptInfo {
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<std::result::Result<Value, String>>>>>;
 
+/// Longest wait for one inspector reply. The inspector answers even while the
+/// app runs JavaScript, so no answer means the main thread is blocked.
+const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The message that lets a worker thread run, for a `NodeWorker.attachedToWorker`
+/// event. Workers inherit `--inspect-brk` from the main thread and wait for a
+/// debugger; `Runtime.runIfWaitingForDebugger` in the worker's session releases
+/// it. Debugger stays off there, so it never pauses and is not measured.
+fn release_worker(event: &Value, id: u64) -> Option<String> {
+    let session = event["params"]["sessionId"].as_str()?;
+    let inner = json!({ "id": id, "method": "Runtime.runIfWaitingForDebugger" });
+    Some(
+        json!({
+            "id": id,
+            "method": "NodeWorker.sendMessageToWorker",
+            "params": { "sessionId": session, "message": inner.to_string() },
+        })
+        .to_string(),
+    )
+}
+
 pub struct Cdp {
     tx: mpsc::UnboundedSender<Message>,
     pending: Pending,
@@ -33,6 +54,8 @@ pub struct Cdp {
     closed: Arc<AtomicBool>,
     /// The app is exiting and Node is only waiting for us to disconnect.
     exiting: Arc<AtomicBool>,
+    /// A call got no answer in time: the app's main thread is blocked.
+    unresponsive: Arc<AtomicBool>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -178,6 +201,13 @@ impl Cdp {
                                     .into(),
                             ));
                         }
+                        // Nor any worker thread waiting for a debugger.
+                        Some("NodeWorker.attachedToWorker") => {
+                            let id = next_id.fetch_add(1, Ordering::SeqCst);
+                            if let Some(msg) = release_worker(&v, id) {
+                                let _ = tx.send(Message::Text(msg.into()));
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -197,6 +227,7 @@ impl Cdp {
             scripts,
             closed,
             exiting,
+            unresponsive: Arc::new(AtomicBool::new(false)),
             tasks: vec![writer, reader],
         })
     }
@@ -209,6 +240,10 @@ impl Cdp {
         self.exiting.load(Ordering::SeqCst)
     }
 
+    pub fn is_unresponsive(&self) -> bool {
+        self.unresponsive.load(Ordering::SeqCst)
+    }
+
     /// Close the WebSocket so a process waiting for the debugger can exit.
     pub fn close(&self) {
         let _ = self.tx.send(Message::Close(None));
@@ -216,6 +251,10 @@ impl Cdp {
 
     /// Send a command and wait for its result.
     pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        self.call_within(method, params, CALL_TIMEOUT).await
+    }
+
+    async fn call_within(&self, method: &str, params: Value, limit: Duration) -> Result<Value> {
         if self.is_closed() {
             return Err(CollectError::NotRunning);
         }
@@ -228,11 +267,114 @@ impl Cdp {
         self.tx
             .send(Message::Text(msg.into()))
             .map_err(|_| CollectError::Protocol("inspector connection closed".into()))?;
-        match tokio::time::timeout(Duration::from_secs(60), orx).await {
+        match tokio::time::timeout(limit, orx).await {
             Ok(Ok(Ok(v))) => Ok(v),
             Ok(Ok(Err(e))) => Err(CollectError::Protocol(format!("{method}: {e}"))),
             Ok(Err(_)) => Err(CollectError::Protocol(format!("{method}: no reply"))),
-            Err(_) => Err(CollectError::Protocol(format!("{method}: timed out"))),
+            Err(_) => {
+                self.unresponsive.store(true, Ordering::SeqCst);
+                Err(CollectError::Protocol(format!(
+                    "{method}: no answer in {}s; the backend's main thread is blocked",
+                    limit.as_secs()
+                )))
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_worker_is_released_in_its_own_session() {
+        let event = json!({
+            "method": "NodeWorker.attachedToWorker",
+            "params": {
+                "sessionId": "7",
+                "workerInfo": { "workerId": "1", "type": "worker", "title": "w", "url": "file:///w.js" },
+                "waitingForDebugger": false
+            }
+        });
+        let msg: Value = serde_json::from_str(&release_worker(&event, 42).unwrap()).unwrap();
+        assert_eq!(msg["id"], 42);
+        assert_eq!(msg["method"], "NodeWorker.sendMessageToWorker");
+        assert_eq!(msg["params"]["sessionId"], "7");
+        let inner: Value =
+            serde_json::from_str(msg["params"]["message"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            inner,
+            json!({ "id": 42, "method": "Runtime.runIfWaitingForDebugger" })
+        );
+        assert_eq!(release_worker(&json!({ "params": {} }), 1), None);
+    }
+
+    /// A local WebSocket server standing in for the inspector: it hands every
+    /// client message to the test and never answers on its own.
+    async fn fake_inspector() -> (
+        String,
+        mpsc::UnboundedReceiver<Value>,
+        mpsc::UnboundedSender<Value>,
+    ) {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (seen_tx, seen_rx) = mpsc::unbounded_channel();
+        let (push_tx, mut push_rx) = mpsc::unbounded_channel::<Value>();
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            let (mut sink, mut stream) = ws.split();
+            loop {
+                tokio::select! {
+                    Some(v) = push_rx.recv() => {
+                        if sink.send(Message::Text(v.to_string().into())).await.is_err() { break; }
+                    }
+                    m = stream.next() => match m {
+                        Some(Ok(Message::Text(t))) => { let _ = seen_tx.send(serde_json::from_str(&t).unwrap()); }
+                        _ => break,
+                    },
+                }
+            }
+        });
+        (url, seen_rx, push_tx)
+    }
+
+    #[tokio::test]
+    async fn every_attached_worker_is_released_and_a_silent_inspector_is_flagged() {
+        let (url, mut seen, push) = fake_inspector().await;
+        let cdp = Cdp::connect(&url).await.unwrap();
+        for session in ["1", "2"] {
+            push.send(json!({
+                "method": "NodeWorker.attachedToWorker",
+                "params": { "sessionId": session, "workerInfo": {}, "waitingForDebugger": false }
+            }))
+            .unwrap();
+            let msg = tokio::time::timeout(Duration::from_secs(5), seen.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(msg["method"], "NodeWorker.sendMessageToWorker");
+            assert_eq!(msg["params"]["sessionId"], session);
+            assert!(
+                msg["params"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Runtime.runIfWaitingForDebugger")
+            );
+        }
+
+        assert!(!cdp.is_unresponsive());
+        let err = cdp
+            .call_within(
+                "Profiler.takePreciseCoverage",
+                json!({}),
+                Duration::from_millis(200),
+            )
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("main thread is blocked"), "{err}");
+        assert!(cdp.is_unresponsive());
     }
 }

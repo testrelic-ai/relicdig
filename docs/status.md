@@ -47,6 +47,7 @@ The v1 build plan has ten milestones in strict order (see the build spec). This 
 - Only local sources; Git sources, `auth`, `publish` and `impact` report the milestone that delivers them.
 - Frontend serve mode only (static files); dev servers need proxy mode (M4).
 - Node and .NET backends only; one worker; spawn mode only.
+- Node worker threads run, but only the main thread's code is measured.
 - .NET backends are block-precise (a line takes the status of the block that owns it, as on the frontend); VB.NET, F# and Razor files are not measured; `dotnet test` runs in VSTest mode, not the Microsoft.Testing.Platform mode.
 - The `boot.cjs` path for Node `start:` commands is written but not yet covered by an end-to-end test (M5).
 - Report size budget: a synthetic 2,000-test × 3,000-file report (25 MB `data.js`) opened in 1.1 s in headless Chromium on a 32-thread desktop, with every view working; it has not been measured on a typical laptop.

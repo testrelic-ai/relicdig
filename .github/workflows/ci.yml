@@ -63,6 +63,10 @@ jobs:
         env:
           RELICDIG_E2E: "1"
         run: cargo test -p relicdig --test examples -- --test-threads=1
+      - name: worker threads under the inspector
+        env:
+          RELICDIG_E2E: "1"
+        run: cargo test -p rd-collect --test node_workers
       - name: build reports from a fresh run
         shell: bash
         working-directory: examples/shop-node
