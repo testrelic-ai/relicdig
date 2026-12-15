@@ -11,6 +11,7 @@
 //!   line is hit exactly when the function is);
 //! - **miss**: the line is inside a function or branch that did not run.
 
+pub mod bundle;
 pub mod remap;
 
 use std::collections::HashSet;
@@ -19,7 +20,8 @@ use rd_collect::V8Function;
 use rd_model::FileCoverage;
 use rd_scan::ScannedFile;
 
-pub use remap::Remap;
+pub use bundle::{MapRemap, correlate_mapped, merge};
+pub use remap::{Remap, RemapError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CorrelateError {

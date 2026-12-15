@@ -404,3 +404,95 @@ fn base64_and_vlq_round_trip() {
     vlq(1000, &mut s);
     assert_eq!(s, "jBw+B");
 }
+
+/// A real `next build` (Turbopack, Next.js 16.5.1) server chunk: the route
+/// handler's section and the sections after it on the same line, cut at a
+/// section start, with its index map and the V8 coverage two tests recorded
+/// (`raw/` of a RelicDig run against `next start`).
+struct NextRoute {
+    file: ScannedFile,
+    disk: String,
+    chunk: String,
+    map: rd_srcmap::SourceMap,
+    coverage: std::collections::BTreeMap<String, Vec<V8Function>>,
+}
+
+fn next_route() -> NextRoute {
+    let disk = include_str!("testdata/next-route.ts").to_string();
+    NextRoute {
+        file: scan_source("web", "app/api/coupon/route.ts", Lang::TypeScript, &disk).unwrap(),
+        chunk: include_str!("testdata/next-route-chunk.js").to_string(),
+        map: rd_srcmap::SourceMap::parse(include_bytes!("testdata/next-route-chunk.js.map"))
+            .unwrap(),
+        coverage: serde_json::from_str(include_str!("testdata/next-route-coverage.json")).unwrap(),
+        disk,
+    }
+}
+
+#[test]
+fn a_turbopack_server_chunk_maps_each_test_to_its_case() {
+    let r = next_route();
+    assert_eq!(r.map.sources[0], "../../../app/api/coupon/route.ts");
+    let remap = MapRemap::new(&r.chunk, &r.map, &[0], &r.disk).unwrap();
+    let run = |title: &str| {
+        let paint = Painting::new(&r.chunk, &r.coverage[title]);
+        correlate_mapped(&r.file, &paint, &remap)
+    };
+    let valid = run("coupon › valid coupon");
+    assert_eq!(names(&r.file, &valid), ["POST()", "case 'SAVE10'"]);
+    let expired = run("coupon › expired coupon");
+    assert_eq!(names(&r.file, &expired), ["POST()", "case 'OLD5'"]);
+    // Lines: the SAVE10 return ran in the first test only.
+    let line = |needle: &str| r.disk[..r.disk.find(needle).unwrap()].lines().count() as u32 + 1;
+    let save = line("percent: 10");
+    assert!(valid.lines_hit.contains(&save) && expired.lines_miss.contains(&save));
+    // Several scripts with the same file: the union.
+    let mut both = valid.clone();
+    merge(&mut both, expired);
+    assert_eq!(
+        names(&r.file, &both),
+        ["POST()", "case 'SAVE10'", "case 'OLD5'"]
+    );
+    assert!(both.lines_hit.contains(&save) && !both.lines_miss.contains(&save));
+}
+
+#[test]
+fn a_bundle_built_from_another_version_of_the_file_is_refused() {
+    let r = next_route();
+    let edited = r.disk.replace("SAVE10", "SAVE20");
+    assert_eq!(
+        MapRemap::new(&r.chunk, &r.map, &[0], &edited).unwrap_err(),
+        RemapError::OtherSource
+    );
+    // CRLF and a byte order mark are the same text.
+    let crlf = format!("\u{feff}{}", r.disk.replace('\n', "\r\n"));
+    let remap = MapRemap::new(&r.chunk, &r.map, &[0], &crlf).unwrap();
+    let file = scan_source("web", "app/api/coupon/route.ts", Lang::TypeScript, &crlf).unwrap();
+    let paint = Painting::new(&r.chunk, &r.coverage["coupon › valid coupon"]);
+    assert_eq!(
+        names(&file, &correlate_mapped(&file, &paint, &remap)),
+        ["POST()", "case 'SAVE10'"]
+    );
+}
+
+#[test]
+fn one_file_byte_can_go_to_several_script_bytes() {
+    // Two sections, one line: the same function emitted twice (as an
+    // inliner would). A block runs when either copy ran.
+    let disk = "export function f(a: number) {\n  return a + 1;\n}\n";
+    let file = scan_source("web", "f.ts", Lang::TypeScript, disk).unwrap();
+    let script = "function f(a){return a+1}function g(a){return a+1}";
+    // `function f` and `return` of both copies map to the file's lines 1 and 2.
+    let map = serde_json::json!({
+        "version": 3, "sources": ["f.ts"], "names": [],
+        "mappings": "AAAA,cACE,WADF,cACE"
+    });
+    let map = rd_srcmap::SourceMap::parse(map.to_string().as_bytes()).unwrap();
+    let remap = MapRemap::new(script, &map, &[0], disk).unwrap();
+    let probe = file.blocks[0].probe;
+    assert_eq!(remap.to_generated(probe), [14, 39]);
+    // Only the second copy ran.
+    let second = func("g", &[(25, 51, 1)]);
+    let c = correlate_mapped(&file, &Painting::new(script, &[second]), &remap);
+    assert_eq!(names(&file, &c), ["f()"]);
+}
