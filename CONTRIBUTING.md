@@ -35,7 +35,7 @@ Record any decision the build spec leaves open in `docs/decisions/NNNN-title.md`
 
 The end-to-end tests run the example apps under `examples/`, most of them against a hand-checked golden file in `tests/golden/`. They skip themselves unless their variable is set, and they need the examples' own tools, installed as CI installs them (`.github/workflows/ci.yml`). Run them one at a time (`--test-threads=1`), as CI does. Golden files change only on purpose: regenerate them with `RELICDIG_BLESS=1` and review every changed line by hand.
 
-shop-node (spawn mode, fixture mode, four workers, `--repeat`) and shop-vite (a Vite dev server in proxy mode, a TypeScript backend under tsx, hot reload through the gateway, and the same frontend under webpack-dev-server with the default `eval` devtool) need Node.js (CI uses 22; the webpack variant needs 22.18 or later) and Playwright's Chromium:
+shop-node (spawn mode, fixture mode, four workers, `--repeat`) and shop-vite (a Vite dev server in proxy mode, a TypeScript backend under tsx, hot reload through the gateway, and the same frontend under webpack-dev-server with the default `eval` devtool) need Node.js (CI uses 22; the webpack variant needs 22.18 or later on 22, or 24.11 or later) and Playwright's Chromium:
 
 ```sh
 (cd examples/shop-node/tests && npm ci && npx playwright install chromium)
