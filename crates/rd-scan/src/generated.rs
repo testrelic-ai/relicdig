@@ -69,33 +69,23 @@ fn property_name(node: Node<'_>, col: &Collector<'_>) -> Option<String> {
     }
 }
 
-/// An import binding a bundler wrote: `react__WEBPACK_IMPORTED_MODULE_0__`,
-/// `__TURBOPACK__imported__module__…`.
-fn is_bundler_import(name: &str) -> bool {
-    name.contains("__WEBPACK_IMPORTED_MODULE_")
-        || name.starts_with("__TURBOPACK__imported__module__")
-}
-
 /// The label a bundler's call shape stands for. `(0, ns.useEffect)` and
-/// `(0, ns["useEffect"])` are calls of an imported function, so the label is
-/// its name alone, as in the original `useEffect(...)`; so is
-/// `react__WEBPACK_IMPORTED_MODULE_0__.useState`.
+/// `(0, ns["useEffect"])` are calls of a named import, so the label is its
+/// name alone, as in the original `useEffect(...)`.
+///
+/// A direct call on an import binding, `react__WEBPACK_IMPORTED_MODULE_0__.useEffect(…)`,
+/// is a namespace call in the original (`React.useEffect(…)`), whose local
+/// name the bundler dropped: it keeps the plain label, so it can never take
+/// the ID of a `useEffect(…)` call in the same file.
 pub(crate) fn callee_label(callee: Node<'_>, col: &Collector<'_>) -> Option<String> {
     let inner = unwrap_callee(callee, col);
-    let unwrapped = inner != unparen(callee);
-    let object = inner.child_by_field_name("object");
-    let from_import = object
-        .filter(|o| o.kind() == "identifier")
-        .is_some_and(|o| is_bundler_import(col.text(o)));
-    if unwrapped || from_import {
-        if let Some(name) = property_name(inner, col) {
-            return Some(name);
-        }
-        if inner.kind() == "identifier" {
-            return Some(col.text(inner).to_string());
-        }
+    if inner == unparen(callee) {
+        return None;
     }
-    None
+    if let Some(name) = property_name(inner, col) {
+        return Some(name);
+    }
+    (inner.kind() == "identifier").then(|| col.text(inner).to_string())
 }
 
 /// The function a call runs, as a bare name: `jsxDEV` for
@@ -417,7 +407,8 @@ const el2 = _jsx("a", { onFocus: e => go(e) });
                 "App/useEffect callback",
                 "App/useMemo callback",
                 "App/useCallback callback",
-                "App/useState callback",
+                // A namespace call (`React.useState`): the plain label.
+                "App/.useState callback",
                 "App/useLayoutEffect callback",
                 "App/onClick callback",
                 "App/data-x callback",
@@ -425,6 +416,71 @@ const el2 = _jsx("a", { onFocus: e => go(e) });
                 "onFocus callback",
             ]
         );
+    }
+
+    #[test]
+    fn namespace_calls_do_not_take_the_ids_of_named_import_calls() {
+        // One file calls `React.useEffect` and the named import `useEffect`.
+        let orig = "import * as React from 'react';
+import { useEffect } from 'react';
+
+export function Ns() {
+  const [n, setN] = React.useState(() => 1);
+  React.useEffect(() => {
+    setN(2);
+  }, []);
+  useEffect(() => {
+    console.log('bare');
+  }, []);
+  return <p>{n}</p>;
+}
+";
+        // Its module under webpack 5.113's `eval` devtool (Babel), decoded.
+        let served = "__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   Ns: () => (/* binding */ Ns)
+/* harmony export */ });
+/* harmony import */ var react__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! react */ \"./node_modules/react/index.js\");
+/* harmony import */ var react_jsx_dev_runtime__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! react/jsx-dev-runtime */ \"./node_modules/react/jsx-dev-runtime.js\");
+
+
+
+function Ns() {
+  const [n, setN] = react__WEBPACK_IMPORTED_MODULE_0__.useState(() => 1);
+  react__WEBPACK_IMPORTED_MODULE_0__.useEffect(() => {
+    setN(2);
+  }, []);
+  (0,react__WEBPACK_IMPORTED_MODULE_0__.useEffect)(() => {
+    console.log('bare');
+  }, []);
+  return /*#__PURE__*/(0,react_jsx_dev_runtime__WEBPACK_IMPORTED_MODULE_1__.jsxDEV)(\"p\", {
+    children: n
+  }, void 0, false);
+}
+
+//# sourceURL=webpack://react-webpack-probe/./src/Ns.tsx?
+";
+        let o = scan_source("web", "src/Ns.tsx", Lang::Tsx, orig).unwrap();
+        let g = scan_generated("web", "src/Ns.tsx", Lang::JavaScript, served).unwrap();
+        // The code of each served block that takes an original ID, and the
+        // code of that original block.
+        let pairs: Vec<(&str, &str)> = g
+            .blocks
+            .iter()
+            .filter_map(|gb| {
+                let ob = o.blocks.iter().find(|ob| ob.id == gb.id)?;
+                Some((
+                    &served[gb.start_byte..gb.end_byte],
+                    &orig[ob.start_byte..ob.end_byte],
+                ))
+            })
+            .collect();
+        assert_eq!(pairs.len(), 2, "Ns() and the named import's callback");
+        assert!(pairs[0].0.starts_with("function Ns()"));
+        assert!(pairs[0].1.starts_with("function Ns()"));
+        // Before, the `React.useEffect` callback (`setN(2)`) took this ID.
+        assert!(pairs[1].0.contains("console.log('bare')"), "{}", pairs[1].0);
+        assert!(pairs[1].1.contains("console.log('bare')"), "{}", pairs[1].1);
     }
 
     #[test]
