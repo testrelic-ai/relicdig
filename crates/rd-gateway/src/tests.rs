@@ -861,12 +861,20 @@ async fn next_dev_origin_is_rewritten_on_next_paths_only() {
     });
     let (gw, _dir) = gateway_in_front_of(addr).await;
     let client = proxy::client();
+    // The gateway's own pages send its address as their Origin (and as the
+    // Host, which the client sets from the URL).
+    let own = gw.url();
+    let other_port = format!("http://127.0.0.1:{}", gw.addr().port().wrapping_add(1));
     for (path, origin) in [
-        ("/_next/static/chunks/app.js", "http://127.0.0.1:9"),
-        ("/__nextjs_original-stack-frames", "http://127.0.0.1:9"),
-        ("/shop/_next/data/x.json", "http://127.0.0.1:9"),
-        ("/checkout", "http://127.0.0.1:9"),
+        ("/_next/static/chunks/app.js", own.as_str()),
+        ("/__nextjs_original-stack-frames", own.as_str()),
+        ("/shop/_next/data/x.json", own.as_str()),
+        ("/checkout", own.as_str()),
         ("/_next/x", "null"),
+        // Pages of other sites keep their Origin, so Next.js refuses them.
+        ("/_next/static/chunks/app.js", "https://evil.example"),
+        ("/__nextjs_launch-editor", "http://127.0.0.1:9"),
+        ("/_next/static/chunks/app.js", other_port.as_str()),
     ] {
         let req = hyper::Request::post(format!("{}{path}", gw.url()))
             .header("origin", origin)
@@ -876,7 +884,7 @@ async fn next_dev_origin_is_rewritten_on_next_paths_only() {
     }
     let port = addr.port();
     let local = Some(format!("http://localhost:{port}"));
-    let ip = Some("http://127.0.0.1:9".to_string());
+    let kept = |o: &str| Some(o.to_string());
     assert_eq!(
         *seen.lock().unwrap(),
         vec![
@@ -884,8 +892,17 @@ async fn next_dev_origin_is_rewritten_on_next_paths_only() {
             ("/__nextjs_original-stack-frames".to_string(), local.clone()),
             ("/shop/_next/data/x.json".to_string(), local),
             // Server actions post to page URLs and compare Origin with Host.
-            ("/checkout".to_string(), ip),
-            ("/_next/x".to_string(), Some("null".to_string())),
+            ("/checkout".to_string(), kept(&own)),
+            ("/_next/x".to_string(), kept("null")),
+            (
+                "/_next/static/chunks/app.js".to_string(),
+                kept("https://evil.example")
+            ),
+            (
+                "/__nextjs_launch-editor".to_string(),
+                kept("http://127.0.0.1:9")
+            ),
+            ("/_next/static/chunks/app.js".to_string(), kept(&other_port)),
         ]
     );
 }
@@ -1220,7 +1237,7 @@ async fn turbopack_updates_on_the_hmr_socket_get_counters() {
 
     let mut s = tokio::net::TcpStream::connect(f.gw.addr()).await.unwrap();
     s.write_all(
-        b"GET /_next/hmr?id=x HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nOrigin: http://127.0.0.1:9\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Extensions: permessage-deflate; client_max_window_bits\r\n\r\n",
+        b"GET /_next/hmr?id=x HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nOrigin: http://x\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Extensions: permessage-deflate; client_max_window_bits\r\n\r\n",
     )
     .await
     .unwrap();
@@ -1297,6 +1314,34 @@ async fn turbopack_updates_on_the_hmr_socket_get_counters() {
         (2, 1, 0),
         "{st:?}"
     );
+}
+
+#[tokio::test]
+async fn hmr_upgrades_from_other_sites_keep_their_origin() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (f, headers, _) = hmr_fixture(Vec::new(), 0).await;
+    let host = f.gw.addr().to_string();
+    let mut s = tokio::net::TcpStream::connect(f.gw.addr()).await.unwrap();
+    s.write_all(
+        format!("GET /_next/hmr?id=x HTTP/1.1\r\nHost: {host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nOrigin: https://evil.example\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+            .as_bytes(),
+    )
+    .await
+    .unwrap();
+    let mut buf = Vec::new();
+    let mut chunk = vec![0u8; 4096];
+    while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+        let n = tokio::time::timeout(std::time::Duration::from_secs(30), s.read(&mut chunk))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(n > 0, "closed before the response head");
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    // The dev server gets the other site's Origin, so Next.js refuses the
+    // socket.
+    let h = headers.lock().unwrap().clone().unwrap();
+    assert_eq!(h.get("origin").unwrap(), "https://evil.example");
 }
 
 #[tokio::test]

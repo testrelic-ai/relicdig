@@ -137,8 +137,12 @@ fn next_internal(path: &str) -> bool {
 /// Next.js refuses its dev resources to an Origin that is not localhost or
 /// in `allowedDevOrigins`, and the page then never hydrates; the gateway is
 /// `127.0.0.1`. Those requests get `Origin: <scheme>://localhost:<upstream
-/// port>`. Other requests keep their Origin: server actions compare it with
-/// the Host.
+/// port>` when they come from the gateway's own pages: the Origin names the
+/// host and port the request was sent to (its `Host`). Any other Origin is
+/// left as it is, so Next.js still refuses other sites. Other paths keep
+/// their Origin: server actions compare it with the Host.
+///
+/// Call it before `set_host`, which may change the Host.
 fn rewrite_dev_origin(headers: &mut HeaderMap, path: &str, up: &Upstream) {
     if !next_internal(path) {
         return;
@@ -147,9 +151,16 @@ fn rewrite_dev_origin(headers: &mut HeaderMap, path: &str, up: &Upstream) {
         return;
     };
     // `null` has no host to change.
-    let Some((scheme, _)) = origin.split_once("://") else {
+    let Some((scheme, authority)) = origin.split_once("://") else {
         return;
     };
+    let own_page = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|host| host.eq_ignore_ascii_case(authority.trim_end_matches('/')));
+    if !own_page {
+        return;
+    }
     let port = up
         .authority
         .rsplit_once(':')
@@ -241,8 +252,8 @@ pub(crate) async fn proxy(inner: &Arc<Inner>, cfg: &ProxyConfig, req: Request<Bo
         header::ACCEPT_ENCODING,
         HeaderValue::from_static("identity"),
     );
-    set_host(&mut headers, &up);
     rewrite_dev_origin(&mut headers, &path, &up);
+    set_host(&mut headers, &up);
     let linked = linked_request(inner, cfg, &parts.method, &path, &mut headers);
     let record = |status: u16| RequestRecord {
         method: parts.method.to_string(),
@@ -1313,8 +1324,8 @@ async fn tunnel(inner: &Arc<Inner>, up: &Upstream, mut req: Request<Body>) -> Re
         let _ = conn.with_upgrades().await;
     });
     let mut headers = parts.headers;
-    set_host(&mut headers, up);
     rewrite_dev_origin(&mut headers, parts.uri.path(), up);
+    set_host(&mut headers, up);
     if hmr.is_some() {
         // No permessage-deflate, so the frames can be read and rewritten.
         headers.remove(header::SEC_WEBSOCKET_EXTENSIONS);

@@ -36,7 +36,7 @@ The rest of the v1 build plan.
 - Local backends' inspector and Python agent always listen on 127.0.0.1, whatever `RELICDIG_INSPECT_HOST` or `RELICDIG_AGENT_HOST` say in your environment.
 - Browser block hits from a test's last action could be lost when the test ended at once (the browser closed before the hits were sent); the prelude now sends them synchronously.
 - The gateway sometimes answered 502 when a dev server had just closed an idle connection, and a page then failed to load. Idle connections are now closed after 4 s, and a GET, HEAD or OPTIONS that fails on a dropped connection is sent once more; what still fails is reported in a `dev_server_errors` warning.
-- Pages of a Next.js 16 dev server did not hydrate through the gateway unless next.config listed `127.0.0.1` in `allowedDevOrigins`: Next.js refuses its dev scripts and HMR socket to an Origin other than `localhost`, and the gateway is `127.0.0.1`. The gateway now sends `Origin: localhost` on those requests (see [Security](https://github.com/testrelic-ai/relicdig/blob/main/docs/security.md#things-to-know)).
+- Pages of a Next.js 16 dev server did not hydrate through the gateway unless next.config listed `127.0.0.1` in `allowedDevOrigins`: Next.js refuses its dev scripts and HMR socket to an Origin other than `localhost`, and the gateway is `127.0.0.1`. The gateway now sends `Origin: localhost` on those requests when they come from its own pages; pages of other sites keep their Origin (see [Security](https://github.com/testrelic-ai/relicdig/blob/main/docs/security.md#things-to-know)).
 - A malformed source map can no longer make RelicDig panic (a `%` before a multi-byte character in a `data:` URL, numbers too large for their type).
 
 ## [0.3.0] - 2026-12-14
