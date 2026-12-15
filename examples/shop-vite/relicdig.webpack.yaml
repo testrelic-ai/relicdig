@@ -1,0 +1,20 @@
+# The same shop with its frontend under webpack-dev-server instead of Vite,
+# with webpack's default development devtool (`eval`: no source maps). The
+# gateway matches each `eval` module to the file its `sourceURL` names, by
+# block names, and warns `no_sourcemap` for each file it matched that way.
+#   relicdig -c relicdig.webpack.yaml run
+version: 1
+project: shop-vite
+frontend:
+  root: frontend/src
+  mode: proxy
+  proxy:
+    start: npx webpack serve --config webpack.config.cjs --port ${PORT}
+    upstream: http://127.0.0.1:${PORT}
+backend:
+  name: api
+  root: backend/src
+  runtime: node
+  start: npx tsx backend/src/server.ts
+  routes: [/api]
+e2e: { root: tests }
