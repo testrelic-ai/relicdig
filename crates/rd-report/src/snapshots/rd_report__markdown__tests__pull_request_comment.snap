@@ -1,0 +1,28 @@
+---
+source: crates/rd-report/src/markdown.rs
+expression: "render_comment(&fixture::results(), None, Some(&change))"
+---
+<!-- relicdig:summary -->
+### RelicDig · shop
+
+**2 tests · 1 passed · 1 failed · frontend 2/3 blocks · backend 1/2 blocks**
+
+#### Changed code covered by E2E
+
+9 of 12 changed lines ran in a test (75%).
+
+Changed code no test reaches (1):
+
+- [`src/a.js:30 refund()`](https://github.com/acme/web/blob/abc/src/a.js#L30)
+
+#### Tests that exercise this change (1)
+
+- checkout › guest pays with card
+
+#### Failed tests
+
+| Test | Status | Points to | Error |
+| --- | --- | --- | --- |
+| checkout › declined &lt;card&gt; &amp; "error" | failed | frontend | Error: expected "Card declined" |
+
+<sub>run 20261213T163212Z-a41f09 · RelicDig 0.1.0</sub>

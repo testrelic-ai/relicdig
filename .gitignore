@@ -14,3 +14,11 @@ _site/
 **/bin/
 **/obj/
 **/TestResults/
+# Python bytecode and the example's virtual environment (examples/shop-python)
+**/__pycache__/
+**/.venv/
+# Next.js build output, one folder per RelicDig worker under `next dev`, and
+# the type file Next.js rewrites on every start (examples/shop-next)
+**/.next/
+**/.next-w*/
+examples/shop-next/next-env.d.ts

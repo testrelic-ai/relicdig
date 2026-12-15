@@ -1,0 +1,140 @@
+{
+ "coupon › valid coupon": [
+  {
+   "functionName": "module.exports.d",
+   "ranges": [
+    {
+     "startOffset": 48,
+     "endOffset": 306,
+     "count": 1
+    }
+   ],
+   "isBlockCoverage": true
+  },
+  {
+   "functionName": "",
+   "ranges": [
+    {
+     "startOffset": 66,
+     "endOffset": 303,
+     "count": 1
+    },
+    {
+     "startOffset": 113,
+     "endOffset": 117,
+     "count": 0
+    },
+    {
+     "startOffset": 201,
+     "endOffset": 301,
+     "count": 0
+    }
+   ],
+   "isBlockCoverage": true
+  },
+  {
+   "functionName": "RequestCookies",
+   "ranges": [
+    {
+     "startOffset": 471,
+     "endOffset": 476,
+     "count": 1
+    }
+   ],
+   "isBlockCoverage": true
+  },
+  {
+   "functionName": "get",
+   "ranges": [
+    {
+     "startOffset": 2194,
+     "endOffset": 2202,
+     "count": 1
+    }
+   ],
+   "isBlockCoverage": true
+  },
+  {
+   "functionName": "p",
+   "ranges": [
+    {
+     "startOffset": 2350,
+     "endOffset": 2486,
+     "count": 1
+    },
+    {
+     "startOffset": 2429,
+     "endOffset": 2485,
+     "count": 0
+    }
+   ],
+   "isBlockCoverage": true
+  }
+ ],
+ "coupon › expired coupon": [
+  {
+   "functionName": "",
+   "ranges": [
+    {
+     "startOffset": 66,
+     "endOffset": 303,
+     "count": 1
+    },
+    {
+     "startOffset": 113,
+     "endOffset": 117,
+     "count": 0
+    },
+    {
+     "startOffset": 141,
+     "endOffset": 201,
+     "count": 0
+    },
+    {
+     "startOffset": 253,
+     "endOffset": 301,
+     "count": 0
+    }
+   ],
+   "isBlockCoverage": true
+  },
+  {
+   "functionName": "RequestCookies",
+   "ranges": [
+    {
+     "startOffset": 471,
+     "endOffset": 476,
+     "count": 1
+    }
+   ],
+   "isBlockCoverage": true
+  },
+  {
+   "functionName": "get",
+   "ranges": [
+    {
+     "startOffset": 2194,
+     "endOffset": 2202,
+     "count": 1
+    }
+   ],
+   "isBlockCoverage": true
+  },
+  {
+   "functionName": "p",
+   "ranges": [
+    {
+     "startOffset": 2350,
+     "endOffset": 2486,
+     "count": 1
+    },
+    {
+     "startOffset": 2429,
+     "endOffset": 2485,
+     "count": 0
+    }
+   ],
+   "isBlockCoverage": true
+  }
+ ]
+}

@@ -1,0 +1,22 @@
+# The same app as a production server: `next start` serves what `next build`
+# wrote to .next, so build first:
+#   npx next build
+#   relicdig -c relicdig.start.yaml run
+# next.config.ts turns on productionBrowserSourceMaps; without browser maps
+# RelicDig cannot map the minified chunks to the .tsx files and says so with
+# a `frontend_not_instrumented` warning.
+version: 1
+project: shop-next
+frontend:
+  root: app
+  mode: proxy
+  proxy:
+    backend: next
+backend:
+  name: next
+  root: app
+  runtime: node
+  start: npx next start --port ${PORT}
+  routes: [/api]
+  ready_timeout_s: 120
+e2e: { root: tests }

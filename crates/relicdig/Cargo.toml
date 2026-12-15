@@ -27,8 +27,10 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+async-trait.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
+futures-util.workspace = true
 hex.workspace = true
 regex.workspace = true
 rd-collect.workspace = true
@@ -43,6 +45,7 @@ rd-runner.workspace = true
 rd-scan.workspace = true
 rd-suggest.workspace = true
 rustls.workspace = true
+secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -55,7 +58,10 @@ which.workspace = true
 
 [dev-dependencies]
 assert_cmd.workspace = true
+axum.workspace = true
+base64.workspace = true
 rd-suggest = { workspace = true, features = ["mock"] }
 predicates.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+wiremock.workspace = true

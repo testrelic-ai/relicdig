@@ -6,4 +6,4 @@
 
 The gateway also reports requests that never got a response: a request still in flight when the window closes, or cancelled because the browser went away, is recorded with status `0`. A request that finishes after its window closed is counted as a warning and never credited to the next test.
 
-**Consequences.** A crash marks the current test `infra_error` with the last 50 lines of the backend log, restarts the backend once, and exits the run with code 5. A second crash stops that worker; remaining tests are recorded as `infra_error` ("not run").
+**Consequences.** A crash marks the current test `infra_error` with the last 50 lines of the backend log, restarts the backend once, and exits the run with code 5. A second crash stops that worker; remaining tests are recorded as `infra_error` ("not run"), unless other workers are still running in spawn mode, which take them ([parallel stacks](../configuration.md#parallel-stacks-fixture-mode-and-repeats)).

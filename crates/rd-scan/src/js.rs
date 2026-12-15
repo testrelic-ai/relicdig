@@ -6,7 +6,7 @@
 use rd_model::BlockKind;
 use tree_sitter::Node;
 
-use crate::{Collector, Counter, Draft, short};
+use crate::{Collector, Counter, Draft, generated, short};
 
 fn named_children(node: Node<'_>) -> Vec<Node<'_>> {
     let mut cursor = node.walk();
@@ -99,6 +99,7 @@ fn visit(node: Node<'_>, col: &mut Collector<'_>, comments: &mut Vec<(usize, usi
                 ),
             }
         }
+        "arrow_function" if col.generated && generated::is_export_getter(node, col) => {}
         "arrow_function" | "function_expression" | "function" | "generator_function" => {
             let (kind, display, qual) = name_function_expr(node, col);
             function_like(node, kind, display, qual, col, comments);
@@ -312,6 +313,13 @@ fn binding_name(expr: Node<'_>, col: &Collector<'_>) -> Option<String> {
 
 /// Name and kind for an arrow function or function expression.
 fn name_function_expr(node: Node<'_>, col: &Collector<'_>) -> (BlockKind, String, String) {
+    if let Some(name) = col
+        .generated
+        .then(|| generated::jsx_prop_name(node, col))
+        .flatten()
+    {
+        return (BlockKind::Callback, name.clone(), name);
+    }
     if let Some(p) = node.parent() {
         match p.kind() {
             "field_definition" | "public_field_definition" => {
@@ -383,6 +391,13 @@ fn name_function_expr(node: Node<'_>, col: &Collector<'_>) -> (BlockKind, String
 
 /// `form.addEventListener`, or `.then` for long chains.
 fn callee_label(callee: Node<'_>, col: &Collector<'_>) -> String {
+    if let Some(label) = col
+        .generated
+        .then(|| generated::callee_label(callee, col))
+        .flatten()
+    {
+        return label;
+    }
     let collapsed = short(col.text(callee), 200);
     if collapsed.contains('(') || collapsed.chars().count() > 40 {
         if callee.kind() == "member_expression" {

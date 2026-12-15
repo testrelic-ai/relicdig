@@ -228,6 +228,29 @@ impl FrontendMode {
     }
 }
 
+/// The frontend's framework, for the rules that put files in tiers.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Framework {
+    /// `next` when a `next.config.*` file is in the frontend root or a folder
+    /// above it, up to the frontend's own package (the nearest folder with a
+    /// `package.json`) and never above the source folder; else `none`.
+    #[default]
+    Auto,
+    Next,
+    None,
+}
+
+impl Framework {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Framework::Auto => "auto",
+            Framework::Next => "next",
+            Framework::None => "none",
+        }
+    }
+}
+
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct RawFrontend {
@@ -245,6 +268,8 @@ pub struct RawFrontend {
     pub sourcemaps: bool,
     #[serde(default, deserialize_with = "de::boolean")]
     pub keep_devtools_maps: bool,
+    #[serde(default)]
+    pub framework: Framework,
     #[serde(default)]
     pub docker: Option<RawRoleDocker>,
 }
@@ -267,6 +292,13 @@ pub struct RawProxy {
     pub upstream: Option<String>,
     #[serde(default, deserialize_with = "de::opt_string")]
     pub ready: Option<String>,
+    /// A backend that is the dev server (Next.js: one server for pages and
+    /// server code). Replaces `start` and `upstream`.
+    #[serde(default, deserialize_with = "de::opt_string")]
+    pub backend: Option<String>,
+    /// Longest wait for the dev server to answer `ready` with a 2xx.
+    #[serde(default = "dev_ready_timeout", deserialize_with = "de::num")]
+    pub ready_timeout_s: u64,
 }
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,6 +340,10 @@ pub struct RawBackend {
     pub entry: Option<String>,
     #[serde(default, deserialize_with = "de::opt_string")]
     pub start: Option<String>,
+    /// Node: a glob on the real path of the main script of the process to
+    /// measure, for launchers that fork (replaces the built-in rules).
+    #[serde(default, deserialize_with = "de::opt_string")]
+    pub process: Option<String>,
     #[serde(default, deserialize_with = "de::opt_num")]
     pub port: Option<u16>,
     #[serde(default, deserialize_with = "de::opt_string_list")]
@@ -474,6 +510,10 @@ pub struct RawRoleDocker {
     pub service: String,
     #[serde(deserialize_with = "de::num")]
     pub port: u16,
+    /// Container folder to repo folder, for the source paths a dev server in
+    /// the container writes into its maps (frontend only).
+    #[serde(default, deserialize_with = "de::string_map")]
+    pub path_map: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize, Debug, Clone, PartialEq)]
@@ -511,6 +551,9 @@ fn test_timeout() -> u64 {
 }
 fn ready_timeout() -> u64 {
     30
+}
+fn dev_ready_timeout() -> u64 {
+    120
 }
 fn max_suggestions() -> u32 {
     10

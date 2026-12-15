@@ -274,6 +274,10 @@ fn starter_configs_load() {
         routes: vec!["/api".into()],
         e2e_root: "tests".into(),
         runner: RunnerKind::Playwright,
+        sources: Vec::new(),
+        frontend_source: None,
+        backend_source: None,
+        e2e_source: None,
     };
     let y = load_text(
         dir.path(),
@@ -321,6 +325,63 @@ fn starter_configs_load() {
                 "Development".to_string()
             )]
         );
+        loaded.push(comparable(c));
+    }
+    assert_eq!(loaded[0], loaded[1]);
+    assert_eq!(loaded[0], loaded[2]);
+}
+
+#[test]
+fn starter_configs_with_git_sources_load() {
+    // `init --from-git`: one repository per role, the same in all formats.
+    let dir = tempfile::tempdir().unwrap();
+    let src = |name: &str, provider, host: Option<&str>, repo: &str| starter::StarterSource {
+        name: name.into(),
+        provider,
+        host: host.map(String::from),
+        repo: repo.into(),
+        git_ref: Some("main".into()),
+    };
+    let spec = starter::StarterSpec {
+        sources: vec![
+            src("web", ProviderKind::Github, None, "acme/web"),
+            src(
+                "api",
+                ProviderKind::Gitlab,
+                Some("gitlab.acme.io"),
+                "platform/sub/api",
+            ),
+            src("qa", ProviderKind::Azure, None, "acme/Shop Tests/e2e"),
+        ],
+        frontend_source: Some("web".into()),
+        backend_source: Some("api".into()),
+        e2e_source: Some("qa".into()),
+        ..starter::StarterSpec::local(
+            "acme-shop".into(),
+            Some("src".into()),
+            Some("src".into()),
+            Runtime::Node,
+            Some("src/server.js".into()),
+            None,
+            "tests".into(),
+            RunnerKind::Playwright,
+        )
+    };
+    let mut loaded = Vec::new();
+    for (name, fmt) in [
+        ("relicdig.yaml", Format::Yaml),
+        ("relicdig.json", Format::Json),
+        ("relicdig.txt", Format::Txt),
+    ] {
+        let c = load_text(dir.path(), name, &starter::render(&spec, fmt)).unwrap();
+        assert_eq!(c.sources.len(), 3, "{name}");
+        assert_eq!(c.frontend.as_ref().unwrap().source, "web");
+        assert_eq!(c.backends[0].source, "api");
+        assert_eq!(c.e2e.source, "qa");
+        match &c.sources.iter().find(|s| s.name == "qa").unwrap().spec {
+            SourceSpec::Git(g) => assert_eq!(g.repo, "acme/Shop Tests/e2e"),
+            other => panic!("{other:?}"),
+        }
         loaded.push(comparable(c));
     }
     assert_eq!(loaded[0], loaded[1]);
@@ -469,4 +530,267 @@ backend:
 e2e: { root: tests, runner: dotnet, command: dotnet test --no-build, project: tests.sln }
 ";
     insta::assert_snapshot!(problems(dir.path(), "relicdig.yaml", text));
+}
+
+#[test]
+fn docker_roles_load_with_defaults() {
+    let dir = project();
+    let text = "version: 1
+frontend: { root: frontend/src, mode: proxy, docker: { service: web, port: 5173 }, proxy: { ready: /health } }
+backend:
+  - { name: api, root: backend/src, runtime: node, routes: [/api], docker: { service: api, port: 4000, path_map: { /app: . } } }
+  - { name: py, root: backend/src, runtime: python, routes: [/py], docker: { service: py, port: 8000 } }
+docker: { compose: [docker-compose.yml, docker-compose.test.yml] }
+e2e: { root: tests }
+";
+    let c = load_text(dir.path(), "relicdig.yaml", text).unwrap();
+    let d = c.docker.unwrap();
+    assert_eq!(d.compose, ["docker-compose.yml", "docker-compose.test.yml"]);
+    assert_eq!(d.cli, DockerCli::Docker);
+    assert!(!d.keep && d.build);
+    let f = c.frontend.unwrap();
+    assert_eq!(f.docker.unwrap().port, 5173);
+    assert_eq!(f.proxy.unwrap().ready, "/health");
+    let api = c.backends[0].docker.as_ref().unwrap();
+    assert_eq!((api.service.as_str(), api.port), ("api", 4000));
+    assert_eq!(api.path_map.get("/app").map(String::as_str), Some("."));
+    assert!(c.backends[1].docker.as_ref().unwrap().path_map.is_empty());
+}
+
+#[test]
+fn frontend_docker_takes_a_path_map() {
+    let dir = project();
+    let text = "version: 1
+frontend: { root: frontend/src, mode: proxy, docker: { service: web, port: 3000, path_map: { /app: frontend } } }
+e2e: { root: tests }
+";
+    let c = load_text(dir.path(), "relicdig.yaml", text).unwrap();
+    let d = c.frontend.unwrap().docker.unwrap();
+    assert_eq!(d.path_map.get("/app").map(String::as_str), Some("frontend"));
+    let bad = text.replace("/app: frontend", "app: frontend");
+    let p = problems(dir.path(), "relicdig.yaml", &bad);
+    assert!(
+        p.contains("frontend.docker.path_map: `app` is not an absolute container path"),
+        "{p}"
+    );
+}
+
+#[test]
+fn docker_errors_name_the_fix() {
+    let dir = project();
+    let text = "version: 1
+frontend: { root: frontend/src, docker: { service: web, port: 5173 }, proxy: { upstream: http://127.0.0.1:5173 } }
+backend:
+  - name: api
+    root: backend/src
+    runtime: node
+    port: 4000
+    entry: backend/src/server.js
+    routes: [/api]
+    docker: { service: api, port: 4000, path_map: { app: . } }
+e2e: { root: tests }
+";
+    insta::assert_snapshot!(problems(dir.path(), "relicdig.yaml", text));
+}
+
+#[test]
+fn a_backend_can_be_the_dev_server() {
+    let dir = project();
+    let text = "version: 1
+frontend: { root: frontend/src, mode: proxy, framework: next, proxy: { backend: next, ready: /shop } }
+backend:
+  - name: next
+    root: frontend/src
+    runtime: node
+    start: npx next dev --port ${PORT}
+    process: '**/next/dist/server/lib/start-server.js'
+e2e: { root: tests }
+";
+    let c = load_text(dir.path(), "relicdig.yaml", text).unwrap();
+    let f = c.frontend.as_ref().unwrap();
+    let p = f.proxy.as_ref().unwrap();
+    assert_eq!(p.backend.as_deref(), Some("next"));
+    assert_eq!((p.start.as_deref(), p.upstream.as_deref()), (None, None));
+    assert_eq!(p.ready, "/shop");
+    assert_eq!(f.framework, Framework::Next);
+    assert_eq!(
+        c.backends[0].process.as_deref(),
+        Some("**/next/dist/server/lib/start-server.js")
+    );
+    // The default framework is auto; with no next.config it is not Next.js.
+    let plain = load_text(
+        dir.path(),
+        "relicdig.yaml",
+        "version: 1\nfrontend: { root: frontend/src }\ne2e: { root: tests }\n",
+    )
+    .unwrap();
+    let f = plain.frontend.unwrap();
+    assert_eq!(f.framework, Framework::Auto);
+    assert_eq!(f.next_config(dir.path()), None);
+}
+
+#[test]
+fn next_configs_are_found_from_the_root_up_to_the_source() {
+    let dir = project();
+    let src = dir.path();
+    assert_eq!(find_next_config(&src.join("frontend/src"), src), None);
+    std::fs::write(src.join("frontend/next.config.ts"), "export default {};\n").unwrap();
+    assert_eq!(
+        find_next_config(&src.join("frontend/src"), src),
+        Some(normalize(&src.join("frontend/next.config.ts")))
+    );
+    // Not above the source folder.
+    assert_eq!(
+        find_next_config(&src.join("frontend/src"), &src.join("frontend/src")),
+        None
+    );
+    let c = load_text(
+        src,
+        "relicdig.yaml",
+        "version: 1\nfrontend: { root: frontend/src, framework: none }\ne2e: { root: tests }\n",
+    )
+    .unwrap();
+    assert_eq!(c.frontend.unwrap().next_config(src), None);
+    let c = load_text(
+        src,
+        "relicdig.yaml",
+        "version: 1\nfrontend: { root: frontend/src }\ne2e: { root: tests }\n",
+    )
+    .unwrap();
+    assert!(c.frontend.unwrap().next_config(src).is_some());
+}
+
+/// The critic's case: a next.config.js at the repository root and a Vite
+/// frontend with its own package in `web/src` is not Next.js.
+#[test]
+fn next_configs_stop_at_the_frontend_s_own_package() {
+    let dir = project();
+    let src = dir.path();
+    std::fs::create_dir_all(src.join("web/src/app")).unwrap();
+    std::fs::write(src.join("next.config.js"), "module.exports = {};\n").unwrap();
+    std::fs::write(src.join("package.json"), "{}\n").unwrap();
+    std::fs::write(src.join("web/package.json"), "{}\n").unwrap();
+    assert_eq!(find_next_config(&src.join("web/src"), src), None);
+    let c = load_text(
+        src,
+        "relicdig.yaml",
+        "version: 1\nfrontend: { root: web/src, mode: proxy, proxy: { upstream: \"http://127.0.0.1:1\" } }\ne2e: { root: tests }\n",
+    )
+    .unwrap();
+    assert_eq!(c.frontend.unwrap().next_config(src), None);
+    // The package's own config is found, also from below it.
+    std::fs::write(src.join("web/next.config.mjs"), "export default {};\n").unwrap();
+    assert_eq!(
+        find_next_config(&src.join("web/src/app"), src),
+        Some(normalize(&src.join("web/next.config.mjs")))
+    );
+    // A frontend root that is the package folder itself.
+    assert_eq!(
+        find_next_config(&src.join("web"), src),
+        Some(normalize(&src.join("web/next.config.mjs")))
+    );
+    // With no package.json below it, the search still stops at the source.
+    std::fs::remove_file(src.join("web/package.json")).unwrap();
+    std::fs::remove_file(src.join("web/next.config.mjs")).unwrap();
+    assert_eq!(
+        find_next_config(&src.join("web/src"), src),
+        Some(normalize(&src.join("next.config.js")))
+    );
+    // `framework: next` with no config: the package folder is the Next.js
+    // folder, not the root.
+    std::fs::remove_file(src.join("next.config.js")).unwrap();
+    std::fs::write(src.join("web/package.json"), "{}\n").unwrap();
+    let c = load_text(
+        src,
+        "relicdig.yaml",
+        "version: 1\nfrontend: { root: web/src/app, framework: next, mode: proxy, proxy: { upstream: \"http://127.0.0.1:1\" } }\ne2e: { root: tests }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        c.frontend.unwrap().next_config(src),
+        Some(normalize(&src.join("web")).join("next.config.js"))
+    );
+}
+
+#[test]
+fn proxy_backend_and_process_errors_name_the_fix() {
+    let dir = project();
+    let text = "version: 1
+frontend: { root: frontend/src, framework: nuxt }
+e2e: { root: tests }
+";
+    assert!(
+        problems(dir.path(), "relicdig.yaml", text)
+            .contains("unknown variant `nuxt`, expected one of `auto`, `next`, `none`")
+    );
+    let text = "version: 1
+frontend: { root: frontend/src, mode: proxy, proxy: { backend: nxt, start: npx next dev } }
+backend:
+  - { name: next, root: frontend/src, runtime: python, start: x, process: '*.js' }
+e2e: { root: tests }
+";
+    insta::assert_snapshot!(problems(dir.path(), "relicdig.yaml", text));
+    let text = "version: 1
+frontend: { root: frontend/src, mode: proxy, proxy: { backend: next, upstream: http://127.0.0.1:3000 } }
+backend:
+  - { name: next, root: frontend/src, runtime: node, start: npx next dev, process: '' }
+e2e: { root: tests }
+";
+    insta::assert_snapshot!(problems(dir.path(), "relicdig.yaml", text));
+    // With `entry` RelicDig starts `node` itself, so `process` would do nothing.
+    let text = "version: 1
+backend:
+  - { name: api, root: backend/src, runtime: node, entry: backend/src/server.js, process: '**/worker.js' }
+e2e: { root: tests }
+";
+    let p = problems(dir.path(), "relicdig.yaml", text);
+    assert!(
+        p.contains("backend[0].process: `process` is for backends started with `start`")
+            && p.contains("fix: start the backend with `start: <command>`, or remove `process`"),
+        "{p}"
+    );
+}
+
+#[test]
+fn a_docker_frontend_is_not_linked_to_a_backend() {
+    let dir = project();
+    let text = "version: 1
+frontend: { root: frontend/src, mode: proxy, docker: { service: web, port: 3000 }, proxy: { backend: next } }
+backend:
+  - { name: next, root: frontend/src, runtime: node, start: npx next dev }
+e2e: { root: tests }
+";
+    assert!(
+        problems(dir.path(), "relicdig.yaml", text)
+            .contains("frontend.proxy.backend: a frontend in Docker is its own dev server")
+    );
+}
+
+#[test]
+fn a_config_named_through_dot_dot_gets_plain_paths() {
+    // `relicdig -c ../relicdig.yaml` from a sub-folder. std::path::absolute
+    // keeps the `..` on Linux and macOS; the implicit source must not.
+    let dir = project();
+    std::fs::create_dir_all(dir.path().join("qa/sub")).unwrap();
+    std::fs::write(
+        dir.path().join("relicdig.yaml"),
+        "version: 1\nfrontend: { root: frontend/src }\ne2e: { root: tests }\n",
+    )
+    .unwrap();
+    let cwd = dir.path().join("qa/sub");
+    let cfg = load(Some(Path::new("../../relicdig.yaml")), &cwd, &env).unwrap();
+    let plain = |p: &Path| {
+        !p.components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    };
+    assert!(plain(&cfg.file), "{}", cfg.file.display());
+    assert!(plain(&cfg.dir), "{}", cfg.dir.display());
+    let SourceSpec::Local { path } = &cfg.sources[0].spec else {
+        panic!("the implicit source is local");
+    };
+    assert!(plain(path), "{}", path.display());
+    assert_eq!(
+        normalize(path),
+        normalize(&std::path::absolute(dir.path()).unwrap())
+    );
 }

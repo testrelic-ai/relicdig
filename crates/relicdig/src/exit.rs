@@ -50,16 +50,6 @@ pub fn fail(code: Code, message: impl Into<String>) -> anyhow::Error {
     })
 }
 
-/// Usage error for a command that a later milestone delivers.
-pub fn not_yet(what: &str, milestone: &str) -> anyhow::Error {
-    fail(
-        Code::Usage,
-        format!(
-            "{what} is not available in this build yet; it arrives in milestone {milestone} of the v1 build plan"
-        ),
-    )
-}
-
 /// The exit code for an error.
 pub fn code_of(err: &anyhow::Error) -> Code {
     for cause in err.chain() {
@@ -68,6 +58,13 @@ pub fn code_of(err: &anyhow::Error) -> Code {
         }
         if cause.downcast_ref::<rd_config::ConfigError>().is_some() {
             return Code::Usage;
+        }
+        if let Some(g) = cause.downcast_ref::<rd_git::Error>() {
+            return match g {
+                // A repository or ref that does not exist is a config error.
+                rd_git::Error::Usage(_) | rd_git::Error::NotFound { .. } => Code::Usage,
+                _ => Code::Environment,
+            };
         }
     }
     Code::Environment

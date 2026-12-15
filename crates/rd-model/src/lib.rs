@@ -14,7 +14,9 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub use ids::{block_id, file_id, new_run_id, sha12, sha256_hex, test_id};
+pub use ids::{
+    block_id, block_id_scoped, file_id, file_id_scoped, new_run_id, sha12, sha256_hex, test_id,
+};
 
 /// Current `results.json` schema version.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -92,6 +94,12 @@ pub struct FileRecord {
     /// Name of the backend this file belongs to (backend tier only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<String>,
+    /// Set when another record reports the same source file too (a Next.js
+    /// module that runs in the browser and on the server): this record's
+    /// file and block IDs are computed with this scope, e.g. `backend:next`.
+    /// The first role to report a file keeps the plain IDs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
     pub blocks: Vec<Block>,
     /// Lines that can be hit or missed (every other line is neutral).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -177,6 +185,17 @@ pub struct Telemetry {
     /// Time from the start of the run until the first test started.
     #[serde(default)]
     pub startup_ms: u64,
+    /// RelicDig's own time per test, averaged: each test's cycle (reset, run,
+    /// settle, read, correlate, write) minus the test's duration and settle time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overhead_ms: Option<u64>,
+    /// Workers that stopped after a second crash in their stack.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub workers_stopped: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Local folder or Git repository.
@@ -288,6 +307,17 @@ pub struct TestResult {
     /// Repeat index when the run used `--repeat` (0-based).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeat: Option<u32>,
+    /// With `--repeat N`: how many times the test ran. Its coverage is then
+    /// the union of all runs, and its status the first failure, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeats: Option<u32>,
+    /// With `--repeat N`: the status of each run, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repeat_statuses: Vec<TestStatus>,
+    /// With `--repeat N`: block IDs hit in some runs of this test but not in
+    /// others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nondeterministic: Vec<String>,
     pub requests: Vec<RequestRecord>,
     /// File ID -> coverage. Files the test executed nothing in are left out.
     pub coverage: BTreeMap<String, FileCoverage>,

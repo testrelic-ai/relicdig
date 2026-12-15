@@ -7,13 +7,13 @@
 //! characters) and made unique. Functions, methods and callbacks become `FN`
 //! records; branch blocks become `BRDA` records.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
 use rd_model::{FileRecord, Results};
 
-use crate::{display_path, union};
+use crate::display_path;
 
 /// `[A-Za-z0-9_]` only, no repeated or edge underscores.
 pub fn test_name(title: &str) -> String {
@@ -132,11 +132,73 @@ fn record(
     out.push_str("end_of_record\n");
 }
 
+/// One file as LCOV sees it: a path is one `SF`, even when two tiers report
+/// the file (a Next.js module in the browser and on the server). The first
+/// record stands for the path; the others' block IDs map onto its blocks.
+struct PathFile<'a> {
+    first: &'a FileRecord,
+    /// Every record of the path, in `results.files` order.
+    records: Vec<&'a FileRecord>,
+    /// Block ID in any record of the path -> block ID in `first`.
+    blocks: HashMap<&'a str, &'a str>,
+}
+
+/// The records grouped by path, in one pass over `results.files`, and file
+/// ID -> index into the returned paths.
+fn paths(results: &Results) -> (Vec<PathFile<'_>>, HashMap<&str, usize>) {
+    let mut out: Vec<PathFile<'_>> = Vec::new();
+    let mut by_path: HashMap<(&str, &str), usize> = HashMap::new();
+    let mut by_id = HashMap::new();
+    for f in &results.files {
+        let i = *by_path
+            .entry((f.source.as_str(), f.path.as_str()))
+            .or_insert_with(|| {
+                out.push(PathFile {
+                    first: f,
+                    records: Vec::new(),
+                    blocks: HashMap::new(),
+                });
+                out.len() - 1
+            });
+        let p = &mut out[i];
+        p.records.push(f);
+        // The same text scans to the same blocks in the same order; else
+        // pair them by kind, name and line.
+        let same = f.sha256 == p.first.sha256 && f.blocks.len() == p.first.blocks.len();
+        for (k, b) in f.blocks.iter().enumerate() {
+            let to = if same {
+                Some(&p.first.blocks[k])
+            } else {
+                p.first
+                    .blocks
+                    .iter()
+                    .find(|o| o.kind == b.kind && o.name == b.name && o.start_line == b.start_line)
+            };
+            if let Some(to) = to {
+                p.blocks.insert(b.id.as_str(), to.id.as_str());
+            }
+        }
+        by_id.insert(f.id.as_str(), i);
+    }
+    (out, by_id)
+}
+
+/// One test's coverage of one path: every record's, merged (a line or block
+/// counts when any tier ran it). Block IDs are the first record's.
+#[derive(Default)]
+struct Merged {
+    blocks: HashSet<String>,
+    hit: BTreeSet<u32>,
+    miss: BTreeSet<u32>,
+}
+
 /// Render the LCOV file. Paths are relative to `base` when given.
 pub fn render(results: &Results, base: Option<&Path>) -> String {
     let mut out = String::new();
-    let files: HashMap<&str, &FileRecord> =
-        results.files.iter().map(|f| (f.id.as_str(), f)).collect();
+    let (paths, by_id) = paths(results);
+    // Per path: line -> tests that hit it, block -> tests that hit it.
+    let mut all_lines: Vec<BTreeMap<u32, u32>> = vec![BTreeMap::new(); paths.len()];
+    let mut all_blocks: Vec<HashMap<String, u32>> = vec![HashMap::new(); paths.len()];
     let mut used = HashSet::new();
     for t in &results.tests {
         let mut name = test_name(&t.title);
@@ -144,19 +206,41 @@ pub fn render(results: &Results, base: Option<&Path>) -> String {
             name = format!("{name}_{}", t.id);
             used.insert(name.clone());
         }
+        // Paths in the order their first file ID comes in the coverage.
+        let mut order: Vec<usize> = Vec::new();
+        let mut merged: HashMap<usize, Merged> = HashMap::new();
         for (fid, c) in &t.coverage {
-            let Some(f) = files.get(fid.as_str()) else {
+            let Some(&pi) = by_id.get(fid.as_str()) else {
                 continue;
             };
+            if !merged.contains_key(&pi) {
+                order.push(pi);
+            }
+            let m = merged.entry(pi).or_default();
+            for b in &c.blocks {
+                if let Some(to) = paths[pi].blocks.get(b.as_str()) {
+                    m.blocks.insert((*to).to_string());
+                }
+            }
+            m.hit.extend(c.lines_hit.iter().copied());
+            m.miss.extend(c.lines_miss.iter().copied());
+        }
+        for pi in order {
+            let m = &merged[&pi];
+            let f = paths[pi].first;
             let _ = writeln!(out, "TN:{name}");
             let mut lines = BTreeMap::new();
-            for l in &c.lines_miss {
+            for l in m.miss.difference(&m.hit) {
                 lines.insert(*l, 0);
             }
-            for l in &c.lines_hit {
+            for l in &m.hit {
                 lines.insert(*l, 1);
+                *all_lines[pi].entry(*l).or_default() += 1;
             }
-            let blocks: HashMap<String, u32> = c.blocks.iter().map(|b| (b.clone(), 1)).collect();
+            let blocks: HashMap<String, u32> = m.blocks.iter().map(|b| (b.clone(), 1)).collect();
+            for b in &m.blocks {
+                *all_blocks[pi].entry(b.clone()).or_default() += 1;
+            }
             record(
                 &mut out,
                 &display_path(results, f, base),
@@ -167,20 +251,23 @@ pub fn render(results: &Results, base: Option<&Path>) -> String {
         }
     }
     // Merged over all tests: counts are numbers of tests.
-    let u = union(results);
-    for f in &results.files {
-        let fu = u.get(&f.id).cloned().unwrap_or_default();
-        let mut lines: BTreeMap<u32, u32> = fu.missed.iter().map(|l| (*l, 0)).collect();
-        for (l, c) in &fu.line_hits {
+    for (pi, p) in paths.iter().enumerate() {
+        let mut lines: BTreeMap<u32, u32> = BTreeMap::new();
+        for f in &p.records {
+            for l in &f.code_lines {
+                lines.insert(*l, 0);
+            }
+        }
+        for (l, c) in &all_lines[pi] {
             lines.insert(*l, *c);
         }
         out.push_str("TN:\n");
         record(
             &mut out,
-            &display_path(results, f, base),
-            f,
+            &display_path(results, p.first, base),
+            p.first,
             &lines,
-            &fu.block_hits,
+            &all_blocks[pi],
         );
     }
     out
@@ -274,5 +361,31 @@ mod tests {
             }
         }
         assert!(!in_record);
+    }
+
+    /// A file in two tiers is one `SF`: a line, block or branch ran when any
+    /// tier ran it, and a test that ran it in both counts once.
+    #[test]
+    fn one_record_per_path_when_two_tiers_report_a_file() {
+        let text = render(&fixture::overlap(), None);
+        assert_lcov2_consistent(&text);
+        let sections: Vec<&str> = text.split("end_of_record\n").collect();
+        let shared: Vec<&&str> = sections
+            .iter()
+            .filter(|s| s.contains("SF:/repo/app/shared.ts"))
+            .collect();
+        // One per test, and one merged.
+        assert_eq!(shared.len(), 3, "{text}");
+        assert!(shared[0].starts_with("TN:formats_in_the_browser\n"));
+        assert!(shared[0].contains("BRDA:3,0,0,0\n") && shared[0].contains("DA:4,0\n"));
+        // The server ran the `if`; the browser ran fmt() too: still one test.
+        assert!(shared[1].contains("FNDA:1,fmt()\n") && shared[1].contains("DA:4,1\n"));
+        assert!(shared[1].contains("BRDA:3,0,0,1\n"));
+        let merged = shared[2];
+        assert!(merged.starts_with("TN:\n"));
+        assert!(merged.contains("FNDA:2,fmt()\n"), "{merged}");
+        assert!(merged.contains("DA:1,2\n") && merged.contains("DA:4,1\n"));
+        assert!(merged.contains("LF:5\nLH:5\n"), "{merged}");
+        assert_eq!(text.matches("SF:/repo/app/route.ts").count(), 2);
     }
 }

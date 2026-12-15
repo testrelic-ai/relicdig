@@ -23,8 +23,8 @@ use sha2::{Digest, Sha256};
 
 pub use locate::Locator;
 pub use model::{
-    AiProvider, AiSend, DockerCli, FrontendMode, ProviderKind, RawBackendDocker, RawDocker,
-    RawE2eDocker, RawRoleDocker, ReportFormat, RunMode, RunnerKind, Runtime,
+    AiProvider, AiSend, DockerCli, Framework, FrontendMode, ProviderKind, RawBackendDocker,
+    RawDocker, RawE2eDocker, RawRoleDocker, ReportFormat, RunMode, RunnerKind, Runtime,
 };
 
 /// File names searched for, in order.
@@ -166,6 +166,10 @@ pub struct Proxy {
     pub start: Option<String>,
     pub upstream: Option<String>,
     pub ready: String,
+    pub ready_timeout_s: u64,
+    /// The backend that serves as the dev server (`proxy.backend`); `start`
+    /// and `upstream` are then absent.
+    pub backend: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -180,6 +184,8 @@ pub struct Frontend {
     pub proxy: Option<Proxy>,
     pub sourcemaps: bool,
     pub keep_devtools_maps: bool,
+    /// As written; [`Frontend::is_next`] resolves `auto`.
+    pub framework: Framework,
     pub docker: Option<RawRoleDocker>,
 }
 
@@ -192,6 +198,8 @@ pub struct Backend {
     /// Relative to the source.
     pub entry: Option<String>,
     pub start: Option<String>,
+    /// Node: glob on the real path of the main script to measure.
+    pub process: Option<String>,
     pub port: Option<u16>,
     pub routes: Vec<String>,
     pub env: Vec<(String, String)>,
@@ -500,7 +508,10 @@ pub fn load(
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let format = Format::from_path(&file)
         .ok_or_else(|| ConfigError::UnknownFormat { path: file.clone() })?;
-    let file = std::path::absolute(&file).unwrap_or(file);
+    // `..` resolved (std::path::absolute keeps it on Linux and macOS): the
+    // config folder is the implicit source, and its paths must match the
+    // normalised paths V8 and the scanned sets use.
+    let file = normalize(&std::path::absolute(&file).unwrap_or(file));
     let dir = file
         .parent()
         .map(Path::to_path_buf)
@@ -911,6 +922,8 @@ fn validate(
             start: p.start.clone(),
             upstream: p.upstream.clone(),
             ready: p.ready.clone().unwrap_or_else(|| "/".into()),
+            ready_timeout_s: p.ready_timeout_s,
+            backend: p.backend.clone(),
         });
         Frontend {
             source,
@@ -921,6 +934,7 @@ fn validate(
             proxy,
             sourcemaps: f.sourcemaps,
             keep_devtools_maps: f.keep_devtools_maps,
+            framework: f.framework,
             docker: f.docker.clone(),
         }
     });
@@ -1013,6 +1027,33 @@ fn validate(
                 "use `node`, `python` or `dotnet`".into(),
             ),
         }
+        if let Some(p) = &b.process {
+            if b.runtime != Runtime::Node {
+                push(
+                    &format!("{bp}.process"),
+                    "`process` picks the Node process to measure; it is for Node backends".into(),
+                    "remove `process`".into(),
+                );
+            } else if b.docker.is_some() {
+                push(
+                    &format!("{bp}.process"),
+                    "`process` is for backends RelicDig starts; in Docker the image's NODE_OPTIONS decide".into(),
+                    "remove `process`".into(),
+                );
+            } else if b.entry.is_some() {
+                push(
+                    &format!("{bp}.process"),
+                    "`process` is for backends started with `start`; with `entry` RelicDig measures the `node` process it starts".into(),
+                    "start the backend with `start: <command>`, or remove `process`".into(),
+                );
+            } else if p.trim().is_empty() {
+                push(
+                    &format!("{bp}.process"),
+                    "`process` is empty".into(),
+                    "give a glob on the main script's path, e.g. `process: '**/next/dist/server/lib/start-server.js'`".into(),
+                );
+            }
+        }
         let routes: Vec<String> = b
             .routes
             .clone()
@@ -1045,6 +1086,7 @@ fn validate(
             runtime: b.runtime,
             entry: b.entry.clone(),
             start: b.start.clone(),
+            process: b.process.clone(),
             port: b.port,
             routes,
             env: b.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
@@ -1212,11 +1254,74 @@ fn validate(
             }
             FrontendMode::Proxy => {
                 let has_upstream = f.proxy.as_ref().and_then(|p| p.upstream.as_ref()).is_some();
-                if !has_upstream && f.docker.is_none() {
+                let linked = f.proxy.as_ref().and_then(|p| p.backend.as_ref());
+                if let Some(name) = linked {
+                    let p = f.proxy.as_ref().expect("linked implies proxy");
+                    if p.start.is_some() || p.upstream.is_some() {
+                        push(
+                            "frontend.proxy",
+                            format!("`proxy.backend` makes backend `{name}` the dev server, so `proxy.start` and `proxy.upstream` must be absent"),
+                            "remove `proxy.start` and `proxy.upstream`: the gateway fronts that backend's port".into(),
+                        );
+                    }
+                    if !backends.iter().any(|b| &b.name == name) {
+                        let known: Vec<String> = backends.iter().map(|b| b.name.clone()).collect();
+                        let fix = match closest(name, &known) {
+                            Some(c) => format!("did you mean `{c}`?"),
+                            None if known.is_empty() => {
+                                "add a backend that starts the dev server, e.g. `backend: { name: next, root: app, runtime: node, start: npx next dev --port ${PORT} }`".into()
+                            }
+                            None => format!("use one of: {}", known.join(", ")),
+                        };
+                        push(
+                            "frontend.proxy.backend",
+                            format!("unknown backend `{name}`"),
+                            fix,
+                        );
+                    }
+                } else if !has_upstream && f.docker.is_none() {
                     push("frontend.proxy", "proxy mode needs `proxy.upstream`".into(), "add `proxy: { upstream: http://127.0.0.1:${PORT}, start: npm run dev -- --port ${PORT} }`".into());
                 }
             }
             FrontendMode::Serve => {}
+        }
+        if let Some(d) = &f.docker {
+            for k in d.path_map.keys().filter(|k| !k.starts_with('/')) {
+                push(
+                    "frontend.docker.path_map",
+                    format!("`{k}` is not an absolute container path"),
+                    "map container folders from the root to folders relative to the config, e.g. `path_map: { /app: . }`".into(),
+                );
+            }
+        }
+        if f.docker.is_some() {
+            if f.mode != FrontendMode::Proxy {
+                push(
+                    "frontend.docker",
+                    "a frontend in Docker is fronted in proxy mode".into(),
+                    "add `mode: proxy`: the gateway fronts the service's dev or preview server"
+                        .into(),
+                );
+            }
+            if f.proxy.as_ref().is_some_and(|p| p.backend.is_some()) {
+                push(
+                    "frontend.proxy.backend",
+                    "a frontend in Docker is its own dev server, so it cannot be a backend too"
+                        .into(),
+                    "remove `proxy.backend`, or remove `frontend.docker`".into(),
+                );
+            }
+            if f.proxy
+                .as_ref()
+                .is_some_and(|p| p.start.is_some() || p.upstream.is_some())
+            {
+                push(
+                    "frontend.proxy",
+                    "a frontend has either `docker` or `proxy.start`/`proxy.upstream`, never both"
+                        .into(),
+                    "remove `proxy.start` and `proxy.upstream` (`proxy.ready` still names the path polled), or remove `docker`".into(),
+                );
+            }
         }
     }
     for (i, b) in backends.iter().enumerate() {
@@ -1227,6 +1332,23 @@ fn validate(
             "backend root",
             &mut push,
         );
+        if let Some(d) = &b.docker {
+            if b.port.is_some() {
+                push(
+                    &format!("backend[{i}].port"),
+                    "`port` is for backends RelicDig starts itself".into(),
+                    "remove it: in Docker the app's port inside the container is `docker.port`"
+                        .into(),
+                );
+            }
+            for k in d.path_map.keys().filter(|k| !k.starts_with('/')) {
+                push(
+                    &format!("backend[{i}].docker.path_map"),
+                    format!("`{k}` is not an absolute container path"),
+                    "map container folders from the root to folders relative to the config, e.g. `path_map: { /app: . }`".into(),
+                );
+            }
+        }
         if let (Some(entry), Some(base)) = (&b.entry, local_dir(&b.source)) {
             let p = normalize(&base.join(entry));
             if !p.is_file() {
@@ -1370,6 +1492,70 @@ pub fn normalize(p: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// File names of a Next.js config.
+pub const NEXT_CONFIG_NAMES: &[&str] = &[
+    "next.config.js",
+    "next.config.mjs",
+    "next.config.cjs",
+    "next.config.ts",
+    "next.config.mts",
+];
+
+/// The folders `from`, then each one above it up to the frontend's own
+/// package: the nearest folder with a `package.json`, or `stop` (the source
+/// folder) when there is none. Never above `stop`; only `from` itself when
+/// it is not inside `stop`.
+fn package_folders(from: &Path, stop: &Path) -> Vec<PathBuf> {
+    let stop = normalize(stop);
+    let mut dir = normalize(from);
+    let mut out = Vec::new();
+    loop {
+        out.push(dir.clone());
+        if dir.join("package.json").is_file()
+            || dir == stop
+            || !dir.starts_with(&stop)
+            || !dir.pop()
+        {
+            return out;
+        }
+    }
+}
+
+/// The first `next.config.*` in `from` or a folder above it, up to the
+/// nearest folder with a `package.json` (the frontend's own package) and
+/// never above `stop` (the source folder). A config in a parent package
+/// (a repository root) belongs to another app.
+pub fn find_next_config(from: &Path, stop: &Path) -> Option<PathBuf> {
+    package_folders(from, stop).into_iter().find_map(|dir| {
+        NEXT_CONFIG_NAMES
+            .iter()
+            .map(|name| dir.join(name))
+            .find(|p| p.is_file())
+    })
+}
+
+impl Frontend {
+    /// The Next.js config this frontend uses, when its framework is `next`,
+    /// or `auto` and a `next.config.*` is found (see [`find_next_config`]).
+    /// For `next` without a config file found, the package folder (else the
+    /// root) stands in.
+    pub fn next_config(&self, source_dir: &Path) -> Option<PathBuf> {
+        let root = normalize(&source_dir.join(&self.root));
+        match self.framework {
+            Framework::None => None,
+            Framework::Auto => find_next_config(&root, source_dir),
+            Framework::Next => Some(find_next_config(&root, source_dir).unwrap_or_else(|| {
+                let folders = package_folders(&root, source_dir);
+                let package = folders
+                    .iter()
+                    .find(|d| d.join("package.json").is_file())
+                    .unwrap_or(&root);
+                package.join("next.config.js")
+            })),
+        }
+    }
 }
 
 /// Substitute the runtime placeholders `${PORT}` and `${RD_WORKER}`.

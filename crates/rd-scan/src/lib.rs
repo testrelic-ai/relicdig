@@ -11,7 +11,9 @@
 //! code runs once at start-up and is neutral (see docs/decisions/0003).
 
 mod cs;
+pub mod directives;
 pub mod discover;
+mod generated;
 mod js;
 mod lines;
 mod py;
@@ -24,12 +26,14 @@ use std::path::Path;
 use rd_model::{BlockKind, FileRecord, Tier};
 use serde::{Deserialize, Serialize};
 
+pub use directives::Directives;
 pub use discover::{DiscoveredTest, discover_csharp_tests, discover_tests};
+pub use generated::eval_string_literals;
 pub use lines::LineInfo;
 pub use walk::{ScanOptions, ScanOutput, scan_dir};
 
 /// Bumped whenever block extraction changes, to invalidate scan caches.
-pub const SCANNER_VERSION: u32 = 2;
+pub const SCANNER_VERSION: u32 = 3;
 
 #[derive(thiserror::Error, Debug)]
 pub enum ScanError {
@@ -174,6 +178,13 @@ pub struct ScannedFile {
     pub blocks: Vec<ScanBlock>,
     /// One entry per line; index 0 is line 1.
     pub lines: Vec<LineInfo>,
+    /// `'use client'`, `'use server'` and `import 'server-only'` (JavaScript
+    /// and TypeScript files).
+    #[serde(default, skip_serializing_if = "Directives::is_empty")]
+    pub directives: Directives,
+    /// Set by [`ScannedFile::rescope`] when another role reports this file too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 
 impl ScannedFile {
@@ -187,6 +198,24 @@ impl ScannedFile {
             .collect()
     }
 
+    /// Give this file and its blocks the IDs of `scope` (e.g. `backend:next`):
+    /// for a second copy of a file another role already reports, so the two
+    /// copies count apart. See [`rd_model::file_id_scoped`].
+    pub fn rescope(&mut self, scope: &str) {
+        self.id = rd_model::file_id_scoped(&self.source, &self.path, Some(scope));
+        for b in &mut self.blocks {
+            b.id = rd_model::block_id_scoped(
+                &self.source,
+                &self.path,
+                b.kind,
+                &b.qualified_name,
+                b.ordinal,
+                Some(scope),
+            );
+        }
+        self.scope = Some(scope.to_string());
+    }
+
     /// The `results.json` record for this file.
     pub fn to_record(&self, tier: Tier, backend: Option<String>) -> FileRecord {
         FileRecord {
@@ -197,6 +226,7 @@ impl ScannedFile {
             sha256: self.sha256.clone(),
             language: Some(self.lang.as_str().to_string()),
             backend,
+            scope: self.scope.clone(),
             blocks: self
                 .blocks
                 .iter()
@@ -232,6 +262,8 @@ pub(crate) struct Collector<'a> {
     pub src: &'a [u8],
     pub drafts: Vec<Draft>,
     pub stack: Vec<usize>,
+    /// Served bundler output rather than an original file ([`scan_generated`]).
+    pub generated: bool,
 }
 
 impl<'a> Collector<'a> {
@@ -240,6 +272,7 @@ impl<'a> Collector<'a> {
             src,
             drafts: Vec::new(),
             stack: Vec::new(),
+            generated: false,
         }
     }
 
@@ -302,13 +335,41 @@ pub fn scan_source(
     lang: Lang,
     text: &str,
 ) -> Result<ScannedFile, ScanError> {
+    scan_text(source, path, lang, text, false)
+}
+
+/// Scan JavaScript a bundler served, for the gateway. Like [`scan_source`],
+/// but bundler helpers are not blocks (webpack's and Turbopack's export
+/// getters) and compiled calls keep their original names: `(0, ns.useEffect)(…)`
+/// gives `useEffect callback`, and a function in the props of a
+/// `jsx`/`jsxDEV`/`createElement` call is `"{prop} callback"`, as the JSX
+/// attribute is. Scans of original files never use this.
+pub fn scan_generated(
+    source: &str,
+    path: &str,
+    lang: Lang,
+    text: &str,
+) -> Result<ScannedFile, ScanError> {
+    scan_text(source, path, lang, text, true)
+}
+
+fn scan_text(
+    source: &str,
+    path: &str,
+    lang: Lang,
+    text: &str,
+    generated: bool,
+) -> Result<ScannedFile, ScanError> {
     let tree = parse(lang, text)?;
     let src = text.as_bytes();
     let mut col = Collector::new(src);
+    col.generated = generated;
     let mut comments = Vec::new();
+    let mut found = Directives::default();
     match lang {
         Lang::JavaScript | Lang::TypeScript | Lang::Tsx => {
             js::collect(tree.root_node(), &mut col, &mut comments);
+            found = directives::read(tree.root_node(), src);
         }
         Lang::Python => py::collect(tree.root_node(), &mut col, &mut comments),
         Lang::CSharp => cs::collect(tree.root_node(), &mut col, &mut comments),
@@ -369,6 +430,8 @@ pub fn scan_source(
         sha256: rd_model::sha256_hex(src),
         blocks,
         lines,
+        directives: found,
+        scope: None,
     })
 }
 

@@ -1,0 +1,23 @@
+# For RelicDig's own Docker tests (Linux CI): `next dev` runs in a Compose
+# service (compose.yaml) and is still the frontend's dev server. Next.js
+# serves source maps that name container paths (/app/app/App.tsx); the
+# gateway and the collector map them back through the service's bind mount.
+# The results equal those of relicdig.yaml.
+#   relicdig -c relicdig.docker.yaml run
+version: 1
+project: shop-next
+frontend:
+  root: app
+  mode: proxy
+  proxy:
+    backend: next
+backend:
+  name: next
+  root: app
+  runtime: node
+  routes: [/api]
+  ready_timeout_s: 120
+  docker: { service: next, port: 3000 }
+docker: { compose: [compose.yaml] }
+e2e: { root: tests }
+report: { out: .relicdig-docker }

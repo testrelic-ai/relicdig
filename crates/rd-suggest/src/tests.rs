@@ -418,3 +418,52 @@ fn http_errors_are_put_in_words() {
     );
     assert_eq!(f.message, "The provider doesn't know this model or URL.");
 }
+
+/// A file in two tiers (a Next.js module): its gaps are listed per tier, and
+/// its code is shown once.
+#[test]
+fn a_file_in_two_tiers_is_shown_once() {
+    let mut r = results();
+    let mut copy = r
+        .files
+        .iter()
+        .find(|f| f.path == "backend/src/checkout.js")
+        .unwrap()
+        .clone();
+    copy.id = "f_copy".into();
+    copy.backend = Some("next".into());
+    copy.scope = Some("backend:next".into());
+    for b in &mut copy.blocks {
+        b.id = format!("{}_next", b.id);
+    }
+    for b in &mut copy.blocks {
+        b.parent = b.parent.as_ref().map(|p| format!("{p}_next"));
+    }
+    r.files.push(copy);
+    let g = gaps(&r);
+    let refunds: Vec<&Gap> = g.iter().filter(|g| g.name == "refund()").collect();
+    assert_eq!(refunds.len(), 2, "one gap per tier");
+    let src = sources(&r);
+    let p = prompt::build(&PromptInput {
+        results: &r,
+        gaps: &g,
+        sources: &src,
+        test_files: &test_files(),
+        send: AiSend::Snippets,
+        max_suggestions: 10,
+        base_url_env: Some("E2E_BASE_URL"),
+        runner: None,
+    });
+    // The copy with no coverage comes first (it has the most gaps); the
+    // other tier's gap points at its code instead of repeating it.
+    assert_eq!(
+        p.user
+            .matches("44 |   return { status: 200, body: { refunded: order.id } };")
+            .count(),
+        1
+    );
+    assert!(p.user.contains(&format!(
+        "## {} · backend/src/checkout.js · function `refund()` · lines 35–45 · backend `api`\n\n(inside {}, shown above)",
+        refunds[1].id, refunds[0].id
+    )));
+}

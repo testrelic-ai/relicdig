@@ -14,4 +14,14 @@ workspace = true
 
 [dependencies]
 rd-git.workspace = true
+rd-model.workspace = true
+rd-report.workspace = true
+rd-scan.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+tempfile.workspace = true

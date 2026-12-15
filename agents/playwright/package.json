@@ -1,0 +1,13 @@
+{
+  "name": "@relicdig/playwright",
+  "version": "0.3.0",
+  "description": "Fixture mode for RelicDig: one Playwright process per stack, with RelicDig resetting and reading coverage around each test",
+  "license": "MIT",
+  "homepage": "https://github.com/testrelic-ai/relicdig",
+  "repository": { "type": "git", "url": "git+https://github.com/testrelic-ai/relicdig.git", "directory": "agents/playwright" },
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts", "README.md", "LICENSE-MIT"],
+  "peerDependencies": { "@playwright/test": ">=1.40.0" },
+  "engines": { "node": ">=18" }
+}

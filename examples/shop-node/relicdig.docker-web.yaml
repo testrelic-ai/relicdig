@@ -1,0 +1,19 @@
+# The frontend in Docker too, for RelicDig's own Docker tests: nginx serves
+# frontend/src from a container (docker/compose.web.yaml) and the gateway
+# fronts it in proxy mode. The results equal the local run's.
+#   relicdig -c relicdig.docker-web.yaml run
+version: 1
+project: shop-node-web
+frontend:
+  root: frontend/src
+  mode: proxy
+  docker: { service: web, port: 80 }
+backend:
+  name: api
+  root: backend/src
+  runtime: node
+  routes: [/api]
+  docker: { service: api, port: 4000 }
+docker: { compose: [compose.yaml, docker/compose.web.yaml] }
+e2e: { root: tests }
+report: { out: .relicdig-docker-web }

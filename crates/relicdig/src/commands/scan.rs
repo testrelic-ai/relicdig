@@ -12,9 +12,9 @@ use crate::exit::Code;
 use crate::output::{Out, Style};
 use crate::project::{Project, kinds_summary};
 
-pub fn run(global: &Global, out: &Out) -> Result<Code> {
+pub async fn run(global: &Global, out: &Out) -> Result<Code> {
     out.stage(1, 3, "Loading config");
-    let project = Project::load(global)?;
+    let project = Project::load(global, out, &[]).await?;
     let cfg = &project.cfg;
     out.line(&format!(
         "      {} ({}), project {}",
@@ -52,6 +52,9 @@ pub fn run(global: &Global, out: &Out) -> Result<Code> {
             super::count(blocks, "block"),
             kinds_summary(&refs)
         ));
+    }
+    for n in &scan.notes {
+        out.line(&format!("      {n}"));
     }
     if out.verbose > 0 {
         for (tier, f) in scan.all() {

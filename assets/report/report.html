@@ -357,7 +357,8 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
   var fileById = {}, testById = {};
   var feTotal = 0, beTotal = 0, feLinesTotal = 0, beLinesTotal = 0;
   files.forEach(function (f, i) {
-    f.idx = i; fileById[f.id] = f;
+    // `same`: another record of the same file (another tier) holds its source.
+    f.idx = i; f.srcIdx = f.same != null ? f.same : i; fileById[f.id] = f;
     var base = f.path.split('/').pop();
     f.base = base;
     if (f.tier === 'frontend') { feTotal += f.blocks.length; feLinesTotal += f.code.length; }
@@ -505,6 +506,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
   window.__rdSrc = function (idx, text) { srcCache[idx] = text; var cbs = waiting[idx] || []; delete waiting[idx]; cbs.forEach(function (cb) { cb(text); }); };
   function getSource(idx, cb) {
     if (D.redacted) return cb(null);
+    if (files[idx]) idx = files[idx].srcIdx;
     if (srcCache[idx] != null) return cb(srcCache[idx]);
     if (D.src && D.src[idx] != null) { srcCache[idx] = D.src[idx]; return cb(srcCache[idx]); }
     if (!D.split) return cb(null);
@@ -667,6 +669,14 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
     });
     metaRow.push('<span>RelicDig <b>' + esc(D.tool.version) + '</b></span>');
     h += '<div class="metarow">' + metaRow.join('') + '</div></section>';
+
+    // Warnings
+    var warns = D.warnings || [];
+    if (warns.length) {
+      h += '<section aria-label="Warnings" class="callout warn"><span class="c-infra" style="margin-top:2px">' + svg(16, P.warn) + '</span><div style="display:flex;flex-direction:column;gap:6px;min-width:0"><strong style="font-weight:600">' + plural(warns.length, 'warning') + '</strong>' +
+        warns.slice(0, 8).map(function (w) { return '<span><code>' + esc(w.code) + '</code>' + (w.file && String(w.message).indexOf(w.file) < 0 ? ' <span class="mono" style="font-size:12px">' + esc(w.file) + '</span>' : '') + ' ' + esc(w.message) + '</span>'; }).join('') +
+        (warns.length > 8 ? '<a href="../results.json">' + (warns.length - 8) + ' more in results.json</a>' : '') + '</div></section>';
+    }
 
     // Telemetry
     var exec = 0, settle = 0;
@@ -1017,7 +1027,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
       function countAll(re) {
         var n = 0;
         if (!re) return 0;
-        files.forEach(function (x) { var src = D.src && D.src[x.idx] != null ? D.src[x.idx] : srcCache[x.idx]; if (src == null) return; var ls = linesOf(src); var mk = markOf(x); ls.forEach(function (text, i) { var m = mk.get(i + 1); if (cstate.lines !== 'all' && !(cstate.lines === 'run' ? m === 'hit' : m === 'miss')) return; re.lastIndex = 0; var mm; while ((mm = re.exec(text))) { if (!mm[0].length) { re.lastIndex++; continue; } n++; } }); });
+        files.forEach(function (x) { var src = D.src && D.src[x.srcIdx] != null ? D.src[x.srcIdx] : srcCache[x.srcIdx]; if (src == null) return; var ls = linesOf(src); var mk = markOf(x); ls.forEach(function (text, i) { var m = mk.get(i + 1); if (cstate.lines !== 'all' && !(cstate.lines === 'run' ? m === 'hit' : m === 'miss')) return; re.lastIndex = 0; var mm; while ((mm = re.exec(text))) { if (!mm[0].length) { re.lastIndex++; continue; } n++; } }); });
         return n;
       }
       function markOf(x) { var uu = u[x.idx], mk = new Map(); x.code.forEach(function (l) { if (!uu.lines.has(l)) mk.set(l, 'miss'); }); uu.lines.forEach(function (_, l) { mk.set(l, 'hit'); }); return mk; }
@@ -1043,7 +1053,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
       function renderAllResults(re) {
         var h2 = '<div class="results">';
         files.forEach(function (x) {
-          var src = D.src && D.src[x.idx] != null ? D.src[x.idx] : srcCache[x.idx];
+          var src = D.src && D.src[x.srcIdx] != null ? D.src[x.srcIdx] : srcCache[x.srcIdx];
           if (src == null) return;
           var ls = linesOf(src), mk = markOf(x), hits = [];
           ls.forEach(function (text, i) { var m = mk.get(i + 1); if (cstate.lines !== 'all' && !(cstate.lines === 'run' ? m === 'hit' : m === 'miss')) return; re.lastIndex = 0; if (re.test(text)) hits.push(i + 1); });
@@ -1092,7 +1102,7 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
       document.getElementById('scopeFile').addEventListener('click', function () { cstate.scope = 'file'; this.setAttribute('aria-pressed', 'true'); document.getElementById('scopeAll').setAttribute('aria-pressed', 'false'); renderCode(); });
       document.getElementById('scopeAll').addEventListener('click', function () {
         cstate.scope = 'all'; this.setAttribute('aria-pressed', 'true'); document.getElementById('scopeFile').setAttribute('aria-pressed', 'false');
-        var pending = files.filter(function (x) { return !(D.src && D.src[x.idx] != null) && srcCache[x.idx] == null; });
+        var pending = files.filter(function (x) { return x.srcIdx === x.idx && !(D.src && D.src[x.idx] != null) && srcCache[x.idx] == null; });
         if (!pending.length || D.redacted) { renderCode(); return; }
         var left = pending.length; pending.forEach(function (x) { getSource(x.idx, function () { if (--left === 0) renderCode(); }); });
       });

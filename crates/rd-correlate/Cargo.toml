@@ -16,6 +16,7 @@ workspace = true
 rd-collect.workspace = true
 rd-model.workspace = true
 rd-scan.workspace = true
+rd-srcmap.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

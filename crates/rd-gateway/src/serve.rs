@@ -4,6 +4,7 @@
 //! Serve mode: static files, with JavaScript instrumented and HTML given the prelude.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::Request;
@@ -100,7 +101,7 @@ fn response(status: StatusCode, ctype: &str, body: Bytes, head: bool) -> Respons
     resp
 }
 
-pub async fn serve(inner: &Inner, req: Request<Body>) -> Response {
+pub async fn serve(inner: &Arc<Inner>, req: Request<Body>) -> Response {
     let Some(cfg) = inner.cfg.serve.as_ref() else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -146,21 +147,31 @@ pub async fn serve(inner: &Inner, req: Request<Body>) -> Response {
             head,
         );
     }
+    let data = Bytes::from(data);
     if ctype.starts_with("text/javascript") && is_under(&file, &cfg.root) {
         if let Some(lang) = rd_scan::Lang::from_path(&file).filter(|l| l.is_js_family()) {
             let rel = rd_scan::walk::rel_path(&cfg.source_dir, &file);
-            match instrumented(inner, &cfg.source, &rel, lang, &data) {
+            // Scanning is CPU work: off the async runtime.
+            let job = {
+                let (inner, source, rel, data) =
+                    (inner.clone(), cfg.source.clone(), rel.clone(), data.clone());
+                tokio::task::spawn_blocking(move || {
+                    instrumented(&inner, &source, &rel, lang, &data)
+                })
+            };
+            let done = job
+                .await
+                .unwrap_or_else(|e| Err(format!("instrumenting failed: {e}")));
+            match done {
                 Ok(body) => return response(StatusCode::OK, ctype, body, head),
                 Err(e) => {
                     tracing::warn!(file = %rel, error = %e, "serving uninstrumented JavaScript");
-                    if let Ok(mut reg) = inner.registry.write() {
-                        reg.warnings.insert(format!("{rel}: {e}"));
-                    }
+                    inner.warn("not_instrumented", &rel, &format!("{rel}: {e}"));
                 }
             }
         }
     }
-    response(StatusCode::OK, ctype, Bytes::from(data), head)
+    response(StatusCode::OK, ctype, data, head)
 }
 
 /// Instrument once per (path, content); later requests are served from the cache.
@@ -177,8 +188,8 @@ fn instrumented(
     key_input.extend_from_slice(data);
     let key = rd_model::sha256_hex(&key_input);
     if let Ok(reg) = inner.registry.read() {
-        if let Some((_, body)) = reg.cache.get(&key) {
-            return Ok(body.clone());
+        if let Some(Some(body)) = reg.scripts.get(rel, &key) {
+            return Ok(body);
         }
     }
     let text = std::str::from_utf8(data).map_err(|_| "not UTF-8".to_string())?;
@@ -187,14 +198,14 @@ fn instrumented(
         .registry
         .write()
         .map_err(|_| "registry poisoned".to_string())?;
-    if let Some((_, body)) = reg.cache.get(&key) {
-        return Ok(body.clone());
+    if let Some(Some(body)) = reg.scripts.get(rel, &key) {
+        return Ok(body);
     }
     let idx = reg.files.len() as u32;
     reg.files
         .push(scanned.blocks.iter().map(|b| Some(b.id.clone())).collect());
     let body = Bytes::from(instrument_js(text, &scanned, idx, &inner.prelude));
-    reg.cache.insert(key, (idx, body.clone()));
+    reg.scripts.put(rel, key, Some(body.clone()));
     Ok(body)
 }
 

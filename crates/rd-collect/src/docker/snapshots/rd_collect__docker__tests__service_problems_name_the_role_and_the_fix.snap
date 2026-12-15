@@ -1,0 +1,7 @@
+---
+source: crates/rd-collect/src/docker/tests.rs
+expression: "problems.join(\"\\n\")"
+---
+frontend.docker: service `web` runs 2 replicas; RelicDig measures one process per backend, so set 1
+backend[1].docker: service `worker` uses `network_mode: host`, so its ports can't be published per worker; remove it for RelicDig's runs
+backend[2].docker: the Compose files have no service `nope` (services: api, db, web, worker; a service behind a profile that is not active does not count)

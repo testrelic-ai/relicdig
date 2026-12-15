@@ -123,8 +123,8 @@ pub enum Command {
     Scan,
     /// Run the suite with coverage and write all reports
     Run(RunArgs),
-    /// Start one stack with no runner and record everything done in the browser until Ctrl+C
-    Serve,
+    /// Start one stack with no runner and record everything done in the browser until Enter or Ctrl+C
+    Serve(ServeArgs),
     /// Rebuild outputs from a stored run
     Report(ReportArgs),
     /// Ask a model you choose for the tests a run is missing (see `ai` in the config)
@@ -146,7 +146,7 @@ pub enum Command {
     #[command(subcommand)]
     Cache(CacheCommand),
     /// Check git, node, python, browsers, ports, credentials and config, and print fixes
-    Doctor,
+    Doctor(DoctorArgs),
     /// License, warranty notice, source URL and third-party notices
     About,
     /// Print shell completions
@@ -157,6 +157,13 @@ pub enum Command {
     /// Print the JSON Schema of results.json
     #[command(hide = true)]
     Schema,
+}
+
+#[derive(Args, Debug)]
+pub struct ServeArgs {
+    /// Don't ask before running commands from remote sources
+    #[arg(long, short = 'y', env = "RELICDIG_YES")]
+    pub yes: bool,
 }
 
 #[derive(Args, Debug)]
@@ -234,6 +241,10 @@ pub struct RunArgs {
     /// After the run, ask the model in the config's `ai` block for the tests that are missing
     #[arg(long, env = "RELICDIG_SUGGEST")]
     pub suggest: bool,
+    /// Address the gateway listens on (default 127.0.0.1); 0.0.0.0 lets a browser
+    /// in a container reach it, and anyone else who can reach this machine
+    #[arg(long, value_name = "IP", env = "RELICDIG_GATEWAY_HOST")]
+    pub gateway_host: Option<std::net::IpAddr>,
 }
 
 #[derive(Args, Debug)]
@@ -306,22 +317,44 @@ pub struct SuggestArgs {
 
 #[derive(Args, Debug)]
 pub struct ImpactArgs {
-    #[arg(long, value_name = "REF")]
+    /// The ref the change is compared with, e.g. origin/main
+    #[arg(long, value_name = "REF", env = "RELICDIG_BASE")]
     pub base: String,
-    #[arg(long, value_name = "REF")]
+    /// The ref with the change (default: the working tree, uncommitted changes included)
+    #[arg(long, value_name = "REF", env = "RELICDIG_HEAD")]
     pub head: Option<String>,
-    #[arg(long, value_name = "ID")]
+    /// The run whose coverage decides: a run ID, `latest`, or a results.json file
+    #[arg(long, value_name = "ID|FILE", env = "RELICDIG_RUN")]
     pub run: Option<String>,
+    /// What to print: a Playwright --grep pattern, file:line per test, or JSON
     #[arg(long, value_enum, default_value_t = ImpactPrint::Grep)]
     pub print: ImpactPrint,
 }
 
 #[derive(Args, Debug)]
+pub struct DoctorArgs {
+    /// Also start the stack once (backends, dev server, gateway) and stop it
+    #[arg(long, env = "RELICDIG_DOCTOR_START")]
+    pub start: bool,
+    /// With --start: don't ask before running commands from remote sources (for CI)
+    #[arg(long, short = 'y', env = "RELICDIG_YES")]
+    pub yes: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct PublishArgs {
-    #[arg(long, value_name = "N")]
+    /// Pull or merge request number (default: the CI job's)
+    #[arg(long, value_name = "N", env = "RELICDIG_PR")]
     pub pr: Option<u64>,
-    #[arg(long, value_name = "ID")]
+    /// The run to summarise: a run ID, `latest`, or a results.json file
+    #[arg(long, value_name = "ID|FILE", env = "RELICDIG_RUN")]
     pub run: Option<String>,
+    /// The target branch to compare with (default: the CI job's, as origin/<branch>)
+    #[arg(long, value_name = "REF", env = "RELICDIG_BASE")]
+    pub base: Option<String>,
+    /// Print the comment instead of posting it
+    #[arg(long, env = "RELICDIG_DRY_RUN")]
+    pub dry_run: bool,
 }
 
 #[derive(Subcommand, Debug)]
