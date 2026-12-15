@@ -267,13 +267,15 @@ jobs:
         run: |
           (cd examples/shop-node/tests && npm ci && npx playwright install --with-deps chromium)
           (cd examples/shop-python/tests && npm ci)
+          # shop-next's container runs `next dev` from these node_modules.
+          (cd examples/shop-next && npm ci && cd tests && npm ci)
       - name: attach logic against local processes
         env:
           RELICDIG_E2E_DOCKER: "1"
         run: |
           python -m pip install "coverage>=7.4"
           cargo test -p rd-collect --test docker_attach -- --test-threads=1
-      - name: shop-node and shop-python in Docker match the local golden files
+      - name: shop-node, shop-python and shop-next in Docker match the local golden files
         env:
           RELICDIG_E2E_DOCKER: "1"
         run: cargo test -p relicdig --test docker -- --test-threads=1 --nocapture

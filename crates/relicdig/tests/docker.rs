@@ -68,7 +68,14 @@ fn normalise(results: &Value) -> Value {
     let mut tiers = BTreeMap::new();
     for f in results["files"].as_array().unwrap() {
         let id = f["id"].as_str().unwrap().to_string();
-        paths.insert(id.clone(), f["path"].as_str().unwrap().to_string());
+        // A file in two tiers (a Next.js module used by browser and server
+        // code) has two records; the second one's scope tells them apart.
+        let path = f["path"].as_str().unwrap();
+        let path = match f["scope"].as_str() {
+            Some(scope) => format!("{path} [{scope}]"),
+            None => path.to_string(),
+        };
+        paths.insert(id.clone(), path);
         tiers.insert(id, f["tier"].as_str().unwrap().to_string());
         for b in f["blocks"].as_array().unwrap() {
             names.insert(
@@ -126,7 +133,13 @@ fn normalise(results: &Value) -> Value {
         .as_array()
         .unwrap()
         .iter()
-        .map(|f| json!({ "id": f["id"], "tier": f["tier"], "path": f["path"], "blocks": f["blocks"].as_array().unwrap().len(), "code_lines": f["code_lines"] }))
+        .map(|f| {
+            let mut v = json!({ "id": f["id"], "tier": f["tier"], "path": f["path"], "blocks": f["blocks"].as_array().unwrap().len(), "code_lines": f["code_lines"] });
+            if let Some(scope) = f.get("scope").filter(|s| !s.is_null()) {
+                v["scope"] = scope.clone();
+            }
+            v
+        })
         .collect();
     json!({ "files": files, "tests": tests })
 }
@@ -275,6 +288,64 @@ fn shop_node_with_its_frontend_in_docker_matches_the_local_golden_file() {
         "nginx serves the files as they are on disk"
     );
     assert_matches_local_golden("shop-node", &results);
+    assert_no_containers_left();
+}
+
+/// `next dev` in a container (examples/shop-next/compose.yaml, the example
+/// folder bind-mounted at /app) as the backend that is also the frontend's
+/// dev server (`frontend.proxy.backend`). Browser and server source maps
+/// name container paths; both tiers must map back to the repo's files, test
+/// by test, as in the local run. Needs the example's `npm ci` on the Linux
+/// host: the container uses its node_modules.
+#[test]
+fn shop_next_dev_server_in_docker_matches_the_local_golden_file() {
+    if !enabled() {
+        eprintln!("skipped: set RELICDIG_E2E_DOCKER=1");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let r = run(
+        "shop-next",
+        &["-c", "relicdig.docker.yaml", "run", "--json"],
+        tmp.path(),
+    );
+    assert_eq!(
+        r.code, 1,
+        "one test fails on purpose, so the exit code is 1"
+    );
+    let results = r.results.expect("results.json");
+    assert_eq!(results["run"]["frontend_mode"], "proxy");
+    assert_eq!(results["run"]["backends"][0]["runtime"], "node");
+    assert_eq!(results["warnings"], json!([]));
+    // Per test: frontend blocks (browser maps through the container path),
+    // backend blocks (server maps through the same path), requests.
+    let n = normalise(&results);
+    let table: Vec<(String, u64, u64, usize)> = n["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["title"].as_str().unwrap().to_string(),
+                t["frontend_blocks"].as_u64().unwrap(),
+                t["backend_blocks"].as_u64().unwrap(),
+                t["requests"].as_array().unwrap().len(),
+            )
+        })
+        .collect();
+    let expect = [
+        ("checkout › declined card shows error", 9, 6, 1),
+        ("checkout › empty card number blocked", 6, 3, 0),
+        ("checkout › guest pays with card", 9, 7, 1),
+        ("coupon › apply valid coupon", 7, 4, 1),
+        ("coupon › reject expired coupon", 7, 5, 1),
+    ];
+    let expect: Vec<(String, u64, u64, usize)> = expect
+        .iter()
+        .map(|(t, f, b, q)| (t.to_string(), *f, *b, *q))
+        .collect();
+    assert_eq!(table, expect);
+    assert_matches_local_golden("shop-next", &results);
     assert_no_containers_left();
 }
 
