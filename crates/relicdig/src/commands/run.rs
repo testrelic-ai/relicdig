@@ -855,10 +855,14 @@ fn frontend_warnings(
 ) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     if frontend_files > 0 && s.scripts > 0 && s.instrumented == 0 {
-        let fix = if s.next_no_map > 0 {
-            "Next.js serves its production chunks without source maps: set `productionBrowserSourceMaps: true` in next.config and run `next build` again"
-        } else if !sourcemaps {
+        // `next start` built without browser maps: no script has a map
+        // comment. (`next dev` also serves a few small chunks with none,
+        // next to the ones with maps.)
+        let next_without_maps = s.next_no_map > 0 && s.no_map + s.library == s.scripts;
+        let fix = if !sourcemaps {
             "turn `frontend.sourcemaps` on"
+        } else if next_without_maps {
+            "Next.js serves its production chunks without source maps: set `productionBrowserSourceMaps: true` in next.config and run `next build` again"
         } else if s.not_ours > 0 {
             "check that `frontend.root` holds the files the dev server's source maps name"
         } else if s.map_unreadable > 0 {
@@ -2166,6 +2170,40 @@ mod tests {
         );
         // No frontend files: nothing to instrument, nothing to say.
         assert!(frontend_warnings(&next, 0, true).is_empty());
+        // `next dev` with `frontend.sourcemaps: false` (the counts of a real
+        // run): the fix is the setting, not a production build.
+        let dev_off = rd_gateway::FrontendStats {
+            pages: 4,
+            scripts: 16,
+            no_map: 16,
+            next_no_map: 16,
+            ..Default::default()
+        };
+        let w = frontend_warnings(&dev_off, 3, false);
+        assert!(
+            w[0].1.ends_with("turn `frontend.sourcemaps` on"),
+            "{}",
+            w[0].1
+        );
+        // `next dev` with maps, but a `frontend.root` they do not name: a
+        // few chunks have no map, the rest name other files.
+        let dev_root = rd_gateway::FrontendStats {
+            pages: 4,
+            scripts: 16,
+            no_map: 3,
+            next_no_map: 3,
+            not_ours: 13,
+            ..Default::default()
+        };
+        let w = frontend_warnings(&dev_root, 3, true);
+        assert!(
+            w[0].1.ends_with(
+                "check that `frontend.root` holds the files the dev server's source maps name"
+            ),
+            "{}",
+            w[0].1
+        );
+        assert!(!w[0].1.contains("productionBrowserSourceMaps"));
         let codes = |s: &rd_gateway::FrontendStats| -> Vec<&str> {
             frontend_warnings(s, 3, true)
                 .into_iter()
