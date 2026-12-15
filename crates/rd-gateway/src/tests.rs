@@ -1012,6 +1012,95 @@ async fn next_internal_requests_are_in_flight_but_not_recorded() {
     assert_eq!(seen, vec![("POST", "/")]);
 }
 
+// ---- script cache ----------------------------------------------------------
+
+#[tokio::test]
+async fn concurrent_requests_for_a_script_instrument_it_once() {
+    let project = std::path::PathBuf::from("C:/project");
+    let files = [
+        (project.join("app/Cart.tsx"), "app/Cart.tsx", NEXT_CART),
+        (project.join("app/Help.tsx"), "app/Help.tsx", NEXT_HELP),
+    ];
+    let routes = vec![(
+        "/_next/static/chunks/app/page.js",
+        testdata("next-webpack-page.js"),
+    )];
+    let (gw, _, _) = real_fixture(routes, &project, &project.join("app"), &files).await;
+    let gw = Arc::new(gw);
+    let jobs: Vec<_> = (0..8)
+        .map(|_| {
+            let gw = gw.clone();
+            tokio::spawn(async move { get_full(&gw, "/_next/static/chunks/app/page.js").await.2 })
+        })
+        .collect();
+    let mut bodies = BTreeSet::new();
+    for j in jobs {
+        bodies.insert(j.await.unwrap());
+    }
+    assert_eq!(bodies.len(), 1, "every request got the same counters");
+    let s = gw.frontend_stats();
+    assert_eq!((s.scripts, s.instrumented), (1, 1), "{s:?}");
+    assert!(gw.inner.pending_scripts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn only_the_newest_copy_of_a_script_is_kept() {
+    // A dev server that serves a new version of `/src/app.ts` on every request.
+    let n = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let n2 = n.clone();
+    let upstream = Router::new().fallback(any(move || {
+        let v = n2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        async move {
+            (
+                [(axum::http::header::CONTENT_TYPE, "text/javascript")],
+                format!(
+                    "{APP_JS}// v{}\n//# sourceMappingURL=data:application/json;base64,{}\n",
+                    v % 2,
+                    rd_srcmap::base64_encode(identity_map(APP_JS, "app.ts").as_bytes())
+                ),
+            )
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, upstream).await.unwrap();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("web/src");
+    std::fs::create_dir_all(&src).unwrap();
+    let scanned =
+        rd_scan::scan_source("web", "src/app.ts", rd_scan::Lang::TypeScript, APP_TS).unwrap();
+    let originals = Arc::new(Originals::new(vec![(
+        src.join("app.ts"),
+        scanned,
+        APP_TS.to_string(),
+    )]));
+    let mut cfg = GatewayConfig::new("n".into());
+    cfg.proxy = Some(ProxyConfig {
+        upstream: format!("http://{addr}"),
+        source: "web".into(),
+        source_dir: dir.path().join("web"),
+        root: src,
+        sourcemaps: true,
+        originals,
+        ..Default::default()
+    });
+    let gw = Gateway::start(cfg).await.unwrap();
+    let mut first = None;
+    for _ in 0..3 {
+        let (_, _, js) = get_full(&gw, "/src/app.ts").await;
+        first.get_or_insert(counters(&js)[0].0);
+    }
+    let reg = gw.inner.registry.read().unwrap();
+    assert_eq!(reg.scripts.by_path.len(), 1, "one copy per URL path");
+    // v0, v1, then v0 again: instrumented anew in a new slot, and the first
+    // slot still counts for a page that loaded it.
+    assert_eq!(gw.frontend_stats().scripts, 3);
+    let slot = &reg.files[first.unwrap() as usize];
+    assert_eq!(slot.iter().flatten().count(), 2);
+}
+
 // ---- real bundler output (testdata from Next.js 16.5.1 and webpack 5.113 probes) ----
 
 const NEXT_CART: &str = include_str!("../../rd-scan/testdata/generated/next-Cart.tsx");

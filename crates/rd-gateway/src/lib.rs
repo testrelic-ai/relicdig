@@ -365,14 +365,38 @@ struct Window {
 /// Instrumented files: index -> block IDs (`None` = no counter).
 #[derive(Default)]
 struct Registry {
+    /// Never shrinks and an index is never reused: a page loaded before an
+    /// edit still calls the counters of the code it has.
     files: Vec<Vec<Option<String>>>,
-    /// sha256(path + content) -> (file index, instrumented body)
-    cache: HashMap<String, (u32, Bytes)>,
-    /// sha256(path + content) of scripts served unchanged (nothing of ours in them).
-    passthrough: HashSet<String>,
+    scripts: ScriptCache,
     /// (code, file) -> message, once per file.
     warnings: BTreeMap<(String, String), String>,
 }
+
+/// What was served for each script URL path: only its newest version, so a
+/// long `serve` session with many edits does not keep every old copy.
+#[derive(Default)]
+struct ScriptCache {
+    /// path -> (sha256(path + content), instrumented body; None = served unchanged)
+    by_path: HashMap<String, (String, Option<Bytes>)>,
+}
+
+impl ScriptCache {
+    /// `Some(None)`: this version was served unchanged.
+    fn get(&self, path: &str, key: &str) -> Option<Option<Bytes>> {
+        self.by_path
+            .get(path)
+            .filter(|(k, _)| k == key)
+            .map(|(_, body)| body.clone())
+    }
+
+    fn put(&mut self, path: &str, key: String, body: Option<Bytes>) {
+        self.by_path.insert(path.to_string(), (key, body));
+    }
+}
+
+/// A script being instrumented; other requests for it wait for the result.
+type PendingScript = Arc<tokio::sync::OnceCell<Option<Bytes>>>;
 
 struct Inner {
     cfg: GatewayConfig,
@@ -383,6 +407,8 @@ struct Inner {
     upstream: Option<frontend::Upstream>,
     window: Mutex<Option<Window>>,
     registry: RwLock<Registry>,
+    /// Scripts being instrumented, by cache key.
+    pending_scripts: Mutex<HashMap<String, PendingScript>>,
     inflight: AtomicUsize,
     last_activity: Mutex<Instant>,
     between_tests_hits: AtomicU64,
@@ -498,6 +524,7 @@ impl Gateway {
             cfg,
             window: Mutex::new(None),
             registry: RwLock::new(Registry::default()),
+            pending_scripts: Mutex::new(HashMap::new()),
             inflight: AtomicUsize::new(0),
             last_activity: Mutex::new(Instant::now()),
             between_tests_hits: AtomicU64::new(0),

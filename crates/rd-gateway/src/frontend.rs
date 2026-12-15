@@ -18,6 +18,7 @@ use std::collections::HashSet;
 use std::io::Read as _;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use axum::body::Body;
@@ -30,6 +31,7 @@ use hyper_util::rt::TokioIo;
 use rd_model::RequestRecord;
 use rd_scan::Lang;
 use rd_srcmap::{self as srcmap, SourceMap, SourceRef};
+use serde_json::Value;
 
 use crate::instrument::{inject_prelude, insert_prelude, instrument_js_opts};
 use crate::proxy::{InflightGuard, add_trace_headers, error_chain, send, trace_context};
@@ -194,7 +196,7 @@ fn linked_request<'a>(
     ))
 }
 
-pub(crate) async fn proxy(inner: &Inner, cfg: &ProxyConfig, req: Request<Body>) -> Response {
+pub(crate) async fn proxy(inner: &Arc<Inner>, cfg: &ProxyConfig, req: Request<Body>) -> Response {
     let Some(up) = inner.upstream.clone() else {
         return StatusCode::BAD_GATEWAY.into_response();
     };
@@ -322,7 +324,7 @@ pub(crate) async fn proxy(inner: &Inner, cfg: &ProxyConfig, req: Request<Body>) 
     let new_body = if is_html {
         Some(html(inner, &mut rparts.headers, &decoded))
     } else {
-        js(inner, cfg, &up, &path, &decoded).await
+        js(inner, &up, &path, decoded).await
     };
     match new_body {
         Some(b) => {
@@ -478,69 +480,127 @@ impl Skip {
     }
 }
 
-/// Block IDs per generated block of the registry slot, and the new text.
-type Done = Result<(Vec<Option<String>>, String), Skip>;
+/// What instrumenting one script or module gave: the block ID each
+/// generated block of its registry slot counts for, the new text, and (with
+/// `keep_devtools_maps`) its source map moved past the counters.
+pub(crate) struct Instr {
+    pub ids: Vec<Option<String>>,
+    pub text: String,
+    pub map: Option<Value>,
+}
+
+pub(crate) type Done = Result<Instr, Skip>;
 
 /// Reserve a registry slot; an unused one is harmless.
-fn reserve(inner: &Inner) -> Option<u32> {
+pub(crate) fn reserve(inner: &Inner) -> Option<u32> {
     let mut reg = inner.registry.write().ok()?;
     reg.files.push(Vec::new());
     Some((reg.files.len() - 1) as u32)
 }
 
-async fn js(
-    inner: &Inner,
-    cfg: &ProxyConfig,
-    up: &Upstream,
-    path: &str,
-    data: &[u8],
-) -> Option<Bytes> {
+/// Give a reserved slot its block IDs.
+pub(crate) fn fill(inner: &Inner, idx: u32, ids: Vec<Option<String>>) {
+    if let Ok(mut reg) = inner.registry.write() {
+        if let Some(slot) = reg.files.get_mut(idx as usize) {
+            *slot = ids;
+        }
+    }
+}
+
+/// Run CPU work (parsing, scanning, instrumenting) on tokio's blocking
+/// threads, so the runtime goes on serving other requests. None if the job
+/// panicked or the gateway is not in proxy mode.
+async fn off_runtime<T: Send + 'static>(
+    inner: &Arc<Inner>,
+    job: impl FnOnce(&Inner, &ProxyConfig) -> T + Send + 'static,
+) -> Option<T> {
+    let inner = inner.clone();
+    tokio::task::spawn_blocking(move || {
+        let cfg = inner.cfg.proxy.as_ref()?;
+        Some(job(&inner, cfg))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// The cached outcome for this version of a script: `Some(None)` when it is
+/// served unchanged.
+fn cached(inner: &Inner, path: &str, key: &str) -> Option<Option<Bytes>> {
+    inner.registry.read().ok()?.scripts.get(path, key)
+}
+
+/// The cache key of one version of a script: sha256(path + content).
+fn script_key(path: &str, data: &[u8]) -> String {
     let mut key_input = Vec::with_capacity(path.len() + 1 + data.len());
     key_input.extend_from_slice(path.as_bytes());
     key_input.push(0);
     key_input.extend_from_slice(data);
-    let key = rd_model::sha256_hex(&key_input);
-    if let Ok(reg) = inner.registry.read() {
-        if let Some((_, body)) = reg.cache.get(&key) {
-            return Some(body.clone());
-        }
-        if reg.passthrough.contains(&key) {
-            return None;
+    rd_model::sha256_hex(&key_input)
+}
+
+/// Scripts larger than this are hashed off the async runtime.
+const HASH_INLINE: usize = 256 << 10;
+
+async fn js(inner: &Arc<Inner>, up: &Upstream, path: &str, data: Bytes) -> Option<Bytes> {
+    let key = if data.len() > HASH_INLINE {
+        let (p, d) = (path.to_string(), data.clone());
+        tokio::task::spawn_blocking(move || script_key(&p, &d))
+            .await
+            .ok()?
+    } else {
+        script_key(path, &data)
+    };
+    if let Some(done) = cached(inner, path, &key) {
+        return done;
+    }
+    // Requests for a script that is being instrumented wait for that result
+    // instead of doing the work (and taking registry slots) again.
+    let cell = {
+        let mut pending = inner.pending_scripts.lock().ok()?;
+        pending.entry(key.clone()).or_default().clone()
+    };
+    let out = cell
+        .get_or_init(|| new_script(inner, up, path, &key, data))
+        .await
+        .clone();
+    if let Ok(mut pending) = inner.pending_scripts.lock() {
+        if pending.get(&key).is_some_and(|c| Arc::ptr_eq(c, &cell)) {
+            pending.remove(&key);
         }
     }
+    out
+}
+
+/// Instrument a script version not seen before, and cache the outcome.
+async fn new_script(
+    inner: &Arc<Inner>,
+    up: &Upstream,
+    path: &str,
+    key: &str,
+    data: Bytes,
+) -> Option<Bytes> {
+    // Finished by another request since this one looked in the cache.
+    if let Some(done) = cached(inner, path, key) {
+        return done;
+    }
     inner.count(|s| s.scripts += 1);
-    let result = match std::str::from_utf8(data) {
-        Err(_) => Err(Skip::NotUtf8),
-        Ok(_) if library_path(path) => Err(Skip::Library),
-        Ok(text) => {
-            let idx = reserve(inner)?;
-            instrument(inner, cfg, up, path, text, idx)
-                .await
-                .map(|(ids, text)| (idx, ids, text))
-        }
-    };
-    match result {
-        Ok((idx, ids, text)) => {
-            let body = Bytes::from(text);
-            {
-                let mut reg = inner.registry.write().ok()?;
-                if let Some(slot) = reg.files.get_mut(idx as usize) {
-                    *slot = ids;
-                }
-                reg.cache.insert(key, (idx, body.clone()));
-            }
+    let body = match instrument(inner, up, path, data).await {
+        Ok((idx, done)) => {
+            fill(inner, idx, done.ids);
             inner.count(|s| s.instrumented += 1);
-            Some(body)
+            Some(Bytes::from(done.text))
         }
         Err(skip) => {
-            if let Ok(mut reg) = inner.registry.write() {
-                reg.passthrough.insert(key);
-            }
             tracing::debug!(%path, reason = ?skip, "script passed through");
             inner.count(|s| skip.count(s, path));
             None
         }
+    };
+    if let Ok(mut reg) = inner.registry.write() {
+        reg.scripts.put(path, key.to_string(), body.clone());
     }
+    body
 }
 
 /// `text` with the map comment (if any) blanked out, same length, so every
@@ -558,40 +618,99 @@ fn blank_comment(text: &str, comment: Option<&srcmap::MapComment>) -> String {
     }
 }
 
-/// Instrumented text and the block ID each generated block counts for.
+/// `text` with a fresh map comment for `map`, when there is one.
+fn with_comment(mut text: String, map: Option<Value>) -> String {
+    if let Some(json) = map.and_then(|m| serde_json::to_vec(&m).ok()) {
+        text.push_str("\n//# sourceMappingURL=data:application/json;base64,");
+        text.push_str(&srcmap::base64_encode(&json));
+        text.push('\n');
+    }
+    text
+}
+
+/// The registry slot of a script, its instrumented text and the block ID
+/// each generated block counts for. The decoding, parsing and scanning run
+/// off the async runtime; only the map fetch runs on it.
 async fn instrument(
-    inner: &Inner,
-    cfg: &ProxyConfig,
+    inner: &Arc<Inner>,
     up: &Upstream,
     path: &str,
-    text: &str,
-    idx: u32,
-) -> Done {
-    if let Some(done) = eval_chunk(inner, cfg, path, text) {
-        return done;
+    data: Bytes,
+) -> Result<(u32, Instr), Skip> {
+    // 1. UTF-8 and library checks, webpack `eval` modules, else the map comment.
+    enum First {
+        Done(Result<(u32, Instr), Skip>),
+        Map(u32, Arc<str>, Option<srcmap::MapComment>),
     }
-    let comment = srcmap::find_comment(text);
-    let map = match (&comment, cfg.sourcemaps) {
-        (Some(c), true) => load_map(inner, up, path, &c.url).await,
+    let first = {
+        let path = path.to_string();
+        off_runtime(inner, move |inner, cfg| {
+            let Ok(text) = std::str::from_utf8(&data) else {
+                return First::Done(Err(Skip::NotUtf8));
+            };
+            if library_path(&path) {
+                return First::Done(Err(Skip::Library));
+            }
+            let Some(idx) = reserve(inner) else {
+                return First::Done(Err(Skip::ScanError));
+            };
+            match eval_chunk(inner, cfg, &path, text) {
+                Some(done) => First::Done(done.map(|d| (idx, d))),
+                None => First::Map(idx, Arc::from(text), srcmap::find_comment(text)),
+            }
+        })
+        .await
+        .ok_or(Skip::ScanError)?
+    };
+    let (idx, text, comment) = match first {
+        First::Done(done) => return done,
+        First::Map(idx, text, comment) => (idx, text, comment),
+    };
+    let sourcemaps = inner.cfg.proxy.as_ref().is_some_and(|c| c.sourcemaps);
+    // 2. The map's bytes (fetched from the dev server, or still in a data: URL).
+    let map = match (&comment, sourcemaps) {
+        (Some(c), true) => map_bytes(inner, up, path, &c.url).await,
         _ => None,
     };
-    let text = blank_comment(text, comment.as_ref());
-    let prelude = Some(inner.prelude.as_str());
-    match map {
-        Some((map, base)) => with_map(inner, cfg, path, &text, &map, &base, idx, prelude),
-        None => {
-            let had_comment = comment.is_some() && cfg.sourcemaps;
-            let orig = original_for_url(cfg, path);
-            let served = format!("served as {path}");
-            without_map(inner, cfg, &served, &text, orig, had_comment, idx, prelude).map_err(|e| {
-                if had_comment && e == Skip::NoMap {
-                    Skip::MapUnreadable
-                } else {
-                    e
-                }
-            })
+    // 3. Counters.
+    let path = path.to_string();
+    off_runtime(inner, move |inner, cfg| {
+        let map = map.and_then(|(bytes, base)| {
+            let bytes = match bytes {
+                MapBytes::Fetched(b) => b,
+                MapBytes::DataUrl(url) => srcmap::data_url(&url)?,
+            };
+            SourceMap::parse(&bytes).map(|m| (m, base))
+        });
+        let text = blank_comment(&text, comment.as_ref());
+        let prelude = Some(inner.prelude.as_str());
+        match map {
+            Some((map, base)) => {
+                with_map(inner, cfg, &path, &text, &map, &base, idx, prelude).map(|d| Instr {
+                    text: with_comment(d.text, d.map),
+                    map: None,
+                    ids: d.ids,
+                })
+            }
+            None => {
+                let had_comment = comment.is_some() && cfg.sourcemaps;
+                let orig = original_for_url(cfg, &path);
+                let served = format!("served as {path}");
+                without_map(inner, cfg, &served, &text, orig, had_comment, idx, prelude).map_err(
+                    |e| {
+                        if had_comment && e == Skip::NoMap {
+                            Skip::MapUnreadable
+                        } else {
+                            e
+                        }
+                    },
+                )
+            }
         }
-    }
+    })
+    .await
+    .unwrap_or(Err(Skip::ScanError))
+    .map(|d| (idx, d))
 }
 
 /// Text compared with the file on disk: no BOM, `\n` line ends.
@@ -687,24 +806,22 @@ fn with_map(
     }
     let mask: Vec<bool> = ids.iter().map(Option::is_some).collect();
     let inst = instrument_js_opts(text, &generated, idx, prelude, Some(&mask));
-    let mut out = inst.text.clone();
-    if cfg.keep_devtools_maps {
+    let map = cfg.keep_devtools_maps.then(|| {
         // Move every mapping by the text inserted before it.
-        let new_starts = srcmap::line_starts(&out);
+        let new_starts = srcmap::line_starts(&inst.text);
         let shift = |line: u32, col: u32| -> (u32, u32) {
             match srcmap::byte_at(text, &starts, line, col) {
-                Some(b) => srcmap::position(&out, &new_starts, inst.shift(b)),
+                Some(b) => srcmap::position(&inst.text, &new_starts, inst.shift(b)),
                 None => (line, col),
             }
         };
-        let rewritten = map.rewritten(shift);
-        if let Ok(json) = serde_json::to_vec(&rewritten) {
-            out.push_str("\n//# sourceMappingURL=data:application/json;base64,");
-            out.push_str(&srcmap::base64_encode(&json));
-            out.push('\n');
-        }
-    }
-    Ok((ids, out))
+        map.rewritten(shift)
+    });
+    Ok(Instr {
+        ids,
+        text: inst.text,
+        map,
+    })
 }
 
 /// No usable map: the served code is matched to `orig` by block names.
@@ -751,7 +868,11 @@ fn without_map(
     }
     let mask: Vec<bool> = ids.iter().map(Option::is_some).collect();
     let inst = instrument_js_opts(text, &generated, idx, prelude, Some(&mask));
-    Ok((ids, inst.text))
+    Ok(Instr {
+        ids,
+        text: inst.text,
+        map: None,
+    })
 }
 
 // ---- webpack `eval` modules -------------------------------------------------
@@ -834,15 +955,11 @@ fn eval_chunk(inner: &Inner, cfg: &ProxyConfig, path: &str, text: &str) -> Optio
             continue;
         };
         match eval_module(inner, cfg, path, &module, idx) {
-            Ok((ids, out)) => {
-                let Ok(encoded) = serde_json::to_string(&out) else {
+            Ok(done) => {
+                let Ok(encoded) = serde_json::to_string(&with_comment(done.text, done.map)) else {
                     continue;
                 };
-                if let Ok(mut reg) = inner.registry.write() {
-                    if let Some(slot) = reg.files.get_mut(idx as usize) {
-                        *slot = ids;
-                    }
-                }
+                fill(inner, idx, done.ids);
                 edits.push((range, encoded));
             }
             Err(s) => {
@@ -864,7 +981,11 @@ fn eval_chunk(inner: &Inner, cfg: &ProxyConfig, path: &str, text: &str) -> Optio
         last = range.end;
     }
     out.push_str(&text[last..]);
-    Some(Ok((Vec::new(), insert_prelude(&out, &inner.prelude).0)))
+    Some(Ok(Instr {
+        ids: Vec::new(),
+        text: insert_prelude(&out, &inner.prelude).0,
+        map: None,
+    }))
 }
 
 /// One `eval` module: through its inline map (`eval-source-map`, Next.js),
@@ -910,15 +1031,22 @@ pub(crate) fn join_url_path(base: &str, rel: &str) -> String {
     format!("/{}", segs.join("/"))
 }
 
-async fn load_map(
+/// A map's bytes: fetched, or still in a `data:` URL (decoded off the runtime).
+enum MapBytes {
+    Fetched(Vec<u8>),
+    DataUrl(String),
+}
+
+/// The bytes of the map a script's comment names, and the URL path its
+/// sources are relative to.
+async fn map_bytes(
     inner: &Inner,
     up: &Upstream,
     js_path: &str,
     url: &str,
-) -> Option<(SourceMap, String)> {
+) -> Option<(MapBytes, String)> {
     if url.starts_with("data:") {
-        let bytes = srcmap::data_url(url)?;
-        return SourceMap::parse(&bytes).map(|m| (m, js_path.to_string()));
+        return Some((MapBytes::DataUrl(url.to_string()), js_path.to_string()));
     }
     let map_path = if let Some(rest) = url
         .strip_prefix("http://")
@@ -934,7 +1062,7 @@ async fn load_map(
         join_url_path(js_path, url)
     };
     let bytes = fetch(inner, up, &map_path).await?;
-    SourceMap::parse(&bytes).map(|m| (m, map_path))
+    Some((MapBytes::Fetched(bytes), map_path))
 }
 
 async fn fetch(inner: &Inner, up: &Upstream, path: &str) -> Option<Vec<u8>> {
