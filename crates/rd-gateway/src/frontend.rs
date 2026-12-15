@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 TestRelic AI and RelicDig contributors
 
-//! Proxy mode: the gateway fronts a dev or preview server (tested with Vite;
-//! webpack dev server with real source maps). HTML gets the prelude, with room
-//! made for it in any Content-Security-Policy; JavaScript gets counters on the
-//! generated blocks that its source map ties to files under `frontend.root`,
-//! each registered as an alias of the innermost original block; WebSocket
-//! upgrades (HMR) pass straight through.
+//! Proxy mode: the gateway fronts a dev or preview server (Vite, webpack dev
+//! server, Next.js). HTML gets the prelude, with room made for it in any
+//! Content-Security-Policy; JavaScript gets counters on the generated blocks
+//! that its source map ties to files under `frontend.root`, each registered
+//! as an alias of the innermost original block; WebSocket upgrades (HMR) pass
+//! straight through.
 //!
-//! Not read yet: index maps (`sections`, which Turbopack and so Next.js serve)
-//! and webpack's `eval` modules. Those scripts pass through without counters.
+//! Source maps may be plain or index maps (Turbopack). Modules inside
+//! webpack's `eval("…")` strings are decoded, instrumented through their
+//! inline map (or, with plain `eval`, by name against the file their
+//! `sourceURL` names) and put back. Scripts with nothing of ours pass
+//! through and are counted by reason for the run-level warnings.
 
 use std::collections::HashSet;
 use std::io::Read as _;
-use std::path::Path;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use axum::body::Body;
 use axum::extract::Request;
@@ -22,11 +27,13 @@ use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty, Full};
 use hyper_util::rt::TokioIo;
+use rd_model::RequestRecord;
 use rd_scan::Lang;
-use rd_srcmap::{self as srcmap, SourceMap};
+use rd_srcmap::{self as srcmap, SourceMap, SourceRef};
 
-use crate::instrument::{inject_prelude, instrument_js_masked};
-use crate::{Inner, Original, ProxyConfig, csp};
+use crate::instrument::{inject_prelude, insert_prelude, instrument_js_opts};
+use crate::proxy::{InflightGuard, add_trace_headers, error_chain, send, trace_context};
+use crate::{FrontendStats, Inner, Original, Pending, ProxyConfig, csp, route_matches};
 
 /// Largest body the gateway buffers or decodes (64 MiB).
 const MAX_BODY: usize = 64 << 20;
@@ -115,6 +122,68 @@ fn set_host(headers: &mut HeaderMap, up: &Upstream) {
     }
 }
 
+/// Next.js refuses its dev resources (`/_next/…`, `/__nextjs…` and the HMR
+/// socket) to an Origin that is not localhost or in `allowedDevOrigins`, and
+/// the page then never hydrates; the gateway is `127.0.0.1`. Those requests
+/// get `Origin: <scheme>://localhost:<upstream port>`; the paths are matched
+/// as Next matches them (anywhere in the path, for a `basePath`). Other
+/// requests keep their Origin: server actions compare it with the Host.
+fn rewrite_dev_origin(headers: &mut HeaderMap, path: &str, up: &Upstream) {
+    if !(path.contains("/_next") || path.contains("/__nextjs")) {
+        return;
+    }
+    let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
+        return;
+    };
+    // `null` has no host to change.
+    let Some((scheme, _)) = origin.split_once("://") else {
+        return;
+    };
+    let port = up
+        .authority
+        .rsplit_once(':')
+        .map(|(_, p)| p)
+        .unwrap_or("80");
+    if let Ok(v) = HeaderValue::from_str(&format!("{scheme}://localhost:{port}")) {
+        headers.insert(header::ORIGIN, v);
+    }
+}
+
+/// The linked backend's in-flight count and request record for one request.
+fn linked_request<'a>(
+    inner: &'a Inner,
+    cfg: &ProxyConfig,
+    method: &Method,
+    path: &str,
+    headers: &mut HeaderMap,
+) -> Option<InflightGuard<'a>> {
+    let name = cfg.linked_backend.as_deref()?;
+    let routed = inner
+        .cfg
+        .backends
+        .iter()
+        .filter(|b| b.name == name)
+        .flat_map(|b| &b.prefixes)
+        .any(|p| route_matches(p, path));
+    let recorded = !matches!(*method, Method::GET | Method::HEAD) || routed;
+    if !recorded {
+        return Some(InflightGuard::begin(inner, None));
+    }
+    let (test_id, traceparent) = trace_context(inner);
+    add_trace_headers(headers, &traceparent, &test_id);
+    Some(InflightGuard::begin(
+        inner,
+        Some(Pending {
+            test_id,
+            started: Instant::now(),
+            method: method.to_string(),
+            path: path.to_string(),
+            backend: name.to_string(),
+            traceparent,
+        }),
+    ))
+}
+
 pub(crate) async fn proxy(inner: &Inner, cfg: &ProxyConfig, req: Request<Body>) -> Response {
     let Some(up) = inner.upstream.clone() else {
         return StatusCode::BAD_GATEWAY.into_response();
@@ -122,6 +191,7 @@ pub(crate) async fn proxy(inner: &Inner, cfg: &ProxyConfig, req: Request<Body>) 
     if is_upgrade(req.headers()) {
         return tunnel(&up, req).await;
     }
+    let started = Instant::now();
     let (parts, body) = req.into_parts();
     let path = parts.uri.path().to_string();
     let pq = parts
@@ -156,25 +226,44 @@ pub(crate) async fn proxy(inner: &Inner, cfg: &ProxyConfig, req: Request<Body>) 
         HeaderValue::from_static("identity"),
     );
     set_host(&mut headers, &up);
+    rewrite_dev_origin(&mut headers, &path, &up);
+    let linked = linked_request(inner, cfg, &parts.method, &path, &mut headers);
+    let record = |status: u16| RequestRecord {
+        method: parts.method.to_string(),
+        path: path.clone(),
+        status,
+        ms: started.elapsed().as_millis() as u64,
+        backend: cfg.linked_backend.clone().unwrap_or_default(),
+        traceparent: headers
+            .get("traceparent")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_string(),
+    };
+    let finish = |status: u16| {
+        if let Some(g) = &linked {
+            g.finish(record(status));
+        }
+    };
     let Ok(uri) = format!("http://{}{}", up.authority, pq).parse::<hyper::Uri>() else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let mut builder = hyper::Request::builder()
-        .method(parts.method.clone())
-        .uri(uri)
-        .version(hyper::Version::HTTP_11);
-    if let Some(h) = builder.headers_mut() {
-        *h = headers;
-    }
-    let Ok(upstream_req) = builder.body(Full::new(body)) else {
-        return StatusCode::BAD_REQUEST.into_response();
+    let make = || {
+        let mut builder = hyper::Request::builder()
+            .method(parts.method.clone())
+            .uri(uri.clone())
+            .version(hyper::Version::HTTP_11);
+        if let Some(h) = builder.headers_mut() {
+            *h = headers.clone();
+        }
+        builder.body(Full::new(body.clone())).ok()
     };
-    let started = std::time::Instant::now();
     tracing::debug!(path = %pq, "dev server request");
-    let resp = match inner.client.request(upstream_req).await {
+    let resp = match send(inner, "dev server", &parts.method, &pq, make).await {
         Ok(r) => r,
-        Err(e) => {
-            tracing::warn!(error = %e, "dev server unreachable");
+        Err(why) => {
+            dev_server_error(inner, &parts.method, &pq, &why);
+            finish(502);
             return (
                 StatusCode::BAD_GATEWAY,
                 "RelicDig gateway: the frontend dev server is unreachable",
@@ -186,10 +275,15 @@ pub(crate) async fn proxy(inner: &Inner, cfg: &ProxyConfig, req: Request<Body>) 
     let bytes = match rbody.collect().await {
         Ok(c) => c.to_bytes(),
         Err(e) => {
-            tracing::warn!(error = %e, "dev server response failed");
+            let why = error_chain(&e);
+            tracing::warn!(method = %parts.method, path = %pq, error = %why, "dev server response failed");
+            dev_server_error(inner, &parts.method, &pq, &why);
+            finish(502);
             return (StatusCode::BAD_GATEWAY, "dev server response failed").into_response();
         }
     };
+    finish(rparts.status.as_u16());
+    drop(linked);
     strip_hop_by_hop(&mut rparts.headers);
     rparts.headers.remove(header::CONTENT_LENGTH);
     tracing::debug!(path = %pq, status = rparts.status.as_u16(), bytes = bytes.len(), ms = started.elapsed().as_millis() as u64, "dev server response");
@@ -236,6 +330,21 @@ pub(crate) async fn proxy(inner: &Inner, cfg: &ProxyConfig, req: Request<Body>) 
         }
         None => Response::from_parts(rparts, Body::from(bytes)),
     }
+}
+
+/// A dev server request that failed for good (the browser gets a 502).
+fn dev_server_error(inner: &Inner, method: &Method, pq: &str, why: &str) {
+    let test = inner.window_ids().map(|(t, _)| t);
+    let sample = match test {
+        Some(t) if !t.is_empty() => format!("{method} {pq} (test {t}): {why}"),
+        _ => format!("{method} {pq}: {why}"),
+    };
+    inner.count(|s| {
+        s.dev_server_errors += 1;
+        if s.error_samples.len() < FrontendStats::SAMPLES {
+            s.error_samples.push(sample);
+        }
+    });
 }
 
 fn has_js_ext(path: &str) -> bool {
@@ -287,6 +396,7 @@ fn decode(headers: &HeaderMap, body: &[u8]) -> Result<Option<Vec<u8>>, String> {
 }
 
 fn html(inner: &Inner, headers: &mut HeaderMap, body: &[u8]) -> Bytes {
+    inner.count(|s| s.pages += 1);
     let text = String::from_utf8_lossy(body);
     let policies: Vec<String> = headers
         .get_all(header::CONTENT_SECURITY_POLICY)
@@ -323,6 +433,51 @@ fn library_path(path: &str) -> bool {
         || path.starts_with("/_next/static/chunks/webpack")
 }
 
+/// Why a script was passed through without counters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Skip {
+    Library,
+    NotUtf8,
+    /// No source map, and the URL is not a scanned file.
+    NoMap,
+    /// A map comment, but the map could not be loaded or read.
+    MapUnreadable,
+    /// No map source is a scanned file.
+    NotOurs,
+    /// No generated block maps to a scanned block.
+    NoBlock,
+    ScanError,
+}
+
+impl Skip {
+    fn count(self, s: &mut FrontendStats, path: &str) {
+        match self {
+            Skip::Library => s.library += 1,
+            Skip::NotUtf8 => s.not_utf8 += 1,
+            Skip::NoMap => {
+                s.no_map += 1;
+                if path.starts_with("/_next/static/") {
+                    s.next_no_map += 1;
+                }
+            }
+            Skip::MapUnreadable => s.map_unreadable += 1,
+            Skip::NotOurs => s.not_ours += 1,
+            Skip::NoBlock => s.no_block += 1,
+            Skip::ScanError => s.scan_error += 1,
+        }
+    }
+}
+
+/// Block IDs per generated block of the registry slot, and the new text.
+type Done = Result<(Vec<Option<String>>, String), Skip>;
+
+/// Reserve a registry slot; an unused one is harmless.
+fn reserve(inner: &Inner) -> Option<u32> {
+    let mut reg = inner.registry.write().ok()?;
+    reg.files.push(Vec::new());
+    Some((reg.files.len() - 1) as u32)
+}
+
 async fn js(
     inner: &Inner,
     cfg: &ProxyConfig,
@@ -343,56 +498,45 @@ async fn js(
             return None;
         }
     }
-    let text = match std::str::from_utf8(data) {
-        Ok(text) if !library_path(path) => text,
-        _ => {
+    inner.count(|s| s.scripts += 1);
+    let result = match std::str::from_utf8(data) {
+        Err(_) => Err(Skip::NotUtf8),
+        Ok(_) if library_path(path) => Err(Skip::Library),
+        Ok(text) => {
+            let idx = reserve(inner)?;
+            instrument(inner, cfg, up, path, text, idx)
+                .await
+                .map(|(ids, text)| (idx, ids, text))
+        }
+    };
+    match result {
+        Ok((idx, ids, text)) => {
+            let body = Bytes::from(text);
+            {
+                let mut reg = inner.registry.write().ok()?;
+                if let Some(slot) = reg.files.get_mut(idx as usize) {
+                    *slot = ids;
+                }
+                reg.cache.insert(key, (idx, body.clone()));
+            }
+            inner.count(|s| s.instrumented += 1);
+            Some(body)
+        }
+        Err(skip) => {
             if let Ok(mut reg) = inner.registry.write() {
                 reg.passthrough.insert(key);
             }
-            return None;
-        }
-    };
-    // Reserve this file's index; an unused slot is harmless.
-    let idx = {
-        let mut reg = inner.registry.write().ok()?;
-        reg.files.push(Vec::new());
-        (reg.files.len() - 1) as u32
-    };
-    let result = instrument(inner, cfg, up, path, text, idx).await;
-    let mut reg = inner.registry.write().ok()?;
-    match result {
-        Some((ids, text)) => {
-            if let Some(slot) = reg.files.get_mut(idx as usize) {
-                *slot = ids;
-            }
-            let body = Bytes::from(text);
-            reg.cache.insert(key, (idx, body.clone()));
-            Some(body)
-        }
-        None => {
-            reg.passthrough.insert(key);
+            tracing::debug!(%path, reason = ?skip, "script passed through");
+            inner.count(|s| skip.count(s, path));
             None
         }
     }
 }
 
-/// Instrumented text and the block ID each generated block counts for;
-/// `None` when nothing in the file is ours.
-async fn instrument(
-    inner: &Inner,
-    cfg: &ProxyConfig,
-    up: &Upstream,
-    path: &str,
-    text: &str,
-    idx: u32,
-) -> Option<(Vec<Option<String>>, String)> {
-    let comment = srcmap::find_comment(text);
-    let map = match (&comment, cfg.sourcemaps) {
-        (Some(c), true) => load_map(inner, up, path, &c.url).await,
-        _ => None,
-    };
-    // Blank the old map comment out (same length, so every offset holds).
-    let text: String = match &comment {
+/// `text` with the map comment (if any) blanked out, same length, so every
+/// offset holds.
+fn blank_comment(text: &str, comment: Option<&srcmap::MapComment>) -> String {
+    match comment {
         Some(c) => {
             let mut t = String::with_capacity(text.len());
             t.push_str(&text[..c.start]);
@@ -401,20 +545,50 @@ async fn instrument(
             t
         }
         None => text.to_string(),
-    };
-    match map {
-        Some((map, base)) => with_map(inner, cfg, path, &text, &map, &base, idx),
-        None => without_map(
-            inner,
-            cfg,
-            path,
-            &text,
-            comment.is_some() && cfg.sourcemaps,
-            idx,
-        ),
     }
 }
 
+/// Instrumented text and the block ID each generated block counts for.
+async fn instrument(
+    inner: &Inner,
+    cfg: &ProxyConfig,
+    up: &Upstream,
+    path: &str,
+    text: &str,
+    idx: u32,
+) -> Done {
+    if let Some(done) = eval_chunk(inner, cfg, path, text) {
+        return done;
+    }
+    let comment = srcmap::find_comment(text);
+    let map = match (&comment, cfg.sourcemaps) {
+        (Some(c), true) => load_map(inner, up, path, &c.url).await,
+        _ => None,
+    };
+    let text = blank_comment(text, comment.as_ref());
+    let prelude = Some(inner.prelude.as_str());
+    match map {
+        Some((map, base)) => with_map(inner, cfg, path, &text, &map, &base, idx, prelude),
+        None => {
+            let had_comment = comment.is_some() && cfg.sourcemaps;
+            let orig = original_for_url(cfg, path);
+            without_map(inner, cfg, path, &text, orig, had_comment, idx, prelude).map_err(|e| {
+                if had_comment && e == Skip::NoMap {
+                    Skip::MapUnreadable
+                } else {
+                    e
+                }
+            })
+        }
+    }
+}
+
+/// Text compared with the file on disk: no BOM, `\n` line ends.
+fn norm(s: &str) -> String {
+    s.trim_start_matches('\u{feff}').replace("\r\n", "\n")
+}
+
+#[allow(clippy::too_many_arguments)]
 fn with_map(
     inner: &Inner,
     cfg: &ProxyConfig,
@@ -423,10 +597,13 @@ fn with_map(
     map: &SourceMap,
     base: &str,
     idx: u32,
-) -> Option<(Vec<Option<String>>, String)> {
-    let norm = |s: &str| s.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    prelude: Option<&str>,
+) -> Done {
     let ours: Vec<Option<&Original>> = (0..map.sources.len())
         .map(|i| {
+            if map.is_ignored(i) {
+                return None;
+            }
             let o = resolve_source(cfg, base, &map.source_path(i)?)?;
             if let Some(Some(content)) = map.sources_content.get(i) {
                 if norm(content) != norm(&o.text) {
@@ -445,13 +622,13 @@ fn with_map(
         })
         .collect();
     if ours.iter().all(Option::is_none) {
-        return None;
+        return Err(Skip::NotOurs);
     }
-    let generated = match rd_scan::scan_source(&cfg.source, path, Lang::JavaScript, text) {
+    let generated = match rd_scan::scan_generated(&cfg.source, path, Lang::JavaScript, text) {
         Ok(g) => g,
         Err(e) => {
             inner.warn("not_instrumented", path, &format!("{path}: {e}"));
-            return None;
+            return Err(Skip::ScanError);
         }
     };
     let starts = srcmap::line_starts(text);
@@ -495,10 +672,10 @@ fn with_map(
         })
         .collect();
     if ids.iter().all(Option::is_none) {
-        return None;
+        return Err(Skip::NoBlock);
     }
     let mask: Vec<bool> = ids.iter().map(Option::is_some).collect();
-    let inst = instrument_js_masked(text, &generated, idx, &inner.prelude, Some(&mask));
+    let inst = instrument_js_opts(text, &generated, idx, prelude, Some(&mask));
     let mut out = inst.text.clone();
     if cfg.keep_devtools_maps {
         // Move every mapping by the text inserted before it.
@@ -516,20 +693,24 @@ fn with_map(
             out.push('\n');
         }
     }
-    Some((ids, out))
+    Ok((ids, out))
 }
 
+/// No usable map: the served code is matched to `orig` by block names.
+#[allow(clippy::too_many_arguments)]
 fn without_map(
     inner: &Inner,
     cfg: &ProxyConfig,
     path: &str,
     text: &str,
+    orig: Option<&Original>,
     had_comment: bool,
     idx: u32,
-) -> Option<(Vec<Option<String>>, String)> {
-    let orig = original_for_url(cfg, path)?;
-    let generated =
-        rd_scan::scan_source(&cfg.source, &orig.file.path, Lang::JavaScript, text).ok()?;
+    prelude: Option<&str>,
+) -> Done {
+    let orig = orig.ok_or(Skip::NoMap)?;
+    let generated = rd_scan::scan_generated(&cfg.source, &orig.file.path, Lang::JavaScript, text)
+        .map_err(|_| Skip::ScanError)?;
     let known: HashSet<&str> = orig.file.blocks.iter().map(|b| b.id.as_str()).collect();
     let ids: Vec<Option<String>> = generated
         .blocks
@@ -537,9 +718,9 @@ fn without_map(
         .map(|b| known.contains(b.id.as_str()).then(|| b.id.clone()))
         .collect();
     if ids.iter().all(Option::is_none) {
-        return None;
+        return Err(Skip::NoBlock);
     }
-    if text.trim_end() != orig.text.trim_end() {
+    if norm(text).trim_end() != norm(&orig.text).trim_end() {
         let why = if had_comment {
             "its source map could not be read"
         } else if cfg.sourcemaps {
@@ -557,9 +738,144 @@ fn without_map(
         );
     }
     let mask: Vec<bool> = ids.iter().map(Option::is_some).collect();
-    let inst = instrument_js_masked(text, &generated, idx, &inner.prelude, Some(&mask));
-    Some((ids, inst.text))
+    let inst = instrument_js_opts(text, &generated, idx, prelude, Some(&mask));
+    Ok((ids, inst.text))
 }
+
+// ---- webpack `eval` modules -------------------------------------------------
+
+/// A module URL that is library or bundler code.
+fn library_url(url: &str) -> bool {
+    url.contains("node_modules") || url.contains("(webpack)")
+}
+
+/// The last `sourceURL=` in a module, still JSON-escaped in `raw`.
+fn last_source_url(text: &str) -> Option<&str> {
+    let at = text.rfind("sourceURL=")? + "sourceURL=".len();
+    let rest = &text[at..];
+    let end = rest.find(['\\', '"', '\n', '\r']).unwrap_or(rest.len());
+    let url = rest[..end].trim();
+    (!url.is_empty()).then_some(url)
+}
+
+/// A fast first look at `eval("…")` / `eval(f.g("…"))` literals, from the
+/// bytes alone, with each module's `sourceURL`.
+fn raw_eval_modules(text: &str) -> Vec<Option<&str>> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices("eval(") {
+        let mut j = at + 5;
+        let callee = j;
+        while j < b.len() && (b[j].is_ascii_alphanumeric() || matches!(b[j], b'_' | b'$' | b'.')) {
+            j += 1;
+        }
+        if j > callee {
+            if b.get(j) != Some(&b'(') {
+                continue;
+            }
+            j += 1;
+        }
+        if b.get(j) != Some(&b'"') {
+            continue;
+        }
+        let start = j;
+        j += 1;
+        while j < b.len() && b[j] != b'"' {
+            j += if b[j] == b'\\' { 2 } else { 1 };
+        }
+        let end = (j + 1).min(b.len());
+        out.push(text.get(start..end).and_then(last_source_url));
+    }
+    out
+}
+
+/// webpack's `eval` devtools put each module in a JSON string inside
+/// `eval("…")`, or `eval(__webpack_require__.ts("…"))` with Trusted Types
+/// (Next.js). Each module of ours gets its own registry slot and counters,
+/// and the chunk the prelude once. `None` when the chunk has no such module.
+fn eval_chunk(inner: &Inner, cfg: &ProxyConfig, path: &str, text: &str) -> Option<Done> {
+    if !text.contains("eval(") {
+        return None;
+    }
+    // Library chunks (Next.js main-app.js is 14 MB of node_modules modules)
+    // are decided from the bytes, without parsing.
+    let urls: Vec<&str> = raw_eval_modules(text).into_iter().flatten().collect();
+    if urls.is_empty() {
+        return None;
+    }
+    if urls.iter().all(|u| library_url(u)) {
+        return Some(Err(Skip::Library));
+    }
+    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    let mut modules = 0;
+    let mut skip = None;
+    for range in rd_scan::eval_string_literals(text) {
+        let raw = &text[range.clone()];
+        if last_source_url(raw).is_none_or(library_url) {
+            continue;
+        }
+        let Ok(module) = serde_json::from_str::<String>(raw) else {
+            continue;
+        };
+        modules += 1;
+        let Some(idx) = reserve(inner) else {
+            continue;
+        };
+        match eval_module(inner, cfg, path, &module, idx) {
+            Ok((ids, out)) => {
+                let Ok(encoded) = serde_json::to_string(&out) else {
+                    continue;
+                };
+                if let Ok(mut reg) = inner.registry.write() {
+                    if let Some(slot) = reg.files.get_mut(idx as usize) {
+                        *slot = ids;
+                    }
+                }
+                edits.push((range, encoded));
+            }
+            Err(s) => {
+                skip.get_or_insert(s);
+            }
+        }
+    }
+    if modules == 0 {
+        return None;
+    }
+    if edits.is_empty() {
+        return Some(Err(skip.unwrap_or(Skip::NotOurs)));
+    }
+    let mut out = String::with_capacity(text.len() + edits.len() * 64);
+    let mut last = 0;
+    for (range, encoded) in &edits {
+        out.push_str(&text[last..range.start]);
+        out.push_str(encoded);
+        last = range.end;
+    }
+    out.push_str(&text[last..]);
+    Some(Ok((Vec::new(), insert_prelude(&out, &inner.prelude).0)))
+}
+
+/// One `eval` module: through its inline map (`eval-source-map`, Next.js),
+/// or by name against the file its last `sourceURL` names (plain `eval`).
+fn eval_module(inner: &Inner, cfg: &ProxyConfig, path: &str, module: &str, idx: u32) -> Done {
+    let comment = srcmap::find_comment(module);
+    let map = comment
+        .as_ref()
+        .filter(|_| cfg.sourcemaps)
+        .and_then(|c| srcmap::data_url(&c.url))
+        .and_then(|bytes| SourceMap::parse(&bytes));
+    let text = blank_comment(module, comment.as_ref());
+    match map {
+        Some(map) => with_map(inner, cfg, path, &text, &map, path, idx, None),
+        None => {
+            let orig = last_source_url(module).and_then(|u| resolve_source(cfg, path, u));
+            let had_comment = comment.is_some() && cfg.sourcemaps;
+            without_map(inner, cfg, path, &text, orig, had_comment, idx, None)
+        }
+    }
+}
+
+// ---- source maps ------------------------------------------------------------
 
 /// `base` + `rel` as a URL path, with `.` and `..` resolved.
 pub(crate) fn join_url_path(base: &str, rel: &str) -> String {
@@ -618,13 +934,16 @@ async fn fetch(inner: &Inner, up: &Upstream, path: &str) -> Option<Vec<u8>> {
         HeaderValue::from_static("identity"),
     );
     set_host(&mut headers, up);
-    let mut builder = hyper::Request::builder().method(Method::GET).uri(uri);
-    if let Some(h) = builder.headers_mut() {
-        *h = headers;
-    }
-    let resp = inner
-        .client
-        .request(builder.body(Full::new(Bytes::new())).ok()?)
+    let make = || {
+        let mut builder = hyper::Request::builder()
+            .method(Method::GET)
+            .uri(uri.clone());
+        if let Some(h) = builder.headers_mut() {
+            *h = headers.clone();
+        }
+        builder.body(Full::new(Bytes::new())).ok()
+    };
+    let resp = send(inner, "dev server", &Method::GET, path, make)
         .await
         .ok()?;
     if !resp.status().is_success() {
@@ -639,50 +958,101 @@ async fn fetch(inner: &Inner, up: &Upstream, path: &str) -> Option<Vec<u8>> {
     }
 }
 
-fn percent_decode(s: &str) -> String {
-    String::from_utf8_lossy(&srcmap::data_url(&format!("data:,{s}")).unwrap_or_default())
-        .into_owned()
-}
-
 fn windows_abs(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'/' || b[2] == b'\\')
 }
 
+/// A path inside `node_modules`: never the app's code.
+fn in_node_modules(p: &str) -> bool {
+    p.contains("/node_modules/") || p.starts_with("node_modules/")
+}
+
+/// Folders a project-relative source path may start from: `frontend.root`,
+/// then each folder above it up to the frontend's source folder (a Next.js
+/// app in a sub-folder; Turbopack's `[project]`).
+fn project_dirs(cfg: &ProxyConfig) -> Vec<PathBuf> {
+    let stop = path_key(&cfg.source_dir);
+    let mut out = Vec::new();
+    let mut dir = Some(cfg.root.as_path());
+    while let Some(d) = dir {
+        out.push(d.to_path_buf());
+        let k = path_key(d);
+        if k == stop || !k.starts_with(&stop) {
+            break;
+        }
+        dir = d.parent();
+    }
+    if !out.iter().any(|d| path_key(d) == stop) {
+        out.push(cfg.source_dir.clone());
+    }
+    out
+}
+
+/// A container path on this machine, through `frontend.docker.path_map`
+/// (the longest matching container folder wins).
+fn host_path(cfg: &ProxyConfig, p: &str) -> Option<PathBuf> {
+    cfg.path_map
+        .iter()
+        .filter(|(container, _)| {
+            let c = container.trim_end_matches('/');
+            p == c || (p.starts_with(c) && p.as_bytes().get(c.len()) == Some(&b'/'))
+        })
+        .max_by_key(|(container, _)| container.trim_end_matches('/').len())
+        .map(|(container, host)| {
+            let rest = &p[container.trim_end_matches('/').len()..];
+            host.join(rest.trim_start_matches('/'))
+        })
+}
+
+/// The scanned file a URL path names: under the source folder, else the one
+/// file whose path ends with it.
+fn by_url_path<'a>(cfg: &'a ProxyConfig, base: &str, s: &str) -> Option<&'a Original> {
+    let o = &cfg.originals;
+    let p = srcmap::percent_decode(&join_url_path(base, s));
+    o.by_path(&cfg.source_dir.join(p.trim_start_matches('/')))
+        .or_else(|| o.by_suffix(&p))
+}
+
 /// The original file a map's source entry names, if it is under `frontend.root`.
 fn resolve_source<'a>(cfg: &'a ProxyConfig, base: &str, source: &str) -> Option<&'a Original> {
     let o = &cfg.originals;
-    let s = source.replace('\\', "/");
-    if let Some(rest) = s.strip_prefix("file://") {
-        let p = percent_decode(rest);
-        let p = p.strip_prefix('/').filter(|q| windows_abs(q)).unwrap_or(&p);
-        return o.by_path(Path::new(p));
-    }
-    if let Some(rest) = s.strip_prefix("webpack://") {
-        let rest = rest.split_once('/').map(|(_, r)| r).unwrap_or(rest);
-        let rest = rest.trim_start_matches("./");
-        return o
-            .by_path(&cfg.source_dir.join(rest))
-            .or_else(|| o.by_suffix(rest));
-    }
-    if windows_abs(&s) {
-        return o.by_path(Path::new(&s));
-    }
-    if let Some(rest) = s.strip_prefix("/@fs") {
-        let p = rest
-            .strip_prefix('/')
-            .filter(|q| windows_abs(q))
-            .unwrap_or(rest);
-        return o.by_path(Path::new(p));
-    }
-    if s.starts_with('/') {
-        if let Some(f) = o.by_path(Path::new(&s)) {
-            return Some(f);
+    match srcmap::classify_source(source) {
+        SourceRef::Foreign => None,
+        SourceRef::File(p) => {
+            if in_node_modules(&p) {
+                return None;
+            }
+            o.by_path(Path::new(&p))
+                .or_else(|| host_path(cfg, &p).and_then(|h| o.by_path(&h)))
         }
+        SourceRef::ProjectRelative(rest) => {
+            if in_node_modules(&rest) {
+                return None;
+            }
+            project_dirs(cfg)
+                .iter()
+                .find_map(|d| o.by_path(&d.join(&rest)))
+                .or_else(|| o.by_suffix(&rest))
+        }
+        SourceRef::Absolute(p) => {
+            if let Some(rest) = p.strip_prefix("/@fs") {
+                // Vite's files outside its root.
+                let q = rest
+                    .strip_prefix('/')
+                    .filter(|q| windows_abs(q))
+                    .unwrap_or(rest);
+                return o.by_path(Path::new(q));
+            }
+            if in_node_modules(&p) {
+                return None;
+            }
+            o.by_path(Path::new(&p))
+                .or_else(|| host_path(cfg, &p).and_then(|h| o.by_path(&h)))
+                .or_else(|| by_url_path(cfg, base, &p))
+        }
+        SourceRef::Relative(s) => by_url_path(cfg, base, &s),
     }
-    let url_path = join_url_path(base, &s);
-    o.by_path(&cfg.source_dir.join(url_path.trim_start_matches('/')))
-        .or_else(|| o.by_suffix(&url_path))
 }
 
 /// The original file a served URL path is, for scripts without a usable map.
@@ -695,7 +1065,7 @@ fn original_for_url<'a>(cfg: &'a ProxyConfig, path: &str) -> Option<&'a Original
             .unwrap_or(rest);
         return o.by_path(Path::new(p));
     }
-    let rel = percent_decode(path.trim_start_matches('/'));
+    let rel = srcmap::percent_decode(path.trim_start_matches('/'));
     o.by_path(&cfg.source_dir.join(&rel))
         .or_else(|| o.by_path(&cfg.root.join(&rel)))
         .or_else(|| o.by_suffix(&rel))
@@ -713,7 +1083,7 @@ async fn tunnel(up: &Upstream, mut req: Request<Body>) -> Response {
     let stream = match tokio::net::TcpStream::connect(&up.authority).await {
         Ok(s) => s,
         Err(e) => {
-            tracing::warn!(error = %e, "dev server unreachable for an upgrade");
+            tracing::warn!(path = %pq, error = %e, "dev server unreachable for an upgrade");
             return StatusCode::BAD_GATEWAY.into_response();
         }
     };
@@ -725,7 +1095,7 @@ async fn tunnel(up: &Upstream, mut req: Request<Body>) -> Response {
     {
         Ok(x) => x,
         Err(e) => {
-            tracing::warn!(error = %e, "upgrade handshake failed");
+            tracing::warn!(path = %pq, error = %error_chain(&e), "upgrade handshake failed");
             return StatusCode::BAD_GATEWAY.into_response();
         }
     };
@@ -734,7 +1104,8 @@ async fn tunnel(up: &Upstream, mut req: Request<Body>) -> Response {
     });
     let mut headers = parts.headers;
     set_host(&mut headers, up);
-    let mut builder = hyper::Request::builder().method(parts.method).uri(pq);
+    rewrite_dev_origin(&mut headers, parts.uri.path(), up);
+    let mut builder = hyper::Request::builder().method(parts.method).uri(&pq);
     if let Some(h) = builder.headers_mut() {
         *h = headers;
     }
@@ -744,7 +1115,7 @@ async fn tunnel(up: &Upstream, mut req: Request<Body>) -> Response {
     let resp = match sender.send_request(upstream_req).await {
         Ok(r) => r,
         Err(e) => {
-            tracing::warn!(error = %e, "upgrade request failed");
+            tracing::warn!(path = %pq, error = %error_chain(&e), "upgrade request failed");
             return StatusCode::BAD_GATEWAY.into_response();
         }
     };
@@ -856,6 +1227,104 @@ mod tests {
         assert!(decode(&h, b"x").is_err());
         h.remove(header::CONTENT_ENCODING);
         assert!(decode(&h, b"x").unwrap().is_none());
+    }
+
+    /// A config whose scanned files are `files` (paths from `/repo`), with
+    /// `frontend.root` at `/repo/<root>`.
+    fn resolver(root: &str, files: &[&str]) -> ProxyConfig {
+        let repo = PathBuf::from("/repo");
+        let originals = crate::Originals::new(
+            files
+                .iter()
+                .map(|f| {
+                    let text = "function f() {}\n".to_string();
+                    let scanned = rd_scan::scan_source("web", f, Lang::JavaScript, &text).unwrap();
+                    (repo.join(f), scanned, text)
+                })
+                .collect(),
+        );
+        ProxyConfig {
+            source_dir: repo.clone(),
+            root: repo.join(root),
+            originals: std::sync::Arc::new(originals),
+            path_map: vec![("/app".into(), repo.join("web"))],
+            ..Default::default()
+        }
+    }
+
+    fn resolved(cfg: &ProxyConfig, base: &str, source: &str) -> Option<String> {
+        resolve_source(cfg, base, source).map(|o| o.file.path.clone())
+    }
+
+    #[test]
+    fn map_sources_resolve_in_every_bundler_form() {
+        let cfg = resolver(
+            "web/app",
+            &["web/app/Cart.tsx", "web/app/page.tsx", "lib/util.ts"],
+        );
+        let cart = Some("web/app/Cart.tsx".to_string());
+        for source in [
+            // Turbopack dev and webpack eval-source-map on POSIX.
+            "file:///repo/web/app/Cart.tsx",
+            "/repo/web/app/Cart.tsx",
+            // Turbopack production: `[project]` is the folder Next ran in.
+            "turbopack:///[project]/app/Cart.tsx",
+            "turbopack:///[project]/web/app/Cart.tsx",
+            // webpack, with the query its eval devtools add.
+            "webpack://_N_E/./app/Cart.tsx?",
+            "webpack://shop/./web/app/Cart.tsx?abcd",
+            "webpack-internal:///(app-pages-browser)/./app/Cart.tsx",
+            // A container path through frontend.docker.path_map.
+            "file:///app/app/Cart.tsx",
+            "/app/app/Cart.tsx",
+            // Relative to the map's URL.
+            "../../../app/Cart.tsx",
+        ] {
+            assert_eq!(
+                resolved(&cfg, "/_next/static/chunks/x.js", source),
+                cart,
+                "{source}"
+            );
+        }
+        for source in [
+            "turbopack:///[turbopack]/browser/runtime.ts",
+            "turbopack:///[next]/entry/app.tsx",
+            "webpack://_N_E/?6d5b",
+            "webpack://_N_E/./node_modules/react/index.js",
+            "file:///repo/web/node_modules/x/Cart.tsx",
+            "turbopack:///[project]/app/Missing.tsx",
+        ] {
+            assert_eq!(resolved(&cfg, "/x.js", source), None, "{source}");
+        }
+        // Outside frontend.root's folders, but one file ends with the path.
+        assert_eq!(
+            resolved(&cfg, "/x.js", "turbopack:///[project]/lib/util.ts"),
+            Some("lib/util.ts".to_string())
+        );
+    }
+
+    #[test]
+    fn project_dirs_climb_from_the_root_to_the_source_folder() {
+        let cfg = resolver("web/app", &[]);
+        let dirs: Vec<String> = project_dirs(&cfg)
+            .iter()
+            .map(|d| d.to_string_lossy().replace('\\', "/"))
+            .collect();
+        assert_eq!(dirs, vec!["/repo/web/app", "/repo/web", "/repo"]);
+    }
+
+    #[test]
+    fn eval_module_urls_are_read_from_the_raw_text() {
+        let chunk = r#"eval("a\n//# sourceURL=webpack://x/./src/a.ts?"); eval(__webpack_require__.ts("b\n//# sourceURL=webpack-internal:///(rsc)/./node_modules/b.js")); eval(code);"#;
+        assert_eq!(
+            raw_eval_modules(chunk),
+            vec![
+                Some("webpack://x/./src/a.ts?"),
+                Some("webpack-internal:///(rsc)/./node_modules/b.js")
+            ]
+        );
+        assert!(library_url("webpack-internal:///(rsc)/./node_modules/b.js"));
+        assert!(!library_url("webpack://x/./src/a.ts?"));
     }
 
     #[test]

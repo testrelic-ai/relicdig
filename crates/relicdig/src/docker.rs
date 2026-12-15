@@ -1084,6 +1084,8 @@ impl DockerStack {
                 sourcemaps: f.sourcemaps,
                 keep_devtools_maps: f.keep_devtools_maps,
                 originals: originals.clone(),
+                path_map: Vec::new(),
+                linked_backend: None,
             },
             rt.spec.ready.clone(),
             rt.spec.timeout,
