@@ -152,10 +152,38 @@ async fn settle(gw: &Gateway, settle_ms: u64, max_settle_ms: u64) -> (u64, bool)
     }
 }
 
-/// Remaps of bundled scripts, built once per (script map, file) for the run.
-/// The map is kept alive with its remap, so its address is never reused.
-type RemapCache =
-    Mutex<HashMap<(usize, String), (Arc<ScriptMap>, Result<Arc<MapRemap>, RemapError>)>>;
+/// Remaps of bundled scripts, built once per (script map, file) for the run:
+/// keyed by the map's key (its file, or an inline map's script URL) and the
+/// file ID, with the map's stamp. A newer version of a map replaces the
+/// older entry, so a long session that rewrites its maps does not grow it.
+type RemapCache = Mutex<HashMap<(String, String), (u64, Result<Arc<MapRemap>, RemapError>)>>;
+
+/// The remap of `f` (its text `text`) in `script` through `map`: from the
+/// cache, else built outside the lock (other workers keep going) and added.
+fn cached_remap(
+    remaps: &RemapCache,
+    map: &ScriptMap,
+    script: &V8Script,
+    f: &rd_scan::ScannedFile,
+    idx: &[usize],
+    text: &str,
+) -> Result<Arc<MapRemap>, RemapError> {
+    let lock = || match remaps.lock() {
+        Ok(c) => c,
+        Err(p) => p.into_inner(),
+    };
+    let key = (map.key.clone(), f.id.clone());
+    let hit = lock()
+        .get(&key)
+        .filter(|(stamp, _)| *stamp == map.stamp)
+        .map(|(_, r)| r.clone());
+    if let Some(r) = hit {
+        return r;
+    }
+    let r = MapRemap::new(&script.source, &map.map, idx, text).map(Arc::new);
+    lock().insert(key, (map.stamp, r.clone()));
+    r
+}
 
 /// What correlating one test needs to note for the whole run.
 struct Notes<'a> {
@@ -221,22 +249,7 @@ fn correlate_v8_backend(
             let Some((_, text)) = texts.by_id.get(&f.id) else {
                 continue;
             };
-            let key = (Arc::as_ptr(map) as usize, f.id.clone());
-            let remap = {
-                let mut cache = match remaps.lock() {
-                    Ok(c) => c,
-                    Err(p) => p.into_inner(),
-                };
-                cache
-                    .entry(key)
-                    .or_insert_with(|| {
-                        let r = MapRemap::new(&script.source, &map.map, &idx, text).map(Arc::new);
-                        (map.clone(), r)
-                    })
-                    .1
-                    .clone()
-            };
-            match remap {
+            match cached_remap(remaps, map, script, f, &idx, text) {
                 Ok(r) => {
                     let c = correlate_mapped(f, &paint, &r);
                     match bundled.get_mut(&f.id) {

@@ -66,8 +66,8 @@ fn names(m: &ScriptMap) -> Vec<Option<String>> {
         .collect()
 }
 
-#[test]
-fn an_external_index_map_with_relative_sources() {
+#[tokio::test]
+async fn an_external_index_map_with_relative_sources() {
     let p = project();
     let chunk = p
         .root
@@ -100,6 +100,7 @@ fn an_external_index_map_with_relative_sources() {
             &p.files,
             &Paths::local(),
         )
+        .await
         .expect("route.ts is scanned");
     assert_eq!(names(&m), [Some("route.ts".to_string()), None, None]);
     assert!(m.origin.ends_with("__x._.js.map"), "{}", m.origin);
@@ -113,12 +114,13 @@ fn an_external_index_map_with_relative_sources() {
             &p.files,
             &Paths::local(),
         )
+        .await
         .unwrap();
     assert!(Arc::ptr_eq(&m, &again));
 }
 
-#[test]
-fn file_urls_project_paths_and_ignored_sources() {
+#[tokio::test]
+async fn file_urls_project_paths_and_ignored_sources() {
     let p = project();
     let route = file_url(&p.root.join("app/route.ts"));
     let page = file_url(&p.root.join("app/page.tsx"));
@@ -150,6 +152,7 @@ fn file_urls_project_paths_and_ignored_sources() {
             &p.files,
             &Paths::local(),
         )
+        .await
         .unwrap();
     // route.ts is in the ignore list; [project] joins the folders from the
     // backend root (app) up to the source folder.
@@ -163,8 +166,8 @@ fn file_urls_project_paths_and_ignored_sources() {
     );
 }
 
-#[test]
-fn inline_maps_of_hmr_and_eval_scripts() {
+#[tokio::test]
+async fn inline_maps_of_hmr_and_eval_scripts() {
     let p = project();
     // Turbopack server HMR: the chunk URL with `?id=` and an inline index map.
     let map = index_map(&[(&["../../../app/route.ts"], "AAAA")], &[]);
@@ -182,6 +185,7 @@ fn inline_maps_of_hmr_and_eval_scripts() {
             &p.files,
             &Paths::local(),
         )
+        .await
         .unwrap();
     assert_eq!(m.origin, "inline");
     assert_eq!(names(&m), [Some("route.ts".to_string())]);
@@ -201,6 +205,7 @@ fn inline_maps_of_hmr_and_eval_scripts() {
             &p.files,
             &Paths::local(),
         )
+        .await
         .unwrap();
     assert_eq!(names(&m), [Some("page.tsx".to_string())]);
     // A map that names no scanned file keeps nothing.
@@ -218,12 +223,13 @@ fn inline_maps_of_hmr_and_eval_scripts() {
                 &p.files,
                 &Paths::local()
             )
+            .await
             .is_none()
     );
 }
 
-#[test]
-fn container_paths_go_through_the_path_map() {
+#[tokio::test]
+async fn container_paths_go_through_the_path_map() {
     let p = project();
     let chunk = p.root.join(".next/server/chunks/c.js");
     std::fs::write(&chunk, "x\n").unwrap();
@@ -255,6 +261,7 @@ fn container_paths_go_through_the_path_map() {
             &p.files,
             &paths,
         )
+        .await
         .unwrap();
     assert_eq!(
         names(&m),
@@ -275,4 +282,99 @@ fn dependencies_and_node_internals_are_never_bundles() {
         "file:///p/.next/server/chunks/ssr/[root-of-the-server]__x._.js"
     ));
     assert!(!foreign_script("webpack-internal:///(rsc)/./app/page.tsx"));
+}
+
+/// A long session: the map file is rewritten (an edit under `next dev`).
+/// The cache keeps one read per file, a script keeps the map it was built
+/// with, and scripts V8 no longer reports are dropped.
+#[tokio::test]
+async fn a_rewritten_map_file_replaces_the_cached_one() {
+    let p = project();
+    let chunk = p.root.join(".next/server/chunks/c.js");
+    std::fs::write(&chunk, "x\n").unwrap();
+    let map_path = p.root.join(".next/server/chunks/c.js.map");
+    std::fs::write(
+        &map_path,
+        index_map(&[(&["../../../app/route.ts"], "AAAA")], &[]),
+    )
+    .unwrap();
+    let mut cache = MapCache::default();
+    let url = file_url(&chunk);
+    let first = cache
+        .script_map("1", &url, "c.js.map", &p.files, &Paths::local())
+        .await
+        .unwrap();
+    // Unchanged: the same map for another script.
+    let same = cache
+        .script_map("2", &url, "c.js.map", &p.files, &Paths::local())
+        .await
+        .unwrap();
+    assert!(Arc::ptr_eq(&first, &same));
+    // Rewritten (another length, so another stamp even within one mtime tick).
+    std::fs::write(
+        &map_path,
+        index_map(
+            &[(
+                &["../../../app/route.ts", "../../../app/page.tsx"],
+                "AAAA;ACAA",
+            )],
+            &[],
+        ),
+    )
+    .unwrap();
+    let second = cache
+        .script_map("3", &url, "c.js.map", &p.files, &Paths::local())
+        .await
+        .unwrap();
+    assert!(!Arc::ptr_eq(&first, &second));
+    assert_eq!(first.key, second.key);
+    assert_ne!(first.stamp, second.stamp);
+    assert_eq!(
+        names(&second),
+        [Some("route.ts".into()), Some("page.tsx".into())]
+    );
+    assert_eq!(cache.held(), (1, 3));
+    // Script 1 still has the map it ran with.
+    let again = cache
+        .script_map("1", &url, "c.js.map", &p.files, &Paths::local())
+        .await
+        .unwrap();
+    assert!(Arc::ptr_eq(&first, &again));
+    cache.retain_scripts(&HashSet::from(["3".to_string()]));
+    assert_eq!(cache.held(), (1, 1));
+}
+
+/// Equal inline maps get the same key and stamp (a remap built for one
+/// worker's script serves the other's); another text, another stamp.
+#[tokio::test]
+async fn inline_maps_are_keyed_by_script_url_and_text() {
+    let p = project();
+    let data = |sources: &[&str]| {
+        let m = serde_json::json!({ "version": 3, "sources": sources, "names": [], "mappings": "AAAA" });
+        format!(
+            "data:application/json;base64,{}",
+            rd_srcmap::base64_encode(m.to_string().as_bytes())
+        )
+    };
+    let route = p.root.join("app/route.ts").display().to_string();
+    let page = p.root.join("app/page.tsx").display().to_string();
+    let url = "webpack-internal:///(rsc)/./app/route.ts";
+    let mut a = MapCache::default();
+    let mut b = MapCache::default();
+    let ma = a
+        .script_map("1", url, &data(&[&route]), &p.files, &Paths::local())
+        .await
+        .unwrap();
+    let mb = b
+        .script_map("9", url, &data(&[&route]), &p.files, &Paths::local())
+        .await
+        .unwrap();
+    assert_eq!((&ma.key, ma.stamp), (&mb.key, mb.stamp));
+    assert_eq!(ma.key, format!("inline:{url}"));
+    let mc = a
+        .script_map("2", url, &data(&[&route, &page]), &p.files, &Paths::local())
+        .await
+        .unwrap();
+    assert_eq!(ma.key, mc.key);
+    assert_ne!(ma.stamp, mc.stamp);
 }

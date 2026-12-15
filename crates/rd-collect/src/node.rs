@@ -253,11 +253,19 @@ fn next_server_script(url: &str) -> bool {
     u.contains("/.next/server/") || u.contains("/.next/dev/server/")
 }
 
+/// Whether a script's coverage is read (and its source fetched): a scanned
+/// file, or a bundle whose map names one. A script under the root that is
+/// neither (a `.next` chunk of libraries with `root: .`) is not; without
+/// the scanned files (not known), every script under the root is.
+fn keep(own: bool, scanned: bool, mapped: bool, files_known: bool) -> bool {
+    scanned || mapped || (own && !files_known)
+}
+
 /// Read (and zero) precise coverage. A script is kept when `locate` turns
-/// its URL into the local file it reports for (today's rule: a file of the
-/// app), or when its source map names a scanned file of the backend (a
-/// bundle, decided before its source is fetched). `paths` turns paths as
-/// the process sees them into local ones.
+/// its URL into the local file it reports for and that file is scanned, or
+/// when its source map names a scanned file of the backend (a bundle). Both
+/// are decided before the source is fetched. `paths` turns paths as the
+/// process sees them into local ones.
 pub(crate) async fn take_scripts(
     cdp: &Cdp,
     state: &mut Scripts,
@@ -268,6 +276,7 @@ pub(crate) async fn take_scripts(
     let list: Vec<ScriptCoverage> = serde_json::from_value(v["result"].clone())
         .map_err(|e| CollectError::Protocol(format!("unexpected coverage payload: {e}")))?;
     let mut scripts = Vec::new();
+    let live: HashSet<String> = list.iter().map(|sc| sc.script_id.clone()).collect();
     for mut sc in list {
         let info = cdp
             .scripts
@@ -287,16 +296,18 @@ pub(crate) async fn take_scripts(
         }
         let own = locate(&sc.url);
         let scanned = own.as_deref().is_some_and(|p| state.files.contains(p));
+        let files_known = !state.files.is_empty();
         let map = match &source_map_url {
-            Some(m) if !scanned && !foreign_script(&sc.url) && !state.files.is_empty() => {
+            Some(m) if !scanned && !foreign_script(&sc.url) && files_known => {
                 let files = state.files.clone();
                 state
                     .maps
                     .script_map(&sc.script_id, &sc.url, m, &files, paths)
+                    .await
             }
             _ => None,
         };
-        if own.is_none() && map.is_none() {
+        if !keep(own.is_some(), scanned, map.is_some(), files_known) {
             continue;
         }
         if scanned || map.is_some() {
@@ -313,6 +324,10 @@ pub(crate) async fn take_scripts(
             map,
         });
     }
+    // Scripts V8 no longer reports were collected: drop what is held for
+    // them, so a long session (new scripts on every edit) does not grow.
+    state.maps.retain_scripts(&live);
+    state.sources.retain(|id, _| live.contains(id));
     Ok(scripts)
 }
 
@@ -482,6 +497,137 @@ mod tests {
             Path::new("/app/srcx/a.js"),
             Path::new("/app/src")
         ));
+    }
+
+    /// An inspector that reports `scripts` (ID, URL, sourceMapURL) in
+    /// coverage and records which sources are fetched.
+    async fn fake_inspector(
+        scripts: Vec<(&'static str, String, Option<String>)>,
+    ) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let fetched = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = fetched.clone();
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            for (id, url, map) in &scripts {
+                let ev = json!({ "method": "Debugger.scriptParsed",
+                    "params": { "scriptId": id, "url": url, "sourceMapURL": map.clone().unwrap_or_default() } });
+                ws.send(Message::Text(ev.to_string().into())).await.unwrap();
+            }
+            while let Some(Ok(Message::Text(t))) = ws.next().await {
+                let v: Value = serde_json::from_str(&t).unwrap();
+                let result = match v["method"].as_str() {
+                    Some("Profiler.takePreciseCoverage") => {
+                        let list: Vec<Value> = scripts
+                            .iter()
+                            .map(|(id, _, _)| json!({ "scriptId": id, "url": "", "functions": [] }))
+                            .collect();
+                        json!({ "result": list })
+                    }
+                    Some("Debugger.getScriptSource") => {
+                        let id = v["params"]["scriptId"].as_str().unwrap().to_string();
+                        log.lock().unwrap().push(id.clone());
+                        json!({ "scriptSource": format!("// script {id}\n") })
+                    }
+                    _ => json!({}),
+                };
+                let reply = json!({ "id": v["id"], "result": result });
+                ws.send(Message::Text(reply.to_string().into()))
+                    .await
+                    .unwrap();
+            }
+        });
+        (url, fetched)
+    }
+
+    /// With `root: .`, `.next` chunks are under the root: only those whose
+    /// map names a scanned file are read, and that is decided before any
+    /// source is fetched. A scanned file is read as before.
+    #[tokio::test]
+    async fn bundles_are_kept_by_their_map_before_their_source_is_fetched() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let root = PathBuf::from(root.to_string_lossy().trim_start_matches(r"\\?\"));
+        let chunks = root.join(".next/server/chunks");
+        std::fs::create_dir_all(&chunks).unwrap();
+        std::fs::create_dir_all(root.join("app")).unwrap();
+        std::fs::write(root.join("app/route.ts"), "export function POST() {}\n").unwrap();
+        std::fs::write(root.join("server.js"), "require('./x');\n").unwrap();
+        let map = |src: &str| {
+            json!({ "version": 3, "sources": [src], "names": [], "mappings": "AAAA" }).to_string()
+        };
+        std::fs::write(chunks.join("app.js"), "x\n").unwrap();
+        std::fs::write(chunks.join("app.js.map"), map("../../../app/route.ts")).unwrap();
+        std::fs::write(chunks.join("lib.js"), "x\n").unwrap();
+        std::fs::write(
+            chunks.join("lib.js.map"),
+            map("../../../node_modules/react/index.js"),
+        )
+        .unwrap();
+        let url = |p: &Path| url::Url::from_file_path(p).unwrap().to_string();
+        let scripts = vec![
+            ("1", url(&root.join("server.js")), None),
+            (
+                "2",
+                url(&chunks.join("app.js")),
+                Some("app.js.map".to_string()),
+            ),
+            (
+                "3",
+                url(&chunks.join("lib.js")),
+                Some("lib.js.map".to_string()),
+            ),
+            ("4", url(&chunks.join("plain.js")), None),
+            (
+                "5",
+                url(&root.join("node_modules/next/dist/server/next.js")),
+                Some("next.js.map".to_string()),
+            ),
+        ];
+        let locate =
+            |u: &str| url_to_path(u).filter(|p| is_under(p, &root) && outside_node_modules(p));
+        for (files, want_kept, want_fetched) in [
+            // server.js and route.ts are scanned: server.js as itself, the
+            // app chunk through its map. The library chunk is never fetched.
+            (
+                vec![root.join("server.js"), root.join("app/route.ts")],
+                vec!["1", "2"],
+                vec!["1", "2"],
+            ),
+            // No scanned set (not known): every script under the root, as
+            // before maps were read.
+            (vec![], vec!["1", "2", "3", "4"], vec!["1", "2", "3", "4"]),
+        ] {
+            let (ws, fetched) = fake_inspector(scripts.clone()).await;
+            let cdp = Cdp::connect(&ws).await.unwrap();
+            let mut state = Scripts::default();
+            state.restart(Arc::new(ScannedSet::new(files.clone(), &root, &root)));
+            let got = take_scripts(&cdp, &mut state, &locate, &Paths::local())
+                .await
+                .unwrap();
+            let ids: Vec<&str> = got
+                .iter()
+                .map(|s| {
+                    scripts
+                        .iter()
+                        .find(|(_, u, _)| *u == s.url)
+                        .map(|(id, _, _)| *id)
+                        .unwrap()
+                })
+                .collect();
+            assert_eq!(ids, want_kept, "{files:?}");
+            assert_eq!(*fetched.lock().unwrap(), want_fetched, "{files:?}");
+            if !files.is_empty() {
+                assert!(got[1].map.is_some() && got[0].map.is_none());
+                // One map file held for the app chunk, one for the library
+                // chunk (naming nothing scanned), and both scripts' entries.
+                assert_eq!(state.maps.held(), (2, 2));
+            }
+        }
     }
 
     /// The bootloader's process choice, run in Node with made-up processes.
