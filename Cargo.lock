@@ -2005,6 +2005,7 @@ dependencies = [
  "insta",
  "process-wrap",
  "rd-scan",
+ "rd-srcmap",
  "serde",
  "serde_json",
  "tempfile",
@@ -2041,6 +2042,7 @@ dependencies = [
  "rd-collect",
  "rd-model",
  "rd-scan",
+ "rd-srcmap",
  "serde_json",
 ]
 

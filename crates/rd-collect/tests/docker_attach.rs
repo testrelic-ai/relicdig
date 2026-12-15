@@ -152,6 +152,8 @@ fn ctx(dir: &Path, root: &Path) -> StackCtx {
         log_path: dir.join("backend.log"),
         agents_dir: agents(),
         ready_timeout: Duration::from_secs(30),
+        process: None,
+        files: Default::default(),
     }
 }
 

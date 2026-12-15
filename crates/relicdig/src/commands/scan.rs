@@ -53,6 +53,9 @@ pub async fn run(global: &Global, out: &Out) -> Result<Code> {
             kinds_summary(&refs)
         ));
     }
+    for n in &scan.notes {
+        out.line(&format!("      {n}"));
+    }
     if out.verbose > 0 {
         for (tier, f) in scan.all() {
             out.detail(&format!(

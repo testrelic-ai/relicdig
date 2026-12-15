@@ -318,6 +318,57 @@ fn check_ports(r: &mut Report, cfg: &Config) {
     }
 }
 
+/// The per-worker `distDir` for `next dev`, phase-aware so `next start`
+/// still reads `.next`.
+pub const NEXT_WORKER_RECIPE: &str = "import { PHASE_DEVELOPMENT_SERVER } from 'next/constants'; export default (phase: string) => ({ distDir: phase === PHASE_DEVELOPMENT_SERVER && process.env.RD_WORKER ? `.next-w${process.env.RD_WORKER}` : '.next' });";
+
+/// Next.js settings a run needs: `(problem, fix)` pairs. `config` is the
+/// text of `next.config.*`, `command` the one that starts Next.js.
+pub fn next_problems(config: &str, command: &str, workers: u32) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if command.contains("next dev") && workers > 1 && !config.contains("RD_WORKER") {
+        out.push((
+            format!("run.workers is {workers}, but `next dev` allows one server per folder: the second worker stops with \"Another next dev server is already running\""),
+            format!("give each worker its own distDir in next.config: {NEXT_WORKER_RECIPE}"),
+        ));
+    }
+    if command.contains("next start") && !config.contains("productionBrowserSourceMaps") {
+        out.push((
+            "`next start` serves browser code with no source maps unless next.config sets productionBrowserSourceMaps, so no frontend block can be counted".to_string(),
+            "set `productionBrowserSourceMaps: true` in next.config and run `next build` again".to_string(),
+        ));
+    }
+    out
+}
+
+/// Next.js frontends: the dev server's (or linked backend's) command against
+/// next.config.
+fn check_next(r: &mut Report, cfg: &Config) {
+    let Some(f) = &cfg.frontend else { return };
+    let dirs = rd_config::local_source_dirs(cfg);
+    let Some(source_dir) = dirs.get(&f.source) else {
+        return;
+    };
+    let Some(config) = f.next_config(source_dir) else {
+        return;
+    };
+    let text = std::fs::read_to_string(&config).unwrap_or_default();
+    let command = f.proxy.as_ref().and_then(|p| {
+        p.start.clone().or_else(|| {
+            let name = p.backend.as_ref()?;
+            cfg.backends.iter().find(|b| &b.name == name)?.start.clone()
+        })
+    });
+    let Some(command) = command else { return };
+    let problems = next_problems(&text, &command, cfg.run.workers);
+    if problems.is_empty() {
+        r.ok(format!("Next.js settings in {}", config.display()));
+    }
+    for (what, fix) in problems {
+        r.warn(what, fix);
+    }
+}
+
 fn check_settings(r: &mut Report, cfg: &Config, e2e_root: &Path) {
     if cfg.frontend.is_some() {
         let configs = playwright_configs(e2e_root);
@@ -512,6 +563,7 @@ async fn check_start(r: &mut Report, global: &Global, yes: bool, out: &Out) {
             &originals,
             None,
             docker.as_ref(),
+            &scan.scanned_sets(&project)?,
         )
         .await?;
         let url = stack.gateway.url();
@@ -594,6 +646,7 @@ pub async fn run(global: &Global, args: &DoctorArgs, out: &Out) -> Result<Code> 
             check_ports(&mut r, cfg);
             if let Some(root) = &e2e_root {
                 check_settings(&mut r, cfg, root);
+                check_next(&mut r, cfg);
             }
             check_sources(&mut r, cfg).await;
             check_docker(&mut r, cfg).await;
@@ -668,6 +721,19 @@ mod tests {
         assert!(python_start_problem("gunicorn -w 4 app:app").is_some());
         assert!(python_start_problem("uvicorn app:app --workers=2").is_some());
         assert!(python_start_problem("python manage.py runserver --noreload").is_none());
+    }
+
+    #[test]
+    fn next_settings() {
+        let recipe = "distDir: process.env.RD_WORKER ? `.next-w${process.env.RD_WORKER}` : '.next'";
+        assert!(next_problems("", "npx next dev --port ${PORT}", 1).is_empty());
+        let p = next_problems("export default {};", "npx next dev --port ${PORT}", 2);
+        assert_eq!(p.len(), 1);
+        assert!(p[0].1.contains("PHASE_DEVELOPMENT_SERVER"), "{}", p[0].1);
+        assert!(next_problems(recipe, "npx next dev --webpack", 4).is_empty());
+        let p = next_problems("export default {};", "npx next start --port ${PORT}", 1);
+        assert!(p[0].1.contains("productionBrowserSourceMaps: true"));
+        assert!(next_problems("productionBrowserSourceMaps: true", "npx next start", 3).is_empty());
     }
 
     #[test]

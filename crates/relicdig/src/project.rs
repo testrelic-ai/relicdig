@@ -3,11 +3,13 @@
 
 //! A loaded config with its sources resolved to local folders, and scanning.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use rd_collect::ScannedSet;
 use rd_config::{Backend, Config, FrontendMode, SourceSpec};
 use rd_model::{FileRecord, SourceInfo, SourceKind, Tier};
 use rd_scan::{ScanOptions, ScannedFile};
@@ -36,6 +38,8 @@ pub struct ProjectScan {
     pub skipped: Vec<(String, String)>,
     pub cache_hits: usize,
     pub elapsed: Duration,
+    /// Lines for the scan summary: Next.js tier rules, files in two tiers.
+    pub notes: Vec<String>,
 }
 
 impl ProjectScan {
@@ -70,6 +74,34 @@ impl ProjectScan {
             );
         }
         v
+    }
+
+    /// Each backend's scanned files as absolute paths, for the collectors
+    /// (a bundled script counts when its source map names one of them).
+    pub fn scanned_sets(&self, project: &Project) -> Result<HashMap<String, Arc<ScannedSet>>> {
+        let mut out = HashMap::new();
+        for b in &project.cfg.backends {
+            let files = self
+                .backends
+                .iter()
+                .find(|(n, _)| *n == b.name)
+                .map(|(_, fs)| fs.as_slice())
+                .unwrap_or_default();
+            let mut paths = Vec::with_capacity(files.len());
+            for f in files {
+                paths.push(project.source_dir(&f.source)?.join(&f.path));
+            }
+            let source_dir = rd_config::normalize(project.source_dir(&b.source)?);
+            out.insert(
+                b.name.clone(),
+                Arc::new(ScannedSet::new(
+                    paths.into_iter().map(|p| rd_config::normalize(&p)),
+                    &project.backend_root(b)?,
+                    &source_dir,
+                )),
+            );
+        }
+        Ok(out)
     }
 
     /// Every scanned file with its tier.
@@ -327,13 +359,114 @@ impl Project {
             cache_hits += out.cache_hits;
             backends.push((b.name.clone(), out.files));
         }
+        let mut notes = Vec::new();
+        self.apply_next_tiers(&mut frontend, &mut backends, &mut notes)?;
+        scope_shared_files(&frontend, &mut backends, &mut notes);
         Ok(ProjectScan {
             frontend,
             backends,
             skipped,
             cache_hits,
             elapsed: started.elapsed(),
+            notes,
         })
+    }
+
+    /// The Next.js project folder (where `next.config.*` is) when the
+    /// frontend is a Next.js app (`frontend.framework`).
+    pub fn next_dir(&self) -> Result<Option<PathBuf>> {
+        let Some(f) = &self.cfg.frontend else {
+            return Ok(None);
+        };
+        let source_dir = self.source_dir(&f.source)?;
+        Ok(f.next_config(source_dir)
+            .and_then(|p| p.parent().map(Path::to_path_buf)))
+    }
+
+    /// Next.js: server-only files leave the frontend, and `'use client'`
+    /// files leave the backend that is the frontend's dev server.
+    fn apply_next_tiers(
+        &self,
+        frontend: &mut Vec<ScannedFile>,
+        backends: &mut [(String, Vec<ScannedFile>)],
+        notes: &mut Vec<String>,
+    ) -> Result<()> {
+        let Some(next_dir) = self.next_dir()? else {
+            return Ok(());
+        };
+        let rel = |f: &ScannedFile| -> String {
+            let abs = self
+                .source_dirs
+                .get(&f.source)
+                .map(|d| rd_config::normalize(&d.join(&f.path)));
+            abs.as_deref()
+                .and_then(|a| a.strip_prefix(&next_dir).ok())
+                .map(|r| r.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|| f.path.clone())
+        };
+        let before = frontend.len();
+        frontend.retain(|f| !crate::nextjs::server_only(f, &rel(f)));
+        let left = before - frontend.len();
+        if left > 0 {
+            notes.push(format!(
+                "Next.js: {} left out of the frontend",
+                super_count(left, "server-only file")
+            ));
+        }
+        let linked = self
+            .cfg
+            .frontend
+            .as_ref()
+            .and_then(|f| f.proxy.as_ref())
+            .and_then(|p| p.backend.clone());
+        if let Some(name) = linked {
+            if let Some((_, files)) = backends.iter_mut().find(|(n, _)| *n == name) {
+                let before = files.len();
+                files.retain(|f| !crate::nextjs::client_only(f));
+                let left = before - files.len();
+                if left > 0 {
+                    notes.push(format!(
+                        "Next.js: {} left out of backend `{name}`",
+                        super_count(left, "'use client' file")
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn super_count(n: usize, what: &str) -> String {
+    crate::commands::count(n, what)
+}
+
+/// A backend that reports a (source, path) the frontend or an earlier
+/// backend reports too gets its own IDs for it (scope `backend:<name>`), so
+/// the two copies count apart. The first role keeps the plain IDs.
+fn scope_shared_files(
+    frontend: &[ScannedFile],
+    backends: &mut [(String, Vec<ScannedFile>)],
+    notes: &mut Vec<String>,
+) {
+    let mut seen: HashSet<(String, String)> = frontend
+        .iter()
+        .map(|f| (f.source.clone(), f.path.clone()))
+        .collect();
+    for (name, files) in backends.iter_mut() {
+        let scope = format!("backend:{name}");
+        let mut shared = 0;
+        for f in files.iter_mut() {
+            if !seen.insert((f.source.clone(), f.path.clone())) {
+                f.rescope(&scope);
+                shared += 1;
+            }
+        }
+        if shared > 0 {
+            notes.push(format!(
+                "backend `{name}`: {} also in an earlier tier, counted apart with its own IDs",
+                super_count(shared, "file")
+            ));
+        }
     }
 }
 
