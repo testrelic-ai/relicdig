@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 /// `'sha256-<base64>'` of a script's text, as CSP expects it.
 pub fn script_hash(script: &str) -> String {
     let digest = Sha256::digest(script.as_bytes());
-    format!("'sha256-{}'", crate::srcmap::base64_encode(&digest))
+    format!("'sha256-{}'", rd_srcmap::base64_encode(&digest))
 }
 
 struct Directive {

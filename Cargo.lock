@@ -2059,6 +2059,7 @@ dependencies = [
  "insta",
  "rd-model",
  "rd-scan",
+ "rd-srcmap",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -2176,6 +2177,13 @@ dependencies = [
  "tree-sitter-javascript",
  "tree-sitter-python",
  "tree-sitter-typescript",
+]
+
+[[package]]
+name = "rd-srcmap"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

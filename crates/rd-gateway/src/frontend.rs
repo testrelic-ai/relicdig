@@ -23,9 +23,9 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Empty, Full};
 use hyper_util::rt::TokioIo;
 use rd_scan::Lang;
+use rd_srcmap::{self as srcmap, SourceMap};
 
 use crate::instrument::{inject_prelude, instrument_js_masked};
-use crate::srcmap::{self, SourceMap};
 use crate::{Inner, Original, ProxyConfig, csp};
 
 /// Largest body the gateway buffers or decodes (64 MiB).

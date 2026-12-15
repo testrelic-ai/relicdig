@@ -23,6 +23,7 @@ hyper.workspace = true
 hyper-util.workspace = true
 rd-model.workspace = true
 rd-scan.workspace = true
+rd-srcmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

@@ -27,6 +27,7 @@ rd-model = { path = "crates/rd-model" }
 rd-config = { path = "crates/rd-config" }
 rd-git = { path = "crates/rd-git" }
 rd-scan = { path = "crates/rd-scan" }
+rd-srcmap = { path = "crates/rd-srcmap" }
 rd-gateway = { path = "crates/rd-gateway" }
 rd-collect = { path = "crates/rd-collect" }
 rd-runner = { path = "crates/rd-runner" }

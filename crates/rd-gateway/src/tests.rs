@@ -273,7 +273,7 @@ async fn proxy_fixture(keep_maps: bool) -> ProxyFixture {
 
     let inline = format!(
         "{APP_JS}//# sourceMappingURL=data:application/json;base64,{}\n",
-        srcmap::base64_encode(identity_map(APP_JS, "app.ts").as_bytes())
+        rd_srcmap::base64_encode(identity_map(APP_JS, "app.ts").as_bytes())
     );
     let external = format!("{APP_JS}//# sourceMappingURL=ext.js.map\n");
     let map = identity_map(APP_JS, "/src/app.ts");
@@ -456,12 +456,12 @@ async fn proxy_leaves_library_and_foreign_code_alone() {
 async fn proxy_can_keep_a_rewritten_map_for_devtools() {
     let f = proxy_fixture(true).await;
     let (_, _, js) = get_full(&f.gw, "/src/app.ts").await;
-    let c = srcmap::find_comment(&js).expect("a fresh map comment");
-    let map = srcmap::SourceMap::parse(&srcmap::data_url(&c.url).unwrap()).unwrap();
+    let c = rd_srcmap::find_comment(&js).expect("a fresh map comment");
+    let map = rd_srcmap::SourceMap::parse(&rd_srcmap::data_url(&c.url).unwrap()).unwrap();
     // `return n * 2;` is on line 4 of both the source and the output's code.
-    let starts = srcmap::line_starts(&js);
+    let starts = rd_srcmap::line_starts(&js);
     let at = js.find("return n * 2;").unwrap();
-    let (line, col) = srcmap::position(&js, &starts, at);
+    let (line, col) = rd_srcmap::position(&js, &starts, at);
     assert_eq!(map.lookup(line, col), Some((0, 4, 2)));
 }
 

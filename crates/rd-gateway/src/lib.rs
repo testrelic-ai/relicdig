@@ -15,7 +15,6 @@ mod frontend;
 pub mod instrument;
 mod proxy;
 mod serve;
-pub mod srcmap;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -116,7 +115,7 @@ impl Originals {
         for (path, file, text) in files {
             o.by_key.insert(frontend::path_key(&path), o.files.len());
             o.files.push(Original {
-                starts: srcmap::line_starts(&text),
+                starts: rd_srcmap::line_starts(&text),
                 file,
                 text,
             });
