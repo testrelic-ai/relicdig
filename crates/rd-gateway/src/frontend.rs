@@ -289,7 +289,7 @@ pub(crate) async fn proxy(inner: &Arc<Inner>, cfg: &ProxyConfig, req: Request<Bo
     let resp = match send(inner, "dev server", &parts.method, &pq, make).await {
         Ok(r) => r,
         Err(why) => {
-            dev_server_error(inner, &parts.method, &pq, &why);
+            dev_server_error(inner, &parts.method, &path, &why);
             finish(502);
             return (
                 StatusCode::BAD_GATEWAY,
@@ -304,7 +304,7 @@ pub(crate) async fn proxy(inner: &Arc<Inner>, cfg: &ProxyConfig, req: Request<Bo
         Err(e) => {
             let why = error_chain(&e);
             tracing::warn!(method = %parts.method, path = %pq, error = %why, "dev server response failed");
-            dev_server_error(inner, &parts.method, &pq, &why);
+            dev_server_error(inner, &parts.method, &path, &why);
             finish(502);
             return (StatusCode::BAD_GATEWAY, "dev server response failed").into_response();
         }
@@ -360,11 +360,13 @@ pub(crate) async fn proxy(inner: &Arc<Inner>, cfg: &ProxyConfig, req: Request<Bo
 }
 
 /// A dev server request that failed for good (the browser gets a 502).
-fn dev_server_error(inner: &Inner, method: &Method, pq: &str, why: &str) {
+/// `path` has no query: the samples go into results.json, summary.md and
+/// the pull request comment, and a query can hold a token.
+fn dev_server_error(inner: &Inner, method: &Method, path: &str, why: &str) {
     let test = inner.window_ids().map(|(t, _)| t);
     let sample = match test {
-        Some(t) if !t.is_empty() => format!("{method} {pq} (test {t}): {why}"),
-        _ => format!("{method} {pq}: {why}"),
+        Some(t) if !t.is_empty() => format!("{method} {path} (test {t}): {why}"),
+        _ => format!("{method} {path}: {why}"),
     };
     inner.count(|s| {
         s.dev_server_errors += 1;

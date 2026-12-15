@@ -823,14 +823,14 @@ async fn proxy_does_not_retry_a_post_and_counts_the_502() {
     let (addr, conns) = flaky_upstream().await;
     let (gw, _dir) = gateway_in_front_of(addr).await;
     gw.open_window("t_post");
-    let (status, _) = request(&gw, "POST", "/form?x=1", Bytes::from_static(b"{}")).await;
+    let (status, _) = request(&gw, "POST", "/form?token=secret", Bytes::from_static(b"{}")).await;
     assert_eq!(status, 502);
     gw.close_window();
     assert_eq!(conns.load(std::sync::atomic::Ordering::SeqCst), 1);
     let s = gw.frontend_stats();
     assert_eq!((s.retries, s.dev_server_errors), (0, 1));
     assert!(
-        s.error_samples[0].starts_with("POST /form?x=1 (test t_post): "),
+        s.error_samples[0].starts_with("POST /form (test t_post): "),
         "{:?}",
         s.error_samples
     );
