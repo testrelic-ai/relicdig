@@ -161,7 +161,7 @@ Defaults always exclude `node_modules`, `dist`, `build`, `.next`, `coverage`, `*
 
 ## Proxy mode (dev servers)
 
-With `mode: proxy` the gateway fronts your dev or preview server (Vite, Next.js, webpack dev server, `vite preview`) instead of serving files. The browser still talks only to the gateway: it forwards every request, adds the prelude to HTML pages, and puts counters into the JavaScript the dev server returns. Each counter counts for the block in your source file that the script's source map points at, so the report shows your `.tsx`/`.ts`/`.jsx` lines, not bundler output.
+With `mode: proxy` the gateway fronts your dev or preview server (tested with Vite; for webpack and Next.js see **Source maps** below) instead of serving files. The browser still talks only to the gateway: it forwards every request, adds the prelude to HTML pages, and puts counters into the JavaScript the dev server returns. Each counter counts for the block in your source file that the script's source map points at, so the report shows your `.tsx`/`.ts`/`.jsx` lines, not bundler output.
 
 ```yaml
 frontend:
@@ -174,7 +174,7 @@ frontend:
 ```
 
 - **Start command.** RelicDig runs `proxy.start` from the frontend's source folder, one dev server per stack, with `${PORT}`, `RD_WORKER` and `BROWSER=none`, and waits until `ready` answers 2xx. Leave `start` out to use a server that is already running. If the dev server exits during a test, the test is `infra_error` with its log tail and the server restarts once.
-- **Source maps.** Inline maps and `sourceMappingURL` files are both read; the dev server must produce them (Vite, Next.js and webpack's `source-map`/`cheap-module-source-map` do). webpack's `eval` devtools cannot be instrumented. A script with no usable map is matched to your file by its block names, with a `no_sourcemap` warning.
+- **Source maps.** Plain source maps, inline or in a `sourceMappingURL` file, are read; the dev server must produce them. Vite does. webpack does with `devtool: 'source-map'`; with `cheap-module-source-map`, which maps lines but not columns, a callback that starts in the middle of a line counts for the function around it. Not read yet: webpack's `eval` devtools (webpack's development default, and what `next dev --webpack` always uses) and index maps with `sections` (what Turbopack, the default bundler of Next.js 16, serves). Those scripts pass through without counters and, for now, without a warning, so Next.js records 0 frontend blocks. A script with no usable map whose URL is one of your files (as with Vite) is matched to it by block names, with a `no_sourcemap` warning.
 - **HMR** works through the gateway: WebSocket upgrades pass straight through. A file you edit during a run is not counted until it matches the file RelicDig scanned again (`source_mismatch` warning).
 - **Content-Security-Policy** headers and `<meta>` tags get the prelude's hash and `connect-src 'self'` when they need them.
 - **Compression** is handled: RelicDig asks for uncompressed responses and decodes gzip, deflate and br when a server compresses anyway.

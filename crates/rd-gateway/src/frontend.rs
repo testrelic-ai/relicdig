@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 TestRelic AI and RelicDig contributors
 
-//! Proxy mode: the gateway fronts a dev or preview server (Vite, Next.js,
-//! webpack dev server). HTML gets the prelude, with room made for it in any
-//! Content-Security-Policy; JavaScript gets counters on the generated blocks
-//! that its source map ties to files under `frontend.root`, each registered as
-//! an alias of the innermost original block; WebSocket upgrades (HMR) pass
-//! straight through.
+//! Proxy mode: the gateway fronts a dev or preview server (tested with Vite;
+//! webpack dev server with real source maps). HTML gets the prelude, with room
+//! made for it in any Content-Security-Policy; JavaScript gets counters on the
+//! generated blocks that its source map ties to files under `frontend.root`,
+//! each registered as an alias of the innermost original block; WebSocket
+//! upgrades (HMR) pass straight through.
+//!
+//! Not read yet: index maps (`sections`, which Turbopack and so Next.js serve)
+//! and webpack's `eval` modules. Those scripts pass through without counters.
 
 use std::collections::HashSet;
 use std::io::Read as _;
