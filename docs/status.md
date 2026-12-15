@@ -104,7 +104,7 @@ A check by hand of release 0.3.0 (Next.js 16.5.1, webpack 5.113, React 19.3) fou
   - Docker with Next.js has not run anywhere (no Docker on the build machine, and the new test in `e2e-docker` has not run). A dev server in a container as the linked backend has no test that ran; `frontend.docker.path_map` and server maps read through a `path_map` are covered by unit tests only.
   - Not run either: a `next dev` child that Next.js replaces (exit code 77, for example after a next.config change), hot reloading with more than one worker, a Turbopack update during `relicdig run` (only `relicdig serve`), and a server-side hot reload (unit test only).
   - With more than two workers, Next.js adds `.next-w2`, … to shop-next's `tsconfig.json`, which lists `.next-w0` and `.next-w1` only.
-  - The run-level warnings (`frontend_not_instrumented` and the others) are in `results.json` and `summary.md` only; the terminal and the HTML report do not show them yet. The gateway counts Turbopack updates it could not read, but reports that count nowhere yet.
+  - The gateway counts Turbopack updates it could not read, but reports that count nowhere yet.
   - Requests from the gateway's own pages get `Origin: localhost` on Next.js's dev paths; pages of other sites keep their Origin and Next.js refuses them. The gateway does not check the `Host` header ([Security](security.md#things-to-know)).
 - Backends in Node, .NET or Python only, and the Playwright and `dotnet test` runners only. `@relicdig/playwright` is not on npm yet (install it from a clone).
 - Docker: Compose v2 only (Podman Compose untested, and Docker Desktop on macOS and Windows not checked yet); Playwright in a container (`e2e.docker`) and .NET backends in Docker are not supported yet.

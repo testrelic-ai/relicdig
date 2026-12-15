@@ -436,6 +436,38 @@ fn mark(out: &Out, status: TestStatus) -> String {
     }
 }
 
+/// Shows the run's warnings under the summary: each run-level warning in
+/// full, and the warnings about files as one line per code. `results.json`
+/// and `summary.md` have every warning in full.
+fn print_warnings(out: &Out, warnings: &[Warning]) {
+    for line in warning_lines(warnings) {
+        out.warn(&line);
+    }
+}
+
+fn warning_lines(warnings: &[Warning]) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut files: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for w in warnings {
+        match &w.file {
+            Some(f) => files.entry(w.code.as_str()).or_default().push(f.as_str()),
+            None => lines.push(format!("{} ({})", w.message, w.code)),
+        }
+    }
+    for (code, list) in files {
+        let shown = list.iter().take(3).copied().collect::<Vec<_>>().join(", ");
+        let more = match list.len().saturating_sub(3) {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        lines.push(format!(
+            "{code} for {}: {shown}{more} (see results.json)",
+            super::count(list.len(), "file")
+        ));
+    }
+    lines
+}
+
 fn percent(reached: usize, total: usize) -> f64 {
     if total == 0 {
         100.0
@@ -2023,6 +2055,7 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
         }),
     );
     out.result(&out.paint(Style::Bold, &summary));
+    print_warnings(out, &results.warnings);
     for m in &threshold_msgs {
         out.warn(&format!("threshold not met: {m}"));
     }
@@ -2042,6 +2075,32 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warnings_are_shown_whole_for_the_run_and_one_line_per_code_for_files() {
+        let w = |code: &str, file: Option<&str>, message: &str| Warning {
+            code: code.into(),
+            file: file.map(str::to_string),
+            message: message.into(),
+        };
+        let lines = warning_lines(&[
+            w("no_sourcemap", Some("src/a.tsx"), "matched by name"),
+            w("frontend_not_instrumented", None, "no script got counters"),
+            w("no_sourcemap", Some("src/b.tsx"), "matched by name"),
+            w("no_sourcemap", Some("src/c.tsx"), "matched by name"),
+            w("no_sourcemap", Some("src/d.tsx"), "matched by name"),
+            w("source_edited", Some("src/e.tsx"), "edited"),
+        ]);
+        assert_eq!(
+            lines,
+            [
+                "no script got counters (frontend_not_instrumented)",
+                "no_sourcemap for 4 files: src/a.tsx, src/b.tsx, src/c.tsx and 1 more (see results.json)",
+                "source_edited for 1 file: src/e.tsx (see results.json)",
+            ]
+        );
+        assert!(warning_lines(&[]).is_empty());
+    }
 
     fn case(title: &str) -> TestCase {
         TestCase {

@@ -50,7 +50,7 @@ On a second App Router app (two client components, a shared module, a server act
 
 - Production builds lose frontend blocks to the minifier: a function it inlines, and an `if`/`else` it turns into `?:`, have no code of their own to count. That is one or two blocks per test in shop-next.
 - `next start` needs `productionBrowserSourceMaps: true` and a new `next build`; without browser maps nothing ties the chunks to your files, and the run records a `frontend_not_instrumented` warning.
-- The run-level warnings are in `results.json` and `summary.md` only; the terminal and the HTML report do not show them yet.
+- The run-level warnings are in `results.json` and `summary.md`, printed under the terminal summary, and shown on the HTML report's overview.
 - With webpack's default `eval` there is no map: a block counts when its name and ordinal match, and a block whose name the bundler changed would not count (a callback passed to `React.useEffect(…)` through a namespace import, for example). Nothing was lost in shop-vite or the React app above.
 - When several mappings share one generated column (minified code), a lookup takes the last one, as before; for a function the minifier inlined, that can be its call site.
 - The gateway counts Turbopack updates it could not read, but neither `results.json` nor the report shows that count yet; such an update reaches the page without counters and without a warning.

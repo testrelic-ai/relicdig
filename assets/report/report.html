@@ -670,6 +670,14 @@ footer.foot nav { margin-left: auto; display: flex; gap: 16px; flex-wrap: wrap; 
     metaRow.push('<span>RelicDig <b>' + esc(D.tool.version) + '</b></span>');
     h += '<div class="metarow">' + metaRow.join('') + '</div></section>';
 
+    // Warnings
+    var warns = D.warnings || [];
+    if (warns.length) {
+      h += '<section aria-label="Warnings" class="callout warn"><span class="c-infra" style="margin-top:2px">' + svg(16, P.warn) + '</span><div style="display:flex;flex-direction:column;gap:6px;min-width:0"><strong style="font-weight:600">' + plural(warns.length, 'warning') + '</strong>' +
+        warns.slice(0, 8).map(function (w) { return '<span><code>' + esc(w.code) + '</code>' + (w.file && String(w.message).indexOf(w.file) < 0 ? ' <span class="mono" style="font-size:12px">' + esc(w.file) + '</span>' : '') + ' ' + esc(w.message) + '</span>'; }).join('') +
+        (warns.length > 8 ? '<a href="../results.json">' + (warns.length - 8) + ' more in results.json</a>' : '') + '</div></section>';
+    }
+
     // Telemetry
     var exec = 0, settle = 0;
     tests.forEach(function (t) { exec += t.duration_ms; settle += t.settled_ms; });

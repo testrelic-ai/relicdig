@@ -131,7 +131,7 @@ frontend:
 backend: { name: api, root: backend/src, runtime: node, start: npx tsx backend/src/server.ts, routes: [/api] }
 ```
 
-`--bypass-lock` lets Vite 8 start one dev server per worker. The same frontend also runs under webpack-dev-server with webpack's default `eval` devtool (`relicdig.webpack.yaml`): that devtool writes no source maps, so each module is matched to its file by block names, with a `no_sourcemap` warning per file. When a run puts counters in no script, or no test hits a frontend block, its `results.json` and `summary.md` get a warning that names the likely cause. `relicdig serve` starts the same stack with no tests: use the app in your browser through the gateway, then press Enter to write a report of everything you did. Details: [proxy mode](docs/configuration.md#proxy-mode-dev-servers).
+`--bypass-lock` lets Vite 8 start one dev server per worker. The same frontend also runs under webpack-dev-server with webpack's default `eval` devtool (`relicdig.webpack.yaml`): that devtool writes no source maps, so each module is matched to its file by block names, with a `no_sourcemap` warning per file. When a run puts counters in no script, or no test hits a frontend block, it prints a warning that names the likely cause (also kept in `results.json` and `summary.md`). `relicdig serve` starts the same stack with no tests: use the app in your browser through the gateway, then press Enter to write a report of everything you did. Details: [proxy mode](docs/configuration.md#proxy-mode-dev-servers).
 
 ### Next.js
 

@@ -59,7 +59,7 @@ When more than one applies, `run` exits with the first of 130, 5, 1 and 4.
 
 ## Warnings
 
-A run's warnings are kept in `results.json` (`warnings`, each with a `code`, the `file` it is about when there is one, and a `message`) and listed in `summary.md`. The terminal and the HTML report do not show them yet, so read them there. None of them changes the exit code.
+A run's warnings are kept in `results.json` (`warnings`, each with a `code`, the `file` it is about when there is one, and a `message`) and listed in `summary.md`. The terminal prints them under the summary line (each run-level warning in full, and one line per code for the warnings about files), and the HTML report shows them on its overview. None of them changes the exit code.
 
 | Code | What happened | What to do |
 | --- | --- | --- |
