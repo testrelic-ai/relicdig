@@ -3,8 +3,9 @@
 
 //! Source maps (v3): find the map a script points at, decode its `mappings`
 //! (an index map's `sections` come out as one flat map), look up where
-//! generated code came from, and (for `frontend.keep_devtools_maps`)
-//! re-encode the map after counters were inserted.
+//! generated code came from, tell what kind of path each source entry is,
+//! and (for `frontend.keep_devtools_maps`) re-encode the map after counters
+//! were inserted.
 //!
 //! Columns in source maps count UTF-16 code units; lines and columns are
 //! 0-based. The format is small enough that a dependency would add more than
@@ -157,14 +158,15 @@ pub fn base64_encode(data: &[u8]) -> String {
     out
 }
 
-fn percent_decode(s: &str) -> Vec<u8> {
+fn percent_decode_bytes(s: &str) -> Vec<u8> {
     let b = s.as_bytes();
+    let hex = |i: usize| b.get(i).and_then(|c| (*c as char).to_digit(16));
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
+        if b[i] == b'%' {
+            if let (Some(hi), Some(lo)) = (hex(i + 1), hex(i + 2)) {
+                out.push((hi * 16 + lo) as u8);
                 i += 3;
                 continue;
             }
@@ -175,6 +177,12 @@ fn percent_decode(s: &str) -> Vec<u8> {
     out
 }
 
+/// Decode `%XX` escapes. A `%` without two hex digits stays as it is;
+/// bytes that are not UTF-8 become U+FFFD.
+pub fn percent_decode(s: &str) -> String {
+    String::from_utf8_lossy(&percent_decode_bytes(s)).into_owned()
+}
+
 /// The bytes of a `data:` URL, base64 or percent-encoded.
 pub fn data_url(url: &str) -> Option<Vec<u8>> {
     let rest = url.strip_prefix("data:")?;
@@ -182,7 +190,7 @@ pub fn data_url(url: &str) -> Option<Vec<u8>> {
     if meta.split(';').any(|p| p.eq_ignore_ascii_case("base64")) {
         base64_decode(payload)
     } else {
-        Some(percent_decode(payload))
+        Some(percent_decode_bytes(payload))
     }
 }
 
@@ -584,6 +592,105 @@ impl SourceMap {
     }
 }
 
+/// What a source entry of a map points at. See [`classify_source`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceRef {
+    /// An absolute path on disk, `/`-separated: from a `file://` URL
+    /// (percent-decoded) or a Windows drive path such as `C:/app/page.tsx`.
+    File(String),
+    /// A path from the project folder the bundler ran in (`webpack://`,
+    /// `webpack-internal:///`, `turbopack:///[project]/`), without a leading
+    /// `./`, query or hash.
+    ProjectRelative(String),
+    /// Bundler code that is no file of the project: other
+    /// `turbopack:///[…]/` roots such as `[turbopack]` and `[next]`, and
+    /// webpack entries without a path (`webpack://_N_E/?6d5b`).
+    Foreign,
+    /// A path that starts with `/`: a POSIX path on disk or a URL path. The
+    /// caller decides which.
+    Absolute(String),
+    /// Anything else, to be joined to the map's own URL or file path.
+    Relative(String),
+}
+
+/// `C:/…`.
+fn is_drive_path(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'/'
+}
+
+/// The OS path of a `file://` URL, given what follows `file://`.
+fn file_url_path(rest: &str) -> String {
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    let (host, path) = match rest.find('/') {
+        Some(i) => rest.split_at(i),
+        None => (rest, ""),
+    };
+    let path = percent_decode(path);
+    if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+        // A file on another host is a UNC path.
+        return format!("//{host}{path}");
+    }
+    match path.strip_prefix('/') {
+        Some(p) if is_drive_path(p) => p.to_string(),
+        _ => path,
+    }
+}
+
+/// A module path from a webpack URL: query and hash cut off, `./` trimmed.
+fn webpack_path(path: &str) -> SourceRef {
+    let mut path = path.split(['?', '#']).next().unwrap_or_default();
+    while let Some(rest) = path.strip_prefix("./") {
+        path = rest;
+    }
+    if path.is_empty() {
+        SourceRef::Foreign
+    } else if is_drive_path(path) {
+        SourceRef::File(path.to_string())
+    } else if path.starts_with('/') {
+        SourceRef::Absolute(path.to_string())
+    } else {
+        SourceRef::ProjectRelative(path.to_string())
+    }
+}
+
+/// What kind of path a map's source entry is. Pass it
+/// [`SourceMap::source_path`], so `sourceRoot` is applied. Backslashes are
+/// read as `/`.
+pub fn classify_source(source: &str) -> SourceRef {
+    let s = source.replace('\\', "/");
+    if s.get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("file://"))
+    {
+        return SourceRef::File(file_url_path(&s[7..]));
+    }
+    if let Some(rest) = s.strip_prefix("webpack://") {
+        // `webpack://<namespace>/<path>`; the namespace may be empty.
+        return webpack_path(rest.split_once('/').map_or("", |(_, p)| p));
+    }
+    if let Some(rest) = s.strip_prefix("webpack-internal:///") {
+        // `webpack-internal:///(<layer>)/<path>`; Next.js adds the layer.
+        let path = match rest.strip_prefix('(') {
+            Some(r) => r.split_once(")/").map_or("", |(_, p)| p),
+            None => rest,
+        };
+        return webpack_path(path);
+    }
+    if let Some(rest) = s.strip_prefix("turbopack://") {
+        return match rest.strip_prefix("/[project]/") {
+            Some(path) if !path.is_empty() => SourceRef::ProjectRelative(path.to_string()),
+            _ => SourceRef::Foreign,
+        };
+    }
+    if is_drive_path(&s) {
+        SourceRef::File(s)
+    } else if s.starts_with('/') {
+        SourceRef::Absolute(s)
+    } else {
+        SourceRef::Relative(s)
+    }
+}
+
 /// Byte offset where each line starts.
 pub fn line_starts(text: &str) -> Vec<usize> {
     let mut v = vec![0];
@@ -670,6 +777,113 @@ mod tests {
             b"{}"
         );
         assert_eq!(data_url("data:application/json,%7B%7D").unwrap(), b"{}");
+    }
+
+    #[test]
+    fn percent_decoding_keeps_what_is_not_an_escape() {
+        assert_eq!(percent_decode("a%20b%5Bc%5d"), "a b[c]");
+        // A `%` before a multi-byte character, a sign, or the end.
+        assert_eq!(percent_decode("%aé%+1%4"), "%aé%+1%4");
+        assert_eq!(percent_decode("%C3%A9%FF"), "é\u{fffd}");
+    }
+
+    #[test]
+    fn classify_sources() {
+        use SourceRef::{Absolute, File, Foreign, ProjectRelative, Relative};
+        let s = |s: &str| s.to_string();
+        let cases = [
+            // Turbopack `next dev`: file URLs, percent-encoded.
+            (
+                "file:///C:/work/shop/app/page.tsx",
+                File(s("C:/work/shop/app/page.tsx")),
+            ),
+            (
+                "file:///home/me/shop/app/a%20b.tsx",
+                File(s("/home/me/shop/app/a b.tsx")),
+            ),
+            (
+                "file:///C:/shop/app/Cart.tsx/__nextjs-internal-proxy.mjs%20%7B%20server%20%3D%3E%20%22%5Bproject%5D/app/Cart.tsx%22%20%7D",
+                File(s(
+                    r#"C:/shop/app/Cart.tsx/__nextjs-internal-proxy.mjs { server => "[project]/app/Cart.tsx" }"#,
+                )),
+            ),
+            ("FILE:///C:/x/a.ts?v=1#top", File(s("C:/x/a.ts"))),
+            ("file://localhost/C:/x/a.ts", File(s("C:/x/a.ts"))),
+            ("file://server/share/a.ts", File(s("//server/share/a.ts"))),
+            // webpack, and Next.js `--webpack`.
+            (
+                "webpack://react-webpack-probe/./src/App.tsx?",
+                ProjectRelative(s("src/App.tsx")),
+            ),
+            (
+                "webpack://_N_E/./app/Cart.tsx",
+                ProjectRelative(s("app/Cart.tsx")),
+            ),
+            (
+                "webpack:///./src/a.js?1234#x",
+                ProjectRelative(s("src/a.js")),
+            ),
+            (
+                "webpack://ns/../shared/a.ts",
+                ProjectRelative(s("../shared/a.ts")),
+            ),
+            ("webpack://_N_E/?6d5b", Foreign),
+            ("webpack://ns", Foreign),
+            ("webpack://ns/C:/x/a.ts", File(s("C:/x/a.ts"))),
+            (
+                "webpack-internal:///(app-pages-browser)/./app/Cart.tsx",
+                ProjectRelative(s("app/Cart.tsx")),
+            ),
+            (
+                "webpack-internal:///./src/index.js",
+                ProjectRelative(s("src/index.js")),
+            ),
+            // Turbopack `next build`.
+            (
+                "turbopack:///[project]/app/page.tsx",
+                ProjectRelative(s("app/page.tsx")),
+            ),
+            (
+                "turbopack:///[turbopack]/browser/runtime/base/runtime-base.ts",
+                Foreign,
+            ),
+            ("turbopack:///[next]/entry/app-entry.tsx", Foreign),
+            ("turbopack:///[project]/", Foreign),
+            ("turbopack:///app/a.js", Foreign),
+            // Paths.
+            (
+                r"C:\work\shop\app\Cart.tsx",
+                File(s("C:/work/shop/app/Cart.tsx")),
+            ),
+            (
+                "/home/me/shop/app/Cart.tsx",
+                Absolute(s("/home/me/shop/app/Cart.tsx")),
+            ),
+            ("/@fs/C:/x/a.ts", Absolute(s("/@fs/C:/x/a.ts"))),
+            (
+                "../../../../app/page.tsx",
+                Relative(s("../../../../app/page.tsx")),
+            ),
+            ("src/a.ts", Relative(s("src/a.ts"))),
+            ("C:a.ts", Relative(s("C:a.ts"))),
+            (
+                "https://cdn.example.com/a.js",
+                Relative(s("https://cdn.example.com/a.js")),
+            ),
+        ];
+        for (source, want) in cases {
+            assert_eq!(classify_source(source), want, "{source}");
+        }
+
+        // With sourceRoot applied first.
+        let m = SourceMap::parse(
+            br#"{"version":3,"sourceRoot":"webpack://shop/","sources":["./src/a.ts"],"mappings":""}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            classify_source(&m.source_path(0).unwrap()),
+            ProjectRelative(s("src/a.ts"))
+        );
     }
 
     #[test]
@@ -913,6 +1127,10 @@ mod tests {
             ]
         );
         assert_eq!(m.ignored, [false, false]);
+        assert_eq!(
+            classify_source(&m.sources[0]),
+            SourceRef::ProjectRelative("app/Cart.tsx".into())
+        );
         assert!(m.sources_content.iter().all(Option::is_some));
         assert_eq!(
             origin(&m, js, "function e(){"),
@@ -947,6 +1165,10 @@ mod tests {
         assert!(m.sources[0].starts_with("../../../../app/Cart.tsx/__nextjs-internal-proxy.mjs"));
         assert_eq!(m.sources[1], "../../../../app/page.tsx");
         assert_eq!(m.ignored, [true, false]);
+        assert_eq!(
+            classify_source(&m.sources[1]),
+            SourceRef::Relative("../../../../app/page.tsx".into())
+        );
         assert_eq!(
             origin(&m, js, "function(){let a=new Date"),
             ("page.tsx", "export default function Page() {")
