@@ -795,7 +795,7 @@ async fn flaky_upstream() -> (std::net::SocketAddr, Arc<std::sync::atomic::Atomi
 
 async fn gateway_in_front_of(addr: std::net::SocketAddr) -> (Gateway, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let mut cfg = GatewayConfig::new("n".into());
+    let mut cfg = GatewayConfig::new(new_trace_id());
     cfg.proxy = Some(ProxyConfig {
         upstream: format!("http://{addr}"),
         source: "web".into(),
@@ -928,7 +928,7 @@ async fn linked_backend_requests_are_in_flight_and_recorded() {
         axum::serve(listener, upstream).await.unwrap();
     });
     let dir = tempfile::tempdir().unwrap();
-    let mut cfg = GatewayConfig::new("n".into());
+    let mut cfg = GatewayConfig::new(new_trace_id());
     cfg.proxy = Some(ProxyConfig {
         upstream: format!("http://{addr}"),
         source_dir: dir.path().to_path_buf(),
@@ -989,7 +989,7 @@ async fn next_internal_requests_are_in_flight_but_not_recorded() {
         axum::serve(listener, upstream).await.unwrap();
     });
     let dir = tempfile::tempdir().unwrap();
-    let mut cfg = GatewayConfig::new("n".into());
+    let mut cfg = GatewayConfig::new(new_trace_id());
     cfg.proxy = Some(ProxyConfig {
         upstream: format!("http://{addr}"),
         source_dir: dir.path().to_path_buf(),
@@ -1545,7 +1545,7 @@ async fn only_the_newest_copy_of_a_script_is_kept() {
         scanned,
         APP_TS.to_string(),
     )]));
-    let mut cfg = GatewayConfig::new("n".into());
+    let mut cfg = GatewayConfig::new(new_trace_id());
     cfg.proxy = Some(ProxyConfig {
         upstream: format!("http://{addr}"),
         source: "web".into(),
