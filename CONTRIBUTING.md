@@ -35,7 +35,7 @@ Record any decision the build spec leaves open in `docs/decisions/NNNN-title.md`
 
 The end-to-end tests run the example apps under `examples/`, most of them against a hand-checked golden file in `tests/golden/`. They skip themselves unless their variable is set, and they need the examples' own tools, installed as CI installs them (`.github/workflows/ci.yml`). Run them one at a time (`--test-threads=1`), as CI does. Golden files change only on purpose: regenerate them with `RELICDIG_BLESS=1` and review every changed line by hand.
 
-shop-node (spawn mode, fixture mode, four workers, `--repeat`) and shop-vite (a Vite dev server in proxy mode, a TypeScript backend under tsx, hot reload through the gateway) need Node.js (CI uses 22) and Playwright's Chromium:
+shop-node (spawn mode, fixture mode, four workers, `--repeat`) and shop-vite (a Vite dev server in proxy mode, a TypeScript backend under tsx, hot reload through the gateway, and the same frontend under webpack-dev-server with the default `eval` devtool) need Node.js (CI uses 22; the webpack variant needs 22.18 or later) and Playwright's Chromium:
 
 ```sh
 (cd examples/shop-node/tests && npm ci && npx playwright install chromium)
@@ -43,6 +43,15 @@ shop-node (spawn mode, fixture mode, four workers, `--repeat`) and shop-vite (a 
 (cd examples/shop-vite && npm ci && cd tests && npm ci)
 RELICDIG_E2E=1 cargo test -p relicdig --test examples -- --test-threads=1
 ```
+
+shop-next (Next.js 16 under `next dev` with Turbopack and with webpack, two workers, `next start`, a build without browser maps, and hot reload through the gateway) needs Node.js 20.9 or later (CI uses 22) and Playwright's Chromium. The tests run `next build` themselves before the `next start` runs; each RelicDig run of the example takes about a minute.
+
+```sh
+(cd examples/shop-next && npm ci && cd tests && npm ci && npx playwright install chromium)
+RELICDIG_E2E_NEXT=1 cargo test -p relicdig --test examples shop_next -- --test-threads=1
+```
+
+The runs must leave the example as it was checked out; CI fails the job when `git status` shows a change. `next.config.ts` turns off the `AGENTS.md` that `next dev` would write, and `tsconfig.json` already lists the build folders of one and two workers (`.next-w0`, `.next-w1`): with three workers or more, Next.js would add lines to it.
 
 shop-python (FastAPI under uvicorn) needs Python with the example's requirements, which include coverage.py (CI uses Python 3.12):
 
@@ -61,7 +70,7 @@ RELICDIG_E2E_DOTNET=1 cargo test -p rd-collect --test dotnet_build
 RELICDIG_E2E_DOTNET=1 cargo test -p relicdig --test examples shop_dotnet -- --test-threads=1
 ```
 
-The Docker Compose stacks (shop-node and shop-python with their backends in containers) need Docker with Compose v2, the shop-node and shop-python suites installed as above, and coverage.py 7.4 or later on the host for the attach tests. CI runs them on Linux only:
+The Docker Compose stacks (shop-node and shop-python with their backends in containers, and shop-next's `next dev` in a container) need Docker with Compose v2, the shop-node, shop-python and shop-next suites installed as above (shop-next's container runs the `node_modules` installed on the host, so the host must be Linux x64 with glibc), and coverage.py 7.4 or later on the host for the attach tests. CI runs them on Linux only:
 
 ```sh
 RELICDIG_E2E_DOCKER=1 cargo test -p rd-collect --test docker_attach -- --test-threads=1
