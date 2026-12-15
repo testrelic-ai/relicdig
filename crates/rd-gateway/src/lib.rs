@@ -12,6 +12,7 @@
 
 pub mod csp;
 mod frontend;
+mod hmr;
 pub mod instrument;
 mod proxy;
 mod serve;
@@ -94,9 +95,21 @@ pub struct Original {
     pub text: String,
     /// Byte offset where each line starts.
     pub starts: Vec<usize>,
+    /// Where the file is on disk.
+    pub abs: PathBuf,
 }
 
 impl Original {
+    /// The scanned file at `abs`, with the text it was scanned from.
+    pub fn new(abs: PathBuf, file: ScannedFile, text: String) -> Original {
+        Original {
+            starts: rd_srcmap::line_starts(&text),
+            file,
+            text,
+            abs,
+        }
+    }
+
     /// The innermost block containing byte `pos`.
     pub fn innermost(&self, pos: usize) -> Option<&str> {
         self.file
@@ -121,11 +134,7 @@ impl Originals {
         let mut o = Originals::default();
         for (path, file, text) in files {
             o.by_key.insert(frontend::path_key(&path), o.files.len());
-            o.files.push(Original {
-                starts: rd_srcmap::line_starts(&text),
-                file,
-                text,
-            });
+            o.files.push(Original::new(path, file, text));
         }
         o
     }
@@ -286,6 +295,13 @@ pub struct FrontendStats {
     pub retries: u64,
     /// The first few failed requests: `GET /path: error`.
     pub error_samples: Vec<String>,
+    /// Turbopack update messages on the Next.js HMR socket.
+    pub hmr_updates: u64,
+    /// Modules in those messages that got counters.
+    pub hmr_modules: u64,
+    /// Update messages passed on unchanged because they could not be read or
+    /// written again.
+    pub hmr_errors: u64,
 }
 
 impl FrontendStats {
@@ -308,6 +324,9 @@ impl FrontendStats {
         self.hits += o.hits;
         self.dev_server_errors += o.dev_server_errors;
         self.retries += o.retries;
+        self.hmr_updates += o.hmr_updates;
+        self.hmr_modules += o.hmr_modules;
+        self.hmr_errors += o.hmr_errors;
         for s in &o.error_samples {
             if self.error_samples.len() < Self::SAMPLES {
                 self.error_samples.push(s.clone());
@@ -369,6 +388,9 @@ struct Registry {
     /// edit still calls the counters of the code it has.
     files: Vec<Vec<Option<String>>>,
     scripts: ScriptCache,
+    /// Scanned files edited on disk since the scan, scanned again: the newest
+    /// version per file (`frontend::path_key`).
+    edited: HashMap<String, Arc<Original>>,
     /// (code, file) -> message, once per file.
     warnings: BTreeMap<(String, String), String>,
 }

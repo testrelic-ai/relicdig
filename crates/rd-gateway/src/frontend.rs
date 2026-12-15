@@ -6,13 +6,17 @@
 //! Content-Security-Policy; JavaScript gets counters on the generated blocks
 //! that its source map ties to files under `frontend.root`, each registered
 //! as an alias of the innermost original block; WebSocket upgrades (HMR) pass
-//! straight through.
+//! through.
 //!
 //! Source maps may be plain or index maps (Turbopack). Modules inside
 //! webpack's `eval("…")` strings are decoded, instrumented through their
 //! inline map (or, with plain `eval`, by name against the file their
-//! `sourceURL` names) and put back. Scripts with nothing of ours pass
-//! through and are counted by reason for the run-level warnings.
+//! `sourceURL` names) and put back. Next.js's HMR socket is read too (see
+//! `hmr`). Scripts with nothing of ours pass through and are counted by
+//! reason for the run-level warnings.
+//!
+//! A file edited after the scan (hot reloading) counts by block name: the
+//! map's `sourcesContent` must then equal the file on disk.
 
 use std::collections::HashSet;
 use std::io::Read as _;
@@ -35,7 +39,7 @@ use serde_json::Value;
 
 use crate::instrument::{inject_prelude, insert_prelude, instrument_js_opts};
 use crate::proxy::{InflightGuard, add_trace_headers, error_chain, send, trace_context};
-use crate::{FrontendStats, Inner, Original, Pending, ProxyConfig, csp, route_matches};
+use crate::{FrontendStats, Inner, Original, Pending, ProxyConfig, csp, hmr, route_matches};
 
 /// Largest body the gateway buffers or decodes (64 MiB).
 const MAX_BODY: usize = 64 << 20;
@@ -201,7 +205,7 @@ pub(crate) async fn proxy(inner: &Arc<Inner>, cfg: &ProxyConfig, req: Request<Bo
         return StatusCode::BAD_GATEWAY.into_response();
     };
     if is_upgrade(req.headers()) {
-        return tunnel(&up, req).await;
+        return tunnel(inner, &up, req).await;
     }
     let started = Instant::now();
     let (parts, body) = req.into_parts();
@@ -718,8 +722,60 @@ fn norm(s: &str) -> String {
     s.trim_start_matches('\u{feff}').replace("\r\n", "\n")
 }
 
+/// A map source that is a scanned file, and the copy the served code was
+/// built from when the file was edited after the scan.
+struct Src<'a> {
+    scanned: &'a Original,
+    edited: Option<Arc<Original>>,
+}
+
+impl Src<'_> {
+    fn orig(&self) -> &Original {
+        self.edited.as_deref().unwrap_or(self.scanned)
+    }
+
+    /// Whether a block ID of [`Src::orig`] is one the run knows: an edit can
+    /// add, rename or remove blocks.
+    fn counts(&self, id: &str) -> bool {
+        self.edited.is_none() || self.scanned.file.blocks.iter().any(|b| b.id == id)
+    }
+}
+
+/// The file on disk scanned again, when it now holds `content`: it was
+/// edited after the scan (hot reloading while `relicdig serve` runs). Its
+/// blocks keep their IDs where their names do. Only the newest copy per file
+/// is kept. None when the disk copy differs too.
+fn edited(inner: &Inner, o: &Original, content: &str) -> Option<Arc<Original>> {
+    let want = norm(content);
+    let key = path_key(&o.abs);
+    if let Some(e) = inner.registry.read().ok()?.edited.get(&key) {
+        if norm(&e.text) == want {
+            return Some(e.clone());
+        }
+    }
+    let disk = std::fs::read_to_string(&o.abs).ok()?;
+    if norm(&disk) != want {
+        return None;
+    }
+    let mut file = rd_scan::scan_source(&o.file.source, &o.file.path, o.file.lang, &disk).ok()?;
+    if let Some(scope) = &o.file.scope {
+        file.rescope(scope);
+    }
+    let e = Arc::new(Original::new(o.abs.clone(), file, disk));
+    inner.registry.write().ok()?.edited.insert(key, e.clone());
+    inner.warn(
+        "source_edited",
+        &o.file.path,
+        &format!(
+            "{}: changed on disk after the scan; blocks in its new code were matched by name to the scanned copy, whose lines the report shows",
+            o.file.path
+        ),
+    );
+    Some(e)
+}
+
 #[allow(clippy::too_many_arguments)]
-fn with_map(
+pub(crate) fn with_map(
     inner: &Inner,
     cfg: &ProxyConfig,
     path: &str,
@@ -729,26 +785,33 @@ fn with_map(
     idx: u32,
     prelude: Option<&str>,
 ) -> Done {
-    let ours: Vec<Option<&Original>> = (0..map.sources.len())
+    let ours: Vec<Option<Src<'_>>> = (0..map.sources.len())
         .map(|i| {
             if map.is_ignored(i) {
                 return None;
             }
             let o = resolve_source(cfg, base, &map.source_path(i)?)?;
+            let mut src = Src {
+                scanned: o,
+                edited: None,
+            };
             if let Some(Some(content)) = map.sources_content.get(i) {
                 if norm(content) != norm(&o.text) {
-                    inner.warn(
-                        "source_mismatch",
-                        &o.file.path,
-                        &format!(
-                            "{}: the dev server's copy differs from the file on disk; its blocks were not counted from {path}",
-                            o.file.path
-                        ),
-                    );
-                    return None;
+                    src.edited = edited(inner, o, content);
+                    if src.edited.is_none() {
+                        inner.warn(
+                            "source_mismatch",
+                            &o.file.path,
+                            &format!(
+                                "{}: the dev server's copy differs from the file on disk; its blocks were not counted from {path}",
+                                o.file.path
+                            ),
+                        );
+                        return None;
+                    }
                 }
             }
-            Some(o)
+            Some(src)
         })
         .collect();
     if ours.iter().all(Option::is_none) {
@@ -762,19 +825,17 @@ fn with_map(
         }
     };
     let starts = srcmap::line_starts(text);
-    // Where a generated position came from, as (original file, byte).
-    let original_at = |pos: usize, shifted: bool| -> Option<(&Original, usize)> {
+    // Where a generated position came from, as (map source, byte).
+    let original_at = |pos: usize, shifted: bool| -> Option<(&Src<'_>, usize)> {
         let (line, col) = srcmap::position(text, &starts, pos);
         let (src, oline, ocol) = if shifted {
             map.lookup_shifted(line, col)?
         } else {
             map.lookup(line, col)?
         };
-        let orig = (*ours.get(src as usize)?)?;
-        Some((
-            orig,
-            srcmap::byte_at(&orig.text, &orig.starts, oline, ocol)?,
-        ))
+        let src = ours.get(src as usize)?.as_ref()?;
+        let orig = src.orig();
+        Some((src, srcmap::byte_at(&orig.text, &orig.starts, oline, ocol)?))
     };
     let ids: Vec<Option<String>> = generated
         .blocks
@@ -782,15 +843,16 @@ fn with_map(
         .map(|b| {
             // 1. The block's own start lands on the start of an original block
             //    of the same kind: that block.
-            if let Some((orig, byte)) = original_at(b.start_byte, true) {
-                if let Some(o) = orig
+            if let Some((src, byte)) = original_at(b.start_byte, true) {
+                if let Some(o) = src
+                    .orig()
                     .file
                     .blocks
                     .iter()
                     .rev()
                     .find(|o| o.start_byte == byte && o.kind == b.kind)
                 {
-                    return Some(o.id.clone());
+                    return src.counts(&o.id).then(|| o.id.clone());
                 }
             }
             // 2. Else the innermost original block around its first statement
@@ -798,7 +860,12 @@ fn with_map(
             //    Refresh's `_s()`), then around its start.
             original_at(b.probe, false)
                 .or_else(|| original_at(b.start_byte, false))
-                .and_then(|(orig, byte)| orig.innermost(byte).map(str::to_string))
+                .and_then(|(src, byte)| {
+                    src.orig()
+                        .innermost(byte)
+                        .filter(|id| src.counts(id))
+                        .map(str::to_string)
+                })
         })
         .collect();
     if ids.iter().all(Option::is_none) {
@@ -1212,8 +1279,9 @@ fn original_for_url<'a>(cfg: &'a ProxyConfig, path: &str) -> Option<&'a Original
         .or_else(|| o.by_suffix(&rel))
 }
 
-/// Pass a WebSocket (or other) upgrade straight through to the upstream.
-async fn tunnel(up: &Upstream, mut req: Request<Body>) -> Response {
+/// Pass a WebSocket (or other) upgrade through to the upstream: as it is,
+/// except Next.js's HMR socket, whose module updates get counters.
+async fn tunnel(inner: &Arc<Inner>, up: &Upstream, mut req: Request<Body>) -> Response {
     let client_upgrade = hyper::upgrade::on(&mut req);
     let (parts, _) = req.into_parts();
     let pq = parts
@@ -1221,6 +1289,7 @@ async fn tunnel(up: &Upstream, mut req: Request<Body>) -> Response {
         .path_and_query()
         .map(|p| p.as_str().to_string())
         .unwrap_or_else(|| "/".into());
+    let hmr = hmr::chunk_base(parts.uri.path());
     let stream = match tokio::net::TcpStream::connect(&up.authority).await {
         Ok(s) => s,
         Err(e) => {
@@ -1246,6 +1315,10 @@ async fn tunnel(up: &Upstream, mut req: Request<Body>) -> Response {
     let mut headers = parts.headers;
     set_host(&mut headers, up);
     rewrite_dev_origin(&mut headers, parts.uri.path(), up);
+    if hmr.is_some() {
+        // No permessage-deflate, so the frames can be read and rewritten.
+        headers.remove(header::SEC_WEBSOCKET_EXTENSIONS);
+    }
     let mut builder = hyper::Request::builder().method(parts.method).uri(&pq);
     if let Some(h) = builder.headers_mut() {
         *h = headers;
@@ -1271,11 +1344,17 @@ async fn tunnel(up: &Upstream, mut req: Request<Body>) -> Response {
     }
     let resp_headers = resp.headers().clone();
     let upstream_upgrade = hyper::upgrade::on(resp);
+    let inner = inner.clone();
     tokio::spawn(async move {
         if let (Ok(c), Ok(u)) = (client_upgrade.await, upstream_upgrade.await) {
             let mut c = TokioIo::new(c);
             let mut u = TokioIo::new(u);
-            let _ = tokio::io::copy_bidirectional(&mut c, &mut u).await;
+            match hmr {
+                Some(base) => hmr::relay(inner, base, c, u).await,
+                None => {
+                    let _ = tokio::io::copy_bidirectional(&mut c, &mut u).await;
+                }
+            }
         }
     });
     let mut out = Response::new(Body::empty());
