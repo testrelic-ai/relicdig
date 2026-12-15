@@ -120,6 +120,12 @@ async fn wait_upstream(
             };
             let tail = if proc.is_some() {
                 format!("; last log lines:\n{}", rd_collect::log_tail(log, 50))
+            } else if !log.as_os_str().is_empty() {
+                // `frontend.proxy.backend`: the backend's log.
+                format!(
+                    "; last lines of the backend's log:\n{}",
+                    rd_collect::log_tail(log, 50)
+                )
             } else {
                 " (no `frontend.proxy.start`, so it must already be running)".into()
             };
@@ -389,9 +395,14 @@ impl Stack {
         let mut gcfg = GatewayConfig::new(nonce.to_string());
         gcfg.host = project.gateway_host;
         if let Some((p, ready, timeout)) = proxy {
+            let linked_log = linked
+                .as_ref()
+                .and_then(|n| backends.iter().find(|b| b.name == *n))
+                .map(|b| b.ctx.log_path.clone())
+                .unwrap_or_default();
             match dev_server.as_mut() {
                 Some(dev) => dev.wait_ready().await?,
-                None => wait_upstream(&p.upstream, &ready, timeout, None, Path::new("")).await?,
+                None => wait_upstream(&p.upstream, &ready, timeout, None, &linked_log).await?,
             }
             gcfg.proxy = Some(p);
         } else if let Some(f) = &cfg.frontend {
