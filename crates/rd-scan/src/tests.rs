@@ -467,3 +467,79 @@ namespace Other
         ]
     );
 }
+
+#[test]
+fn directives_are_read_from_the_prologue() {
+    let read = |text: &str, lang: Lang| {
+        scan_source("web", "app/x.tsx", lang, text)
+            .unwrap()
+            .directives
+    };
+    let client = read(
+        "// a comment\n'use client';\n\nimport { useState } from 'react';\nexport function A() {}\n",
+        Lang::Tsx,
+    );
+    assert!(client.use_client && !client.use_server && !client.server_only);
+    let server = read(
+        "\"use server\"\nexport async function act() {}\n",
+        Lang::TypeScript,
+    );
+    assert!(server.use_server && !server.use_client);
+    let only = read(
+        "import 'server-only';\nimport { db } from './db';\nexport function q() {}\n",
+        Lang::TypeScript,
+    );
+    assert!(only.server_only && !only.use_client);
+    // Not a directive: after other code, or inside a function.
+    let late = read(
+        "import x from 'y';\n'use client';\nfunction f() { 'use server'; }\n",
+        Lang::JavaScript,
+    );
+    assert!(late.is_empty(), "{late:?}");
+    // A named import from `server-only` is not the marker import.
+    let named = read("import { x } from 'server-only';\n", Lang::TypeScript);
+    assert!(!named.server_only);
+    // Python and C# have none.
+    assert!(read("def f():\n    pass\n", Lang::Python).is_empty());
+}
+
+#[test]
+fn rescoped_files_get_other_ids_and_keep_everything_else() {
+    let plain = scan_source(
+        "web",
+        "app/shared.ts",
+        Lang::TypeScript,
+        "export function f(a: number) {\n  if (a) {\n    return 1;\n  }\n  return 0;\n}\n",
+    )
+    .unwrap();
+    let mut scoped = plain.clone();
+    scoped.rescope("backend:next");
+    assert_eq!(scoped.scope.as_deref(), Some("backend:next"));
+    assert_eq!(
+        scoped.id,
+        rd_model::file_id_scoped("web", "app/shared.ts", Some("backend:next"))
+    );
+    assert_ne!(scoped.id, plain.id);
+    assert_eq!(scoped.blocks.len(), plain.blocks.len());
+    for (a, b) in plain.blocks.iter().zip(&scoped.blocks) {
+        assert_ne!(a.id, b.id);
+        assert_eq!(
+            (a.kind, &a.qualified_name, a.probe),
+            (b.kind, &b.qualified_name, b.probe)
+        );
+        assert_eq!(
+            b.id,
+            rd_model::block_id_scoped(
+                "web",
+                "app/shared.ts",
+                b.kind,
+                &b.qualified_name,
+                b.ordinal,
+                Some("backend:next")
+            )
+        );
+    }
+    let rec = scoped.to_record(rd_model::Tier::Backend, Some("next".into()));
+    assert_eq!(rec.scope.as_deref(), Some("backend:next"));
+    assert_eq!(plain.to_record(rd_model::Tier::Frontend, None).scope, None);
+}

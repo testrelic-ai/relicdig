@@ -11,6 +11,7 @@
 //! code runs once at start-up and is neutral (see docs/decisions/0003).
 
 mod cs;
+pub mod directives;
 pub mod discover;
 mod js;
 mod lines;
@@ -24,12 +25,13 @@ use std::path::Path;
 use rd_model::{BlockKind, FileRecord, Tier};
 use serde::{Deserialize, Serialize};
 
+pub use directives::Directives;
 pub use discover::{DiscoveredTest, discover_csharp_tests, discover_tests};
 pub use lines::LineInfo;
 pub use walk::{ScanOptions, ScanOutput, scan_dir};
 
 /// Bumped whenever block extraction changes, to invalidate scan caches.
-pub const SCANNER_VERSION: u32 = 2;
+pub const SCANNER_VERSION: u32 = 3;
 
 #[derive(thiserror::Error, Debug)]
 pub enum ScanError {
@@ -174,6 +176,13 @@ pub struct ScannedFile {
     pub blocks: Vec<ScanBlock>,
     /// One entry per line; index 0 is line 1.
     pub lines: Vec<LineInfo>,
+    /// `'use client'`, `'use server'` and `import 'server-only'` (JavaScript
+    /// and TypeScript files).
+    #[serde(default, skip_serializing_if = "Directives::is_empty")]
+    pub directives: Directives,
+    /// Set by [`ScannedFile::rescope`] when another role reports this file too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 
 impl ScannedFile {
@@ -187,6 +196,24 @@ impl ScannedFile {
             .collect()
     }
 
+    /// Give this file and its blocks the IDs of `scope` (e.g. `backend:next`):
+    /// for a second copy of a file another role already reports, so the two
+    /// copies count apart. See [`rd_model::file_id_scoped`].
+    pub fn rescope(&mut self, scope: &str) {
+        self.id = rd_model::file_id_scoped(&self.source, &self.path, Some(scope));
+        for b in &mut self.blocks {
+            b.id = rd_model::block_id_scoped(
+                &self.source,
+                &self.path,
+                b.kind,
+                &b.qualified_name,
+                b.ordinal,
+                Some(scope),
+            );
+        }
+        self.scope = Some(scope.to_string());
+    }
+
     /// The `results.json` record for this file.
     pub fn to_record(&self, tier: Tier, backend: Option<String>) -> FileRecord {
         FileRecord {
@@ -197,6 +224,7 @@ impl ScannedFile {
             sha256: self.sha256.clone(),
             language: Some(self.lang.as_str().to_string()),
             backend,
+            scope: self.scope.clone(),
             blocks: self
                 .blocks
                 .iter()
@@ -306,9 +334,11 @@ pub fn scan_source(
     let src = text.as_bytes();
     let mut col = Collector::new(src);
     let mut comments = Vec::new();
+    let mut found = Directives::default();
     match lang {
         Lang::JavaScript | Lang::TypeScript | Lang::Tsx => {
             js::collect(tree.root_node(), &mut col, &mut comments);
+            found = directives::read(tree.root_node(), src);
         }
         Lang::Python => py::collect(tree.root_node(), &mut col, &mut comments),
         Lang::CSharp => cs::collect(tree.root_node(), &mut col, &mut comments),
@@ -369,6 +399,8 @@ pub fn scan_source(
         sha256: rd_model::sha256_hex(src),
         blocks,
         lines,
+        directives: found,
+        scope: None,
     })
 }
 
