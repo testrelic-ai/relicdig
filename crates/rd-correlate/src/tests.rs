@@ -465,7 +465,8 @@ fn a_bundle_built_from_another_version_of_the_file_is_refused() {
         RemapError::OtherSource
     );
     // CRLF and a byte order mark are the same text.
-    let crlf = format!("\u{feff}{}", r.disk.replace('\n', "\r\n"));
+    let lf = r.disk.replace("\r\n", "\n");
+    let crlf = format!("\u{feff}{}", lf.replace('\n', "\r\n"));
     let remap = MapRemap::new(&r.chunk, &r.map, &[0], &crlf).unwrap();
     let file = scan_source("web", "app/api/coupon/route.ts", Lang::TypeScript, &crlf).unwrap();
     let paint = Painting::new(&r.chunk, &r.coverage["coupon › valid coupon"]);
