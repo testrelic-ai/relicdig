@@ -98,6 +98,8 @@ fn ctx(dir: &Path, env: Vec<(String, String)>) -> StackCtx {
         log_path: dir.join("backend.log"),
         agents_dir: agents(),
         ready_timeout: Duration::from_secs(60),
+        process: None,
+        files: Default::default(),
     }
 }
 

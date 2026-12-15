@@ -27,6 +27,7 @@ pub fn results() -> Results {
         sha256: "x".into(),
         language: Some("javascript".into()),
         backend: None,
+        scope: None,
         blocks: vec![
             block("b_render", BlockKind::Function, "render()", 1, 3),
             block(
@@ -48,6 +49,7 @@ pub fn results() -> Results {
         sha256: "y".into(),
         language: Some("javascript".into()),
         backend: Some("api".into()),
+        scope: None,
         blocks: vec![
             block("b_checkout", BlockKind::Function, "checkout()", 1, 4),
             block("b_refund", BlockKind::Function, "refund()", 6, 8),
@@ -146,4 +148,75 @@ pub fn results() -> Results {
         tests: vec![t1, t2],
         warnings: vec![],
     }
+}
+
+/// One file in two tiers: `app/shared.ts` in the frontend (plain IDs) and in
+/// backend `next` (scoped IDs), plus a server-only `app/route.ts`. The first
+/// test runs `fmt()` in the browser only; the second runs it on the server
+/// and in the browser, and the `if` on the server only.
+pub fn overlap() -> Results {
+    let shared =
+        |id: &str, tier: Tier, backend: Option<&str>, scope: Option<&str>, p: &str| FileRecord {
+            id: id.into(),
+            tier,
+            source: "local".into(),
+            path: "app/shared.ts".into(),
+            sha256: "s".into(),
+            language: Some("typescript".into()),
+            backend: backend.map(String::from),
+            scope: scope.map(String::from),
+            blocks: vec![
+                block(&format!("{p}_fmt"), BlockKind::Function, "fmt()", 1, 6),
+                block(&format!("{p}_if"), BlockKind::Branch, "if (big)", 3, 5),
+            ],
+            code_lines: vec![1, 2, 3, 4, 6],
+        };
+    let fe = shared("f_shared", Tier::Frontend, None, None, "b");
+    let be = shared(
+        "f_shared_next",
+        Tier::Backend,
+        Some("next"),
+        Some("backend:next"),
+        "s",
+    );
+    let route = FileRecord {
+        id: "f_route".into(),
+        tier: Tier::Backend,
+        source: "local".into(),
+        path: "app/route.ts".into(),
+        sha256: "r".into(),
+        language: Some("typescript".into()),
+        backend: Some("next".into()),
+        scope: None,
+        blocks: vec![block("b_post", BlockKind::Function, "POST()", 1, 3)],
+        code_lines: vec![1, 2],
+    };
+    let cov = |blocks: &[&str], hit: &[u32], miss: &[u32]| FileCoverage {
+        blocks: blocks.iter().map(|s| s.to_string()).collect(),
+        lines_hit: hit.to_vec(),
+        lines_miss: miss.to_vec(),
+    };
+    let mut r = results();
+    let t1 = TestResult {
+        id: "t_browser".into(),
+        title: "formats in the browser".into(),
+        coverage: BTreeMap::from([("f_shared".to_string(), cov(&["b_fmt"], &[1, 2, 3, 6], &[4]))]),
+        ..r.tests[0].clone()
+    };
+    let t2 = TestResult {
+        id: "t_server".into(),
+        title: "formats on the server".into(),
+        coverage: BTreeMap::from([
+            ("f_shared".to_string(), cov(&["b_fmt"], &[1, 2, 3, 6], &[4])),
+            (
+                "f_shared_next".to_string(),
+                cov(&["s_fmt", "s_if"], &[1, 2, 3, 4, 6], &[]),
+            ),
+            ("f_route".to_string(), cov(&["b_post"], &[1, 2], &[])),
+        ]),
+        ..r.tests[0].clone()
+    };
+    r.files = vec![fe, be, route];
+    r.tests = vec![t1, t2];
+    r
 }

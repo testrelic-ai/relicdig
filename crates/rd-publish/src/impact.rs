@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use rd_model::{FileRecord, Results, file_id};
+use rd_model::{FileRecord, Results, block_id_scoped};
 use rd_scan::ScannedFile;
 use serde::Serialize;
 
@@ -147,8 +147,6 @@ fn unions(results: &Results) -> HashMap<&str, FileUnion> {
 
 /// Map `files` onto `results`.
 pub fn compute(results: &Results, files: &[ChangedFile], base: &str, head: &str) -> Impact {
-    let records: HashMap<&str, &FileRecord> =
-        results.files.iter().map(|f| (f.id.as_str(), f)).collect();
     let u = unions(results);
     let mut picked: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
     let mut pick = |ti: usize, why: String| {
@@ -195,17 +193,29 @@ pub fn compute(results: &Results, files: &[ChangedFile], base: &str, head: &str)
                 }
             }
             Role::Code => {
-                let fid = file_id(&f.source, &f.path);
-                let record = records.get(fid.as_str());
-                let fu = u.get(fid.as_str());
-                if f.change == Change::Deleted {
-                    if let Some(fu) = fu {
-                        for &ti in &fu.tests {
-                            pick(
-                                ti,
-                                format!("it ran code in {}, which was deleted", f.display),
-                            );
+                // A file can have a record per tier (a Next.js module in the
+                // browser and on the server); a test that ran it in any counts.
+                let records: Vec<(&FileRecord, Option<&FileUnion>)> = results
+                    .files
+                    .iter()
+                    .filter(|r| r.source == f.source && r.path == f.path)
+                    .map(|r| (r, u.get(r.id.as_str())))
+                    .collect();
+                let file_tests = || {
+                    let mut ts: BTreeSet<usize> = BTreeSet::new();
+                    for (_, fu) in &records {
+                        if let Some(fu) = fu {
+                            ts.extend(fu.tests.iter().copied());
                         }
+                    }
+                    ts
+                };
+                if f.change == Change::Deleted {
+                    for ti in file_tests() {
+                        pick(
+                            ti,
+                            format!("it ran code in {}, which was deleted", f.display),
+                        );
                     }
                     continue;
                 }
@@ -214,15 +224,12 @@ pub fn compute(results: &Results, files: &[ChangedFile], base: &str, head: &str)
                         .push(format!("{} changed and could not be read", f.display));
                     continue;
                 };
-                if record.is_none() {
+                if records.is_empty() {
                     out.all_reasons.push(format!(
                         "{} is new to RelicDig: no recorded test has run it yet",
                         f.display
                     ));
                 }
-                let known: HashMap<&str, ()> = record
-                    .map(|r| r.blocks.iter().map(|b| (b.id.as_str(), ())).collect())
-                    .unwrap_or_default();
                 let mut module_level = false;
                 for &line in &f.lines {
                     let Some(info) = scan.lines.get(line.saturating_sub(1) as usize) else {
@@ -234,10 +241,30 @@ pub fn compute(results: &Results, files: &[ChangedFile], base: &str, head: &str)
                     match info.owner {
                         Some(bi) => {
                             out.lines_changed += 1;
-                            if fu.is_some_and(|fu| fu.lines_hit.contains(&line)) {
+                            if records
+                                .iter()
+                                .any(|(_, fu)| fu.is_some_and(|fu| fu.lines_hit.contains(&line)))
+                            {
                                 out.lines_covered += 1;
                             }
                             let b = &scan.blocks[bi];
+                            // The head block's ID in each record's scope.
+                            let mut tests: BTreeSet<usize> = BTreeSet::new();
+                            let mut known = false;
+                            for (r, fu) in &records {
+                                let id = block_id_scoped(
+                                    &f.source,
+                                    &f.path,
+                                    b.kind,
+                                    &b.qualified_name,
+                                    b.ordinal,
+                                    r.scope.as_deref(),
+                                );
+                                known |= r.blocks.iter().any(|rb| rb.id == id);
+                                if let Some(ts) = fu.and_then(|fu| fu.blocks.get(&id)) {
+                                    tests.extend(ts.iter().copied());
+                                }
+                            }
                             changed
                                 .entry((f.display.clone(), b.id.clone()))
                                 .or_insert_with(|| ChangedBlock {
@@ -247,28 +274,22 @@ pub fn compute(results: &Results, files: &[ChangedFile], base: &str, head: &str)
                                     path: f.display.clone(),
                                     line: b.start_line,
                                     name: b.name.clone(),
-                                    tests: fu
-                                        .and_then(|fu| fu.blocks.get(&b.id))
-                                        .map(|ts| {
-                                            ts.iter()
-                                                .map(|&ti| results.tests[ti].id.clone())
-                                                .collect()
-                                        })
-                                        .unwrap_or_default(),
-                                    new: !known.contains_key(b.id.as_str()),
+                                    tests: tests
+                                        .iter()
+                                        .map(|&ti| results.tests[ti].id.clone())
+                                        .collect(),
+                                    new: !known,
                                 });
                         }
                         None => module_level = true,
                     }
                 }
                 if module_level {
-                    if let Some(fu) = fu {
-                        for &ti in &fu.tests {
-                            pick(
-                                ti,
-                                format!("module-level code changed in {}, which it ran", f.display),
-                            );
-                        }
+                    for ti in file_tests() {
+                        pick(
+                            ti,
+                            format!("module-level code changed in {}, which it ran", f.display),
+                        );
                     }
                 }
             }
@@ -513,5 +534,44 @@ mod tests {
         spec.display = "tests/other.spec.js".into();
         let im = compute(&results, &[spec], "main", "HEAD");
         assert_eq!(im.tests, vec!["t_c"]);
+    }
+
+    /// pay.js in the frontend and, with scoped IDs, in backend `next`: a test
+    /// that ran the changed code in either tier is selected.
+    #[test]
+    fn a_file_in_two_tiers_selects_the_tests_of_both() {
+        let (mut results, scan) = setup();
+        let mut server = scan.clone();
+        server.rescope("backend:next");
+        let branch = server
+            .blocks
+            .iter()
+            .find(|b| b.name.starts_with("if"))
+            .unwrap()
+            .id
+            .clone();
+        let pay = server.blocks[0].id.clone();
+        results
+            .files
+            .push(server.to_record(Tier::Backend, Some("next".into())));
+        // t_c ran the branch on the server only; t_a ran pay() in the browser.
+        results.tests[2] = test(
+            "t_c",
+            "other › thing",
+            "other.spec.js",
+            &server.id,
+            &[&pay, &branch],
+            &[2, 3, 4],
+        );
+        let im = compute(&results, &[changed(&scan, &[4])], "main", "HEAD");
+        assert!(!im.all, "{:?}", im.all_reasons);
+        assert_eq!(im.tests, vec!["t_b", "t_c"]);
+        assert_eq!(im.changed.len(), 1, "one changed block, whatever the tiers");
+        assert_eq!(im.changed[0].id, scan.blocks[1].id, "the plain ID");
+        assert!(!im.changed[0].new);
+        assert_eq!((im.lines_changed, im.lines_covered), (1, 1));
+        // A block only the server copy knows is not new either.
+        let im = compute(&results, &[changed(&scan, &[6])], "main", "HEAD");
+        assert_eq!(im.tests, vec!["t_a", "t_b", "t_c"]);
     }
 }

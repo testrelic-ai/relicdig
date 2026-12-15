@@ -4,6 +4,7 @@
 //! One isolated stack per worker: the backends under their collectors and a
 //! gateway in front of the frontend.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,7 +14,7 @@ use anyhow::{Context, Result};
 use rd_collect::proc::{Proc, Program};
 use rd_collect::{
     CollectError, Collector, DotnetApp, DotnetCollector, Launch, NodeCollector, PythonCollector,
-    RawBackendCoverage, StackCtx,
+    RawBackendCoverage, ScannedSet, ScriptStats, StackCtx,
 };
 use rd_config::{FrontendMode, Runtime};
 use rd_gateway::{BackendRoute, Gateway, GatewayConfig, Originals, ProxyConfig, ServeConfig};
@@ -119,6 +120,12 @@ async fn wait_upstream(
             };
             let tail = if proc.is_some() {
                 format!("; last log lines:\n{}", rd_collect::log_tail(log, 50))
+            } else if !log.as_os_str().is_empty() {
+                // `frontend.proxy.backend`: the backend's log.
+                format!(
+                    "; last lines of the backend's log:\n{}",
+                    rd_collect::log_tail(log, 50)
+                )
             } else {
                 " (no `frontend.proxy.start`, so it must already be running)".into()
             };
@@ -150,6 +157,15 @@ pub fn check_supported(project: &Project) -> Result<()> {
     crate::docker::check_supported(project)
 }
 
+/// Next.js sends usage data from the processes RelicDig starts unless told not
+/// to; a user's own setting wins.
+fn no_telemetry(env: &mut Vec<(String, String)>) {
+    const KEY: &str = "NEXT_TELEMETRY_DISABLED";
+    if !env.iter().any(|(k, _)| k == KEY) && std::env::var_os(KEY).is_none() {
+        env.push((KEY.to_string(), "1".to_string()));
+    }
+}
+
 fn collect_error_code(e: &CollectError) -> Code {
     match e {
         CollectError::ToolMissing(_) | CollectError::Requirement(_) => Code::Environment,
@@ -169,8 +185,16 @@ impl Stack {
         originals: &Arc<Originals>,
         fixture: Option<tokio::sync::mpsc::Sender<rd_gateway::FixtureRequest>>,
         docker_run: Option<&DockerRun>,
+        scanned: &HashMap<String, Arc<ScannedSet>>,
     ) -> Result<Stack> {
         let cfg = &project.cfg;
+        // `frontend.proxy.backend`: that backend is the dev server.
+        let linked = cfg
+            .frontend
+            .as_ref()
+            .filter(|f| f.mode == FrontendMode::Proxy && f.docker.is_none())
+            .and_then(|f| f.proxy.as_ref())
+            .and_then(|p| p.backend.clone());
 
         // Docker: this worker's Compose project; its collectors attach below.
         let mut docker = match docker_run {
@@ -188,7 +212,7 @@ impl Stack {
         if let Some(f) = cfg
             .frontend
             .as_ref()
-            .filter(|f| f.mode == FrontendMode::Proxy && f.docker.is_none())
+            .filter(|f| f.mode == FrontendMode::Proxy && f.docker.is_none() && linked.is_none())
         {
             let p = f
                 .proxy
@@ -216,6 +240,7 @@ impl Stack {
                 if let Some(port) = port {
                     env.push(("PORT".to_string(), port.to_string()));
                 }
+                no_telemetry(&mut env);
                 let mut dev = DevServer {
                     command: rd_config::fill_runtime(cmd, port, worker),
                     cwd: source_dir.clone(),
@@ -294,20 +319,24 @@ impl Stack {
                 };
                 Box::new(NodeCollector::new(launch))
             };
+            let mut env: Vec<(String, String)> = b
+                .env
+                .iter()
+                .map(|(k, v)| (k.clone(), rd_config::fill_runtime(v, Some(port), worker)))
+                .collect();
+            no_telemetry(&mut env);
             let ctx = StackCtx {
                 name: b.name.clone(),
                 worker,
                 app_port: port,
                 cwd: source_dir,
                 root: project.backend_root(b)?,
-                env: b
-                    .env
-                    .iter()
-                    .map(|(k, v)| (k.clone(), rd_config::fill_runtime(v, Some(port), worker)))
-                    .collect(),
+                env,
                 log_path: logs.join(format!("backend-{}-w{worker}.log", b.name)),
                 agents_dir: agents_dir.to_path_buf(),
                 ready_timeout: Duration::from_secs(b.ready_timeout_s),
+                process: b.process.clone(),
+                files: scanned.get(&b.name).cloned().unwrap_or_default(),
             };
             collector.start(&ctx).await.map_err(|e| {
                 let code = collect_error_code(&e);
@@ -331,12 +360,53 @@ impl Stack {
             d.finish().await?;
         }
 
+        // A backend that is the dev server: the gateway fronts its port. It
+        // started above, before the gateway, so the proxy can wait for it.
+        if let (Some(name), Some(f)) = (&linked, &cfg.frontend) {
+            let p = f.proxy.as_ref().ok_or_else(|| {
+                fail(
+                    Code::Usage,
+                    "`frontend.proxy.backend` needs `frontend.proxy`",
+                )
+            })?;
+            let route = routes.iter().find(|r| r.name == *name).ok_or_else(|| {
+                fail(
+                    Code::Usage,
+                    format!("`frontend.proxy.backend` names `{name}`, which is not a backend"),
+                )
+            })?;
+            let source_dir = project.source_dir(&f.source)?.to_path_buf();
+            // TODO(gateway track): set `ProxyConfig.linked_backend = Some(name.clone())`
+            // once rd-gateway has it, so requests through the frontend proxy
+            // count as in flight and land in the test's `requests`.
+            proxy = Some((
+                ProxyConfig {
+                    upstream: format!("http://127.0.0.1:{}", route.upstream.port()),
+                    source: f.source.clone(),
+                    root: rd_config::normalize(&source_dir.join(&f.root)),
+                    source_dir,
+                    sourcemaps: f.sourcemaps,
+                    keep_devtools_maps: f.keep_devtools_maps,
+                    originals: originals.clone(),
+                    path_map: Vec::new(),
+                    linked_backend: None,
+                },
+                p.ready.clone(),
+                Duration::from_secs(p.ready_timeout_s),
+            ));
+        }
+
         let mut gcfg = GatewayConfig::new(nonce.to_string());
         gcfg.host = project.gateway_host;
         if let Some((p, ready, timeout)) = proxy {
+            let linked_log = linked
+                .as_ref()
+                .and_then(|n| backends.iter().find(|b| b.name == *n))
+                .map(|b| b.ctx.log_path.clone())
+                .unwrap_or_default();
             match dev_server.as_mut() {
                 Some(dev) => dev.wait_ready().await?,
-                None => wait_upstream(&p.upstream, &ready, timeout, None, Path::new("")).await?,
+                None => wait_upstream(&p.upstream, &ready, timeout, None, &linked_log).await?,
             }
             gcfg.proxy = Some(p);
         } else if let Some(f) = &cfg.frontend {
@@ -438,6 +508,15 @@ impl Stack {
             out.push((b.name.clone(), cov));
         }
         Ok(out)
+    }
+
+    /// Script counts of each Node backend's collector, for the run's warnings.
+    pub fn script_stats(&self) -> Vec<(String, ScriptStats)> {
+        self.backends
+            .iter()
+            .filter(|b| b.runtime == Runtime::Node)
+            .map(|b| (b.name.clone(), b.collector.script_stats()))
+            .collect()
     }
 
     /// Names of backends (and the dev server) whose process died.

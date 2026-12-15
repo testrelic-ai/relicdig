@@ -12,6 +12,7 @@ mod embedded;
 mod exit;
 mod gitsrc;
 mod logging;
+mod nextjs;
 mod output;
 mod project;
 mod stack;

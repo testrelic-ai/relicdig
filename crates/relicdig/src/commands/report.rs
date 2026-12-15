@@ -20,9 +20,18 @@ use crate::store::{self, RunStore};
 
 /// Source text of every file in the results, read from the sources' folders.
 pub fn sources(results: &Results) -> (HashMap<String, String>, Vec<String>) {
-    let mut out = HashMap::new();
+    let mut out: HashMap<String, String> = HashMap::new();
     let mut missing = Vec::new();
+    // A file in two tiers (two records) is read once.
+    let mut read: HashMap<(&str, &str), &str> = HashMap::new();
     for f in &results.files {
+        if let Some(id) = read.get(&(f.source.as_str(), f.path.as_str())) {
+            if let Some(t) = out.get(*id).cloned() {
+                out.insert(f.id.clone(), t);
+            }
+            continue;
+        }
+        read.insert((f.source.as_str(), f.path.as_str()), f.id.as_str());
         let dir = results
             .sources
             .iter()

@@ -96,19 +96,25 @@ pub fn data(input: &HtmlInput<'_>, split: bool) -> Value {
         .enumerate()
         .map(|(i, f)| (f.id.as_str(), i))
         .collect();
+    let same = same_source(r);
     let files: Vec<Value> = r
         .files
         .iter()
-        .map(|f| {
+        .enumerate()
+        .map(|(i, f)| {
             let block_idx: HashMap<&str, usize> = f.blocks.iter().enumerate().map(|(i, b)| (b.id.as_str(), i)).collect();
-            json!({
+            let mut v = json!({
                 "id": f.id, "tier": f.tier, "source": f.source, "path": f.path, "language": f.language, "backend": f.backend,
                 "code": f.code_lines,
                 "blocks": f.blocks.iter().map(|b| json!([
                     b.kind.as_str(), b.name, b.start_line, b.end_line,
                     b.parent.as_deref().and_then(|p| block_idx.get(p)).copied()
                 ])).collect::<Vec<_>>(),
-            })
+            });
+            if let Some(j) = same[i] {
+                v["same"] = json!(j);
+            }
+            v
         })
         .collect();
     let tests: Vec<Value> = r
@@ -137,6 +143,9 @@ pub fn data(input: &HtmlInput<'_>, split: bool) -> Value {
     } else {
         let mut m = serde_json::Map::new();
         for (i, f) in r.files.iter().enumerate() {
+            if same[i].is_some() {
+                continue;
+            }
             if let Some(s) = input.sources.get(&f.id) {
                 m.insert(i.to_string(), Value::String(s.clone()));
             }
@@ -154,9 +163,39 @@ pub fn data(input: &HtmlInput<'_>, split: bool) -> Value {
     })
 }
 
+/// For each file record, the index of an earlier record of the same file
+/// (same source, path and content: one file in two tiers), whose source text
+/// the report shares instead of holding it twice.
+pub fn same_source(r: &Results) -> Vec<Option<usize>> {
+    let mut first: HashMap<(&str, &str, &str), usize> = HashMap::new();
+    r.files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let k = (f.source.as_str(), f.path.as_str(), f.sha256.as_str());
+            match first.get(&k) {
+                Some(&j) => Some(j),
+                None => {
+                    first.insert(k, i);
+                    None
+                }
+            }
+        })
+        .collect()
+}
+
 /// Write `index.html`, `data.js` and, when split, `data/f_<n>.js` into `dir`.
 pub fn write_report(dir: &Path, input: &HtmlInput<'_>) -> Result<()> {
-    let total: usize = input.sources.values().map(String::len).sum();
+    let same = same_source(input.results);
+    let total: usize = input
+        .results
+        .files
+        .iter()
+        .zip(&same)
+        .filter(|(_, s)| s.is_none())
+        .filter_map(|(f, _)| input.sources.get(&f.id))
+        .map(String::len)
+        .sum();
     let split = !input.redacted && total > SPLIT_BYTES;
     write(&dir.join("index.html"), TEMPLATE)?;
     let data = data(input, split);
@@ -167,6 +206,9 @@ pub fn write_report(dir: &Path, input: &HtmlInput<'_>) -> Result<()> {
     let data_dir = dir.join("data");
     if split {
         for (i, f) in input.results.files.iter().enumerate() {
+            if same[i].is_some() {
+                continue;
+            }
             if let Some(s) = input.sources.get(&f.id) {
                 let body = format!("window.__rdSrc({i}, {});\n", serde_json::to_string(s)?);
                 write(&data_dir.join(format!("f_{i}.js")), body)?;
@@ -267,5 +309,31 @@ mod tests {
         );
         let data = std::fs::read_to_string(dir.path().join("data.js")).unwrap();
         assert!(data.starts_with("window.RELICDIG_DATA = {"));
+    }
+
+    #[test]
+    fn a_file_in_two_tiers_is_embedded_once() {
+        let r = fixture::overlap();
+        let mut sources = HashMap::new();
+        for f in &r.files {
+            sources.insert(f.id.clone(), format!("text of {}", f.path));
+        }
+        let d = data(
+            &HtmlInput {
+                results: &r,
+                sources,
+                redacted: false,
+                impact: None,
+                suggestions: None,
+                prompt: None,
+                ai: None,
+            },
+            false,
+        );
+        assert_eq!(d["files"][1]["same"], 0);
+        assert!(d["files"][0].get("same").is_none());
+        let src = d["src"].as_object().unwrap();
+        assert_eq!(src.keys().collect::<Vec<_>>(), ["0", "2"]);
+        assert_eq!(same_source(&r), [None, Some(0), None]);
     }
 }

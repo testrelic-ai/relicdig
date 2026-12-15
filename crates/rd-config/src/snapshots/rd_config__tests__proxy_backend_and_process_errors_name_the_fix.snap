@@ -1,0 +1,11 @@
+---
+source: crates/rd-config/src/tests.rs
+expression: "problems(dir.path(), \"relicdig.yaml\", text)"
+---
+relicdig.yaml has 3 problems:
+  relicdig.yaml:2  frontend.proxy: `proxy.backend` makes backend `nxt` the dev server, so `proxy.start` and `proxy.upstream` must be absent
+      fix: remove `proxy.start` and `proxy.upstream`: the gateway fronts that backend's port
+  relicdig.yaml:2  frontend.proxy.backend: unknown backend `nxt`
+      fix: did you mean `next`?
+  relicdig.yaml:4  backend[0].process: `process` picks the Node process to measure; it is for Node backends
+      fix: remove `process`

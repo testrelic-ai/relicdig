@@ -137,6 +137,8 @@ async fn lambdas_are_probed_as_the_compiler_allows() {
         log_path: dir.path().join("app.log"),
         agents_dir: agents(),
         ready_timeout: Duration::from_secs(60),
+        process: None,
+        files: Default::default(),
     };
     let mut c = DotnetCollector::new(app);
     c.start(&ctx).await.unwrap();

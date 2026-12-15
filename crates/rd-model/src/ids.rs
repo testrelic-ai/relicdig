@@ -30,18 +30,48 @@ pub fn block_id(
     qualified_name: &str,
     ordinal: u32,
 ) -> String {
-    format!(
-        "b_{}",
-        sha12(&format!(
-            "{source}/{path}|{}|{qualified_name}|{ordinal}",
-            kind.as_str()
-        ))
-    )
+    block_id_scoped(source, path, kind, qualified_name, ordinal, None)
 }
 
 /// `f_` + sha12(`source/path`).
 pub fn file_id(source: &str, path: &str) -> String {
-    format!("f_{}", sha12(&format!("{source}/{path}")))
+    file_id_scoped(source, path, None)
+}
+
+/// The file part of a scoped ID: `source/path`, plus `#scope` when the file
+/// is a second copy of one that another role already reports.
+fn scoped_path(source: &str, path: &str, scope: Option<&str>) -> String {
+    match scope {
+        Some(s) => format!("{source}/{path}#{s}"),
+        None => format!("{source}/{path}"),
+    }
+}
+
+/// [`file_id`] for a file that more than one role reports (a Next.js module
+/// in the frontend and in the server backend). `scope` (e.g.
+/// `backend:next`) goes into the hash; `None` gives [`file_id`] exactly.
+pub fn file_id_scoped(source: &str, path: &str, scope: Option<&str>) -> String {
+    format!("f_{}", sha12(&scoped_path(source, path, scope)))
+}
+
+/// [`block_id`] in a scope, as for [`file_id_scoped`]; `None` gives
+/// [`block_id`] exactly.
+pub fn block_id_scoped(
+    source: &str,
+    path: &str,
+    kind: BlockKind,
+    qualified_name: &str,
+    ordinal: u32,
+    scope: Option<&str>,
+) -> String {
+    format!(
+        "b_{}",
+        sha12(&format!(
+            "{}|{}|{qualified_name}|{ordinal}",
+            scoped_path(source, path, scope),
+            kind.as_str()
+        ))
+    )
 }
 
 /// `t_` + sha12(`project|file|full_title`).
@@ -88,6 +118,49 @@ mod tests {
         );
         assert!(t.starts_with("t_") && t.len() == 14);
         assert_eq!(file_id("web", "src/app.js").len(), 14);
+    }
+
+    #[test]
+    fn no_scope_gives_the_plain_ids() {
+        // Pinned values: IDs in existing results and goldens must never move.
+        assert_eq!(
+            file_id("web", "src/app.js"),
+            "f_".to_string() + &sha12("web/src/app.js")
+        );
+        assert_eq!(
+            block_id("web", "src/app.js", BlockKind::Function, "handlePay", 0),
+            "b_".to_string() + &sha12("web/src/app.js|function|handlePay|0")
+        );
+        assert_eq!(
+            file_id_scoped("web", "src/app.js", None),
+            file_id("web", "src/app.js")
+        );
+        assert_eq!(
+            block_id_scoped("web", "app/x.ts", BlockKind::Branch, "f/if (a)", 2, None),
+            block_id("web", "app/x.ts", BlockKind::Branch, "f/if (a)", 2)
+        );
+    }
+
+    #[test]
+    fn a_scope_gives_other_ids() {
+        let plain = block_id("web", "app/x.ts", BlockKind::Function, "f", 0);
+        let scoped = block_id_scoped(
+            "web",
+            "app/x.ts",
+            BlockKind::Function,
+            "f",
+            0,
+            Some("backend:next"),
+        );
+        assert_ne!(plain, scoped);
+        assert_eq!(
+            scoped,
+            "b_".to_string() + &sha12("web/app/x.ts#backend:next|function|f|0")
+        );
+        assert_eq!(
+            file_id_scoped("web", "app/x.ts", Some("backend:next")),
+            "f_".to_string() + &sha12("web/app/x.ts#backend:next")
+        );
     }
 
     #[test]

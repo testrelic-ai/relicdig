@@ -9,7 +9,6 @@
 //! HTTP on its published port. Script URLs and file paths from inside the
 //! container go through the [`PathMap`] before correlation.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -19,11 +18,12 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use super::pathmap::{PathMap, container_path};
+use super::pathmap::{PathMap, clean_posix, container_path};
 use crate::cdp::{Cdp, http_get_local};
-use crate::node::{is_under, outside_node_modules, switch_on, take_scripts};
+use crate::maps::Paths;
+use crate::node::{Scripts, is_under, outside_node_modules, switch_on, take_scripts};
 use crate::python::{agent_ask, agent_call, early_exit, lines_from_snapshot};
-use crate::{CollectError, Collector, RawBackendCoverage, Result, StackCtx};
+use crate::{CollectError, Collector, RawBackendCoverage, Result, ScriptStats, StackCtx};
 
 /// What `docker inspect` says about a container.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,7 +205,7 @@ fn container_ok(t: &Target, started_at: Option<&String>) -> bool {
 pub struct DockerNodeCollector {
     target: Target,
     cdp: Option<Cdp>,
-    sources: HashMap<String, String>,
+    scripts: Scripts,
     root: PathBuf,
     started_at: Option<String>,
     attached: bool,
@@ -224,7 +224,7 @@ impl DockerNodeCollector {
         DockerNodeCollector {
             target,
             cdp: None,
-            sources: HashMap::new(),
+            scripts: Scripts::default(),
             root: PathBuf::new(),
             started_at: None,
             attached: false,
@@ -272,7 +272,7 @@ impl DockerNodeCollector {
 impl Collector for DockerNodeCollector {
     async fn start(&mut self, ctx: &StackCtx) -> Result<()> {
         self.root = ctx.root.clone();
-        self.sources.clear();
+        self.scripts.restart(ctx.files.clone());
         let restart = std::mem::replace(&mut self.attached, true);
         let (inspector, app, started_at) =
             bring_up(&self.target, ctx, super::INSPECT_PORT, restart).await?;
@@ -310,8 +310,23 @@ impl Collector for DockerNodeCollector {
             let host = map.to_host(&container_path(url)?)?;
             (is_under(&host, root) && outside_node_modules(&host)).then_some(host)
         };
-        let scripts = take_scripts(cdp, &mut self.sources, &locate).await?;
+        // Map files and the sources they name are container paths too.
+        let script = |url: &str| map.to_host(&container_path(url)?);
+        let absolute = |p: &str| {
+            p.starts_with('/')
+                .then(|| map.to_host(&clean_posix(p)))
+                .flatten()
+        };
+        let paths = Paths {
+            script: &script,
+            absolute: &absolute,
+        };
+        let scripts = take_scripts(cdp, &mut self.scripts, &locate, &paths).await?;
         Ok(RawBackendCoverage::V8 { scripts })
+    }
+
+    fn script_stats(&self) -> ScriptStats {
+        self.scripts.stats()
     }
 
     fn healthy(&mut self) -> bool {

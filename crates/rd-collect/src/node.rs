@@ -8,8 +8,9 @@
 //! otherwise lazily compiled functions get no counters. The start-up counters
 //! are discarded once the app port accepts connections.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -17,10 +18,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::cdp::{Cdp, http_get_local};
+use crate::maps::{MapCache, Paths, ScannedSet, foreign_script};
 use crate::proc::{Proc, Program};
 use crate::{
-    CollectError, Collector, RawBackendCoverage, Result, StackCtx, V8Function, V8Script, free_port,
-    log_tail,
+    CollectError, Collector, RawBackendCoverage, Result, ScriptStats, StackCtx, V8Function,
+    V8Script, free_port, log_tail,
 };
 
 /// How the backend is started.
@@ -37,7 +39,7 @@ pub struct NodeCollector {
     proc: Option<Proc>,
     cdp: Option<Cdp>,
     root: PathBuf,
-    sources: HashMap<String, String>,
+    scripts: Scripts,
 }
 
 impl std::fmt::Debug for NodeCollector {
@@ -66,7 +68,7 @@ pub fn url_to_path(url: &str) -> Option<PathBuf> {
     }
 }
 
-fn key(p: &Path) -> String {
+pub(crate) fn key(p: &Path) -> String {
     let s = p.to_string_lossy().replace('\\', "/");
     if cfg!(windows) {
         s.to_ascii_lowercase()
@@ -100,7 +102,7 @@ impl NodeCollector {
             proc: None,
             cdp: None,
             root: PathBuf::new(),
-            sources: HashMap::new(),
+            scripts: Scripts::default(),
         }
     }
 
@@ -194,58 +196,121 @@ pub(crate) async fn switch_on(cdp: &Cdp) -> Result<()> {
     Ok(())
 }
 
-async fn script_source(
-    cdp: &Cdp,
-    sources: &mut HashMap<String, String>,
-    script_id: &str,
-) -> Result<String> {
-    if let Some(s) = sources.get(script_id) {
-        return Ok(s.clone());
-    }
-    let v = cdp
-        .call("Debugger.getScriptSource", json!({ "scriptId": script_id }))
-        .await?;
-    let src = v["scriptSource"].as_str().unwrap_or_default().to_string();
-    sources.insert(script_id.to_string(), src.clone());
-    Ok(src)
+/// What a Node collector keeps about the scripts of its process: their
+/// sources, the maps of bundled scripts, and counts for the run's warnings.
+#[derive(Default)]
+pub(crate) struct Scripts {
+    /// Script ID -> source, fetched once.
+    sources: HashMap<String, String>,
+    maps: MapCache,
+    files: Arc<ScannedSet>,
+    seen: HashSet<String>,
+    kept: HashSet<String>,
+    next_unmapped: HashSet<String>,
+    /// Counts of earlier processes (the backend restarted).
+    before: ScriptStats,
 }
 
-/// Read (and zero) precise coverage. `locate` turns a script URL into the
-/// local file it reports for, or `None` for scripts that are not measured.
+impl Scripts {
+    /// A new process: script IDs start over, map files stay cached.
+    pub(crate) fn restart(&mut self, files: Arc<ScannedSet>) {
+        self.before = self.stats();
+        self.sources.clear();
+        self.maps.forget_scripts();
+        self.seen.clear();
+        self.kept.clear();
+        self.next_unmapped.clear();
+        self.files = files;
+    }
+
+    pub(crate) fn stats(&self) -> ScriptStats {
+        let mut s = self.before;
+        s += ScriptStats {
+            seen: self.seen.len() as u64,
+            kept: self.kept.len() as u64,
+            next_server_unmapped: self.next_unmapped.len() as u64,
+        };
+        s
+    }
+
+    async fn source(&mut self, cdp: &Cdp, script_id: &str) -> Result<String> {
+        if let Some(s) = self.sources.get(script_id) {
+            return Ok(s.clone());
+        }
+        let v = cdp
+            .call("Debugger.getScriptSource", json!({ "scriptId": script_id }))
+            .await?;
+        let src = v["scriptSource"].as_str().unwrap_or_default().to_string();
+        self.sources.insert(script_id.to_string(), src.clone());
+        Ok(src)
+    }
+}
+
+/// True for a script of a Next.js server build (`.next/server`, or
+/// `.next/dev/server` in `next dev`).
+fn next_server_script(url: &str) -> bool {
+    let u = url.replace('\\', "/");
+    u.contains("/.next/server/") || u.contains("/.next/dev/server/")
+}
+
+/// Read (and zero) precise coverage. A script is kept when `locate` turns
+/// its URL into the local file it reports for (today's rule: a file of the
+/// app), or when its source map names a scanned file of the backend (a
+/// bundle, decided before its source is fetched). `paths` turns paths as
+/// the process sees them into local ones.
 pub(crate) async fn take_scripts(
     cdp: &Cdp,
-    sources: &mut HashMap<String, String>,
+    state: &mut Scripts,
     locate: &(dyn Fn(&str) -> Option<PathBuf> + Sync),
+    paths: &Paths<'_>,
 ) -> Result<Vec<V8Script>> {
     let v = cdp.call("Profiler.takePreciseCoverage", json!({})).await?;
     let list: Vec<ScriptCoverage> = serde_json::from_value(v["result"].clone())
         .map_err(|e| CollectError::Protocol(format!("unexpected coverage payload: {e}")))?;
     let mut scripts = Vec::new();
     for mut sc in list {
-        if sc.url.is_empty() {
-            // Coverage entries can omit the URL; scriptParsed always has it.
-            sc.url = cdp
-                .scripts
-                .lock()
-                .ok()
-                .and_then(|s| s.get(&sc.script_id).map(|i| i.url.clone()))
-                .unwrap_or_default();
-        }
-        let Some(path) = locate(&sc.url) else {
-            continue;
-        };
-        let source = script_source(cdp, sources, &sc.script_id).await?;
-        let source_map_url = cdp
+        let info = cdp
             .scripts
             .lock()
             .ok()
-            .and_then(|s| s.get(&sc.script_id).and_then(|i| i.source_map_url.clone()));
+            .and_then(|s| s.get(&sc.script_id).cloned());
+        if sc.url.is_empty() {
+            // Coverage entries can omit the URL; scriptParsed always has it.
+            sc.url = info.as_ref().map(|i| i.url.clone()).unwrap_or_default();
+        }
+        let source_map_url = info.and_then(|i| i.source_map_url);
+        if state.seen.insert(sc.script_id.clone())
+            && source_map_url.is_none()
+            && next_server_script(&sc.url)
+        {
+            state.next_unmapped.insert(sc.script_id.clone());
+        }
+        let own = locate(&sc.url);
+        let scanned = own.as_deref().is_some_and(|p| state.files.contains(p));
+        let map = match &source_map_url {
+            Some(m) if !scanned && !foreign_script(&sc.url) && !state.files.is_empty() => {
+                let files = state.files.clone();
+                state
+                    .maps
+                    .script_map(&sc.script_id, &sc.url, m, &files, paths)
+            }
+            _ => None,
+        };
+        if own.is_none() && map.is_none() {
+            continue;
+        }
+        if scanned || map.is_some() {
+            state.kept.insert(sc.script_id.clone());
+        }
+        let source = state.source(cdp, &sc.script_id).await?;
         scripts.push(V8Script {
+            path: own.or_else(|| (paths.script)(&sc.url)),
             url: sc.url,
-            path: Some(path),
             source,
             source_map_url,
             functions: sc.functions,
+            map_origin: map.as_ref().map(|m| m.origin.clone()),
+            map,
         });
     }
     Ok(scripts)
@@ -260,7 +325,7 @@ pub(crate) fn outside_node_modules(path: &Path) -> bool {
 impl Collector for NodeCollector {
     async fn start(&mut self, ctx: &StackCtx) -> Result<()> {
         self.root = ctx.root.clone();
-        self.sources.clear();
+        self.scripts.restart(ctx.files.clone());
         let inspect_port = free_port()?;
         let mut env = ctx.env.clone();
         env.push(("PORT".into(), ctx.app_port.to_string()));
@@ -311,6 +376,10 @@ impl Collector for NodeCollector {
                     ctx.root.display().to_string(),
                 ));
                 env.push(("RELICDIG_BACKEND_DIR".into(), ctx.cwd.display().to_string()));
+                env.retain(|(k, _)| k != "RELICDIG_NODE_PROCESS");
+                if let Some(glob) = &ctx.process {
+                    env.push(("RELICDIG_NODE_PROCESS".into(), glob.clone()));
+                }
                 Proc::spawn(Program::Shell(cmd), &ctx.cwd, &env, &ctx.log_path)?
             }
         };
@@ -342,8 +411,12 @@ impl Collector for NodeCollector {
         let root = &self.root;
         let locate =
             |url: &str| url_to_path(url).filter(|p| is_under(p, root) && outside_node_modules(p));
-        let scripts = take_scripts(cdp, &mut self.sources, &locate).await?;
+        let scripts = take_scripts(cdp, &mut self.scripts, &locate, &Paths::local()).await?;
         Ok(RawBackendCoverage::V8 { scripts })
+    }
+
+    fn script_stats(&self) -> ScriptStats {
+        self.scripts.stats()
     }
 
     fn healthy(&mut self) -> bool {
@@ -409,5 +482,70 @@ mod tests {
             Path::new("/app/srcx/a.js"),
             Path::new("/app/src")
         ));
+    }
+
+    /// The bootloader's process choice, run in Node with made-up processes.
+    #[test]
+    fn boot_picks_the_process_that_runs_the_app() {
+        let Ok(node) = which::which("node") else {
+            eprintln!("node is not on PATH; skipped");
+            return;
+        };
+        let boot = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../agents/node/boot.cjs");
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("decide.cjs");
+        std::fs::write(
+            &script,
+            format!(
+                "const path = require('node:path');\nconst {{ decide }} = require({:?});\nconst cases = require(process.argv[2]);\nconsole.log(JSON.stringify(cases.map((c) => decide({{ ...c, main: path.resolve(c.main), real: c.real || c.main }}).attach)));\n",
+                boot.display().to_string()
+            ),
+        )
+        .unwrap();
+        let w = r"C:\Program Files\nodejs\node_modules\npm\bin\npx-cli.js";
+        let cases = serde_json::json!([
+            // 0-1: `next dev`: the parent only forks; the child runs the app.
+            { "main": "/p/node_modules/next/dist/bin/next", "args": ["dev", "--port", "3000"], "env": {}, "root": "/p", "dir": "/p", "platform": "linux" },
+            { "main": "/p/node_modules/next/dist/server/lib/start-server.js", "args": [], "env": { "NEXT_PRIVATE_WORKER": "1" }, "root": "/p/app", "dir": "/p", "platform": "linux" },
+            // 2: start-server.js without the worker marker is not the dev child.
+            { "main": "/p/node_modules/next/dist/server/lib/start-server.js", "args": [], "env": {}, "root": "/p", "dir": "/p", "platform": "linux" },
+            // 3: `next start` runs in the CLI process, also through the .bin symlink.
+            { "main": "/p/node_modules/.bin/next", "real": "/p/node_modules/next/dist/bin/next", "args": ["start"], "env": {}, "root": "/p/app", "dir": "/p", "platform": "linux" },
+            // 4-7: build workers, tsc, telemetry and npx never, even under root.
+            { "main": "/p/node_modules/next/dist/lib/worker/worker-process-child.js", "args": [], "env": {}, "root": "/p", "dir": "/p", "platform": "linux" },
+            { "main": "/p/node_modules/typescript/lib/tsc.js", "args": ["--showConfig"], "env": {}, "root": "/p", "dir": "/p", "platform": "linux" },
+            { "main": "/p/node_modules/next/dist/telemetry/detached-flush.js", "args": [], "env": {}, "root": "/p", "dir": "/p", "platform": "linux" },
+            { "main": w, "args": ["next", "dev"], "env": {}, "root": "/p", "dir": "/p", "platform": "win32" },
+            // 8-9: today's rules for everything else.
+            { "main": "/p/src/server.js", "args": [], "env": {}, "root": "/p/src", "dir": "/p", "platform": "linux" },
+            { "main": "/p/node_modules/tsx/dist/cli.mjs", "args": ["src/server.ts"], "env": {}, "root": "/p/src", "dir": "/p", "platform": "linux" },
+            // 10-12: `process` replaces every rule.
+            { "main": "/p/dist/server/main.js", "args": [], "env": { "RELICDIG_NODE_PROCESS": "**/server/main.js" }, "root": "/x", "dir": "/x", "platform": "linux" },
+            { "main": "/p/src/server.js", "args": [], "env": { "RELICDIG_NODE_PROCESS": "**/server/main.js" }, "root": "/p/src", "dir": "/p", "platform": "linux" },
+            { "main": "/p/node_modules/next/dist/server/lib/start-server.js", "args": [], "env": { "RELICDIG_NODE_PROCESS": "next/dist/server/lib/start-server.js" }, "root": "/x", "dir": "/x", "platform": "linux" },
+            // 13: Windows paths compare without case.
+            { "main": r"C:\P\Node_Modules\Next\dist\bin\next", "args": ["start"], "env": {}, "root": r"C:\P\app", "dir": r"C:\P", "platform": "win32" }
+        ]);
+        let cases_file = dir.path().join("cases.json");
+        std::fs::write(&cases_file, cases.to_string()).unwrap();
+        let out = std::process::Command::new(node)
+            .arg(&script)
+            .arg(&cases_file)
+            .env_remove("RELICDIG_INSPECT_PORT")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let got: Vec<bool> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            got,
+            [
+                false, true, false, true, false, false, false, false, true, false, true, false,
+                true, true
+            ]
+        );
     }
 }

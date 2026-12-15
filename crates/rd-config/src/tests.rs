@@ -592,3 +592,112 @@ e2e: { root: tests }
 ";
     insta::assert_snapshot!(problems(dir.path(), "relicdig.yaml", text));
 }
+
+#[test]
+fn a_backend_can_be_the_dev_server() {
+    let dir = project();
+    let text = "version: 1
+frontend: { root: frontend/src, mode: proxy, framework: next, proxy: { backend: next, ready: /shop } }
+backend:
+  - name: next
+    root: frontend/src
+    runtime: node
+    start: npx next dev --port ${PORT}
+    process: '**/next/dist/server/lib/start-server.js'
+e2e: { root: tests }
+";
+    let c = load_text(dir.path(), "relicdig.yaml", text).unwrap();
+    let f = c.frontend.as_ref().unwrap();
+    let p = f.proxy.as_ref().unwrap();
+    assert_eq!(p.backend.as_deref(), Some("next"));
+    assert_eq!((p.start.as_deref(), p.upstream.as_deref()), (None, None));
+    assert_eq!(p.ready, "/shop");
+    assert_eq!(f.framework, Framework::Next);
+    assert_eq!(
+        c.backends[0].process.as_deref(),
+        Some("**/next/dist/server/lib/start-server.js")
+    );
+    // The default framework is auto; with no next.config it is not Next.js.
+    let plain = load_text(
+        dir.path(),
+        "relicdig.yaml",
+        "version: 1\nfrontend: { root: frontend/src }\ne2e: { root: tests }\n",
+    )
+    .unwrap();
+    let f = plain.frontend.unwrap();
+    assert_eq!(f.framework, Framework::Auto);
+    assert_eq!(f.next_config(dir.path()), None);
+}
+
+#[test]
+fn next_configs_are_found_from_the_root_up_to_the_source() {
+    let dir = project();
+    let src = dir.path();
+    assert_eq!(find_next_config(&src.join("frontend/src"), src), None);
+    std::fs::write(src.join("frontend/next.config.ts"), "export default {};\n").unwrap();
+    assert_eq!(
+        find_next_config(&src.join("frontend/src"), src),
+        Some(normalize(&src.join("frontend/next.config.ts")))
+    );
+    // Not above the source folder.
+    assert_eq!(
+        find_next_config(&src.join("frontend/src"), &src.join("frontend/src")),
+        None
+    );
+    let c = load_text(
+        src,
+        "relicdig.yaml",
+        "version: 1\nfrontend: { root: frontend/src, framework: none }\ne2e: { root: tests }\n",
+    )
+    .unwrap();
+    assert_eq!(c.frontend.unwrap().next_config(src), None);
+    let c = load_text(
+        src,
+        "relicdig.yaml",
+        "version: 1\nfrontend: { root: frontend/src }\ne2e: { root: tests }\n",
+    )
+    .unwrap();
+    assert!(c.frontend.unwrap().next_config(src).is_some());
+}
+
+#[test]
+fn proxy_backend_and_process_errors_name_the_fix() {
+    let dir = project();
+    let text = "version: 1
+frontend: { root: frontend/src, framework: nuxt }
+e2e: { root: tests }
+";
+    assert!(
+        problems(dir.path(), "relicdig.yaml", text)
+            .contains("unknown variant `nuxt`, expected one of `auto`, `next`, `none`")
+    );
+    let text = "version: 1
+frontend: { root: frontend/src, mode: proxy, proxy: { backend: nxt, start: npx next dev } }
+backend:
+  - { name: next, root: frontend/src, runtime: python, start: x, process: '*.js' }
+e2e: { root: tests }
+";
+    insta::assert_snapshot!(problems(dir.path(), "relicdig.yaml", text));
+    let text = "version: 1
+frontend: { root: frontend/src, mode: proxy, proxy: { backend: next, upstream: http://127.0.0.1:3000 } }
+backend:
+  - { name: next, root: frontend/src, runtime: node, start: npx next dev, process: '' }
+e2e: { root: tests }
+";
+    insta::assert_snapshot!(problems(dir.path(), "relicdig.yaml", text));
+}
+
+#[test]
+fn a_docker_frontend_is_not_linked_to_a_backend() {
+    let dir = project();
+    let text = "version: 1
+frontend: { root: frontend/src, mode: proxy, docker: { service: web, port: 3000 }, proxy: { backend: next } }
+backend:
+  - { name: next, root: frontend/src, runtime: node, start: npx next dev }
+e2e: { root: tests }
+";
+    assert!(
+        problems(dir.path(), "relicdig.yaml", text)
+            .contains("frontend.proxy.backend: a frontend in Docker is its own dev server")
+    );
+}

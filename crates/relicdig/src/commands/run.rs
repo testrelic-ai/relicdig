@@ -15,8 +15,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use rd_collect::{DotnetApp, LineHits, RawBackendCoverage, V8Script};
-use rd_correlate::{correlate_blocks, correlate_frontend, correlate_lines, correlate_v8};
+use rd_collect::{DotnetApp, LineHits, RawBackendCoverage, ScriptMap, ScriptStats, V8Script};
+use rd_correlate::{
+    MapRemap, Painting, RemapError, correlate_blocks, correlate_frontend, correlate_lines,
+    correlate_mapped, correlate_v8,
+};
 use rd_gateway::{Gateway, WindowData};
 use rd_model::{
     BackendInfo, FileCoverage, Results, RunInfo, RunnerInfo, Telemetry, TestResult, TestStatus,
@@ -149,12 +152,144 @@ async fn settle(gw: &Gateway, settle_ms: u64, max_settle_ms: u64) -> (u64, bool)
     }
 }
 
+/// Remaps of bundled scripts, built once per (script map, file) for the run.
+/// The map is kept alive with its remap, so its address is never reused.
+type RemapCache =
+    Mutex<HashMap<(usize, String), (Arc<ScriptMap>, Result<Arc<MapRemap>, RemapError>)>>;
+
+/// What correlating one test needs to note for the whole run.
+struct Notes<'a> {
+    warnings: &'a mut BTreeMap<(String, String), String>,
+    /// Backends whose V8 scripts matched a scanned file.
+    measured: &'a mut HashSet<String>,
+}
+
+/// Coverage of one backend's files from its V8 scripts: a script that is a
+/// scanned file (today's path, with an inline map for TypeScript loaders),
+/// and bundles whose source map names scanned files (Next.js chunks,
+/// webpack `eval` modules). A file in several bundles gets the union.
+fn correlate_v8_backend(
+    name: &str,
+    files: &[rd_scan::ScannedFile],
+    texts: &Texts,
+    scripts: &[V8Script],
+    remaps: &RemapCache,
+    cov: &mut BTreeMap<String, FileCoverage>,
+    notes: &mut Notes<'_>,
+) {
+    let by_path: HashMap<String, &V8Script> = scripts
+        .iter()
+        .filter_map(|s| s.path.as_ref().map(|p| (path_key(p), s)))
+        .collect();
+    let mut by_key: HashMap<String, &rd_scan::ScannedFile> = HashMap::new();
+    for f in files {
+        let Some((abs, text)) = texts.by_id.get(&f.id) else {
+            continue;
+        };
+        by_key.insert(path_key(abs), f);
+        let Some(script) = by_path.get(&path_key(abs)) else {
+            continue;
+        };
+        notes.measured.insert(name.to_string());
+        match correlate_v8(f, text, &script.source, &script.functions) {
+            Ok(c) if !c.is_empty() => {
+                cov.insert(f.id.clone(), c);
+            }
+            Ok(_) => {}
+            Err(e) => {
+                notes
+                    .warnings
+                    .insert(("source_mismatch".into(), f.path.clone()), e.to_string());
+            }
+        }
+    }
+    let mut bundled: BTreeMap<String, FileCoverage> = BTreeMap::new();
+    for script in scripts {
+        let Some(map) = &script.map else { continue };
+        let targets: Vec<(&rd_scan::ScannedFile, Vec<usize>)> = map
+            .by_file()
+            .into_iter()
+            .filter_map(|(p, idx)| by_key.get(&path_key(p)).map(|f| (*f, idx)))
+            .collect();
+        if targets.is_empty() {
+            continue;
+        }
+        notes.measured.insert(name.to_string());
+        // One painting per script, for all the files in it.
+        let paint = Painting::new(&script.source, &script.functions);
+        for (f, idx) in targets {
+            let Some((_, text)) = texts.by_id.get(&f.id) else {
+                continue;
+            };
+            let key = (Arc::as_ptr(map) as usize, f.id.clone());
+            let remap = {
+                let mut cache = match remaps.lock() {
+                    Ok(c) => c,
+                    Err(p) => p.into_inner(),
+                };
+                cache
+                    .entry(key)
+                    .or_insert_with(|| {
+                        let r = MapRemap::new(&script.source, &map.map, &idx, text).map(Arc::new);
+                        (map.clone(), r)
+                    })
+                    .1
+                    .clone()
+            };
+            match remap {
+                Ok(r) => {
+                    let c = correlate_mapped(f, &paint, &r);
+                    match bundled.get_mut(&f.id) {
+                        Some(into) => rd_correlate::merge(into, c),
+                        None => {
+                            bundled.insert(f.id.clone(), c);
+                        }
+                    }
+                }
+                Err(RemapError::OtherSource) => {
+                    notes.warnings.insert(
+                        ("source_mismatch".into(), f.path.clone()),
+                        format!(
+                            "{}: the server ran a build of another version of this file ({}); rebuild, or restart the dev server",
+                            f.path, map.origin
+                        ),
+                    );
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    for (fid, mut c) in bundled {
+        if c.is_empty() {
+            continue;
+        }
+        if let Some(f) = files.iter().find(|f| f.id == fid) {
+            // Blocks in the file's order, whichever script reported them.
+            let order: HashMap<&str, usize> = f
+                .blocks
+                .iter()
+                .enumerate()
+                .map(|(i, b)| (b.id.as_str(), i))
+                .collect();
+            c.blocks
+                .sort_by_key(|b| order.get(b.as_str()).copied().unwrap_or(usize::MAX));
+        }
+        match cov.get_mut(&fid) {
+            Some(into) => rd_correlate::merge(into, c),
+            None => {
+                cov.insert(fid, c);
+            }
+        }
+    }
+}
+
 fn correlate(
     scan: &ProjectScan,
     texts: &Texts,
     window: &WindowData,
     backend: &[(String, RawBackendCoverage)],
-    warnings: &mut BTreeMap<(String, String), String>,
+    remaps: &RemapCache,
+    notes: &mut Notes<'_>,
 ) -> BTreeMap<String, FileCoverage> {
     let mut cov = BTreeMap::new();
     let hits: HashSet<&str> = window.hits.iter().map(String::as_str).collect();
@@ -170,28 +305,7 @@ fn correlate(
         };
         match raw {
             RawBackendCoverage::V8 { scripts } => {
-                let by_path: HashMap<String, &V8Script> = scripts
-                    .iter()
-                    .filter_map(|s| s.path.as_ref().map(|p| (path_key(p), s)))
-                    .collect();
-                for f in files {
-                    let Some((abs, text)) = texts.by_id.get(&f.id) else {
-                        continue;
-                    };
-                    let Some(script) = by_path.get(&path_key(abs)) else {
-                        continue;
-                    };
-                    match correlate_v8(f, text, &script.source, &script.functions) {
-                        Ok(c) if !c.is_empty() => {
-                            cov.insert(f.id.clone(), c);
-                        }
-                        Ok(_) => {}
-                        Err(e) => {
-                            warnings
-                                .insert(("source_mismatch".into(), f.path.clone()), e.to_string());
-                        }
-                    }
-                }
+                correlate_v8_backend(name, files, texts, scripts, remaps, &mut cov, notes);
             }
             RawBackendCoverage::Blocks { files: hit_files } => {
                 let by_path: HashMap<String, HashSet<&str>> = hit_files
@@ -233,6 +347,56 @@ fn correlate(
         }
     }
     cov
+}
+
+/// `backend_not_measured`: Node backends with scanned files whose V8 scripts
+/// matched none of them in the whole run (none was such a file, and no
+/// source map named one), so every block counts as not run.
+fn not_measured(
+    project: &Project,
+    scan: &ProjectScan,
+    stats: &BTreeMap<String, ScriptStats>,
+    measured: &HashSet<String>,
+) -> Option<String> {
+    let mut parts = Vec::new();
+    let mut unmapped = 0;
+    for b in &project.cfg.backends {
+        if b.runtime != rd_config::Runtime::Node || measured.contains(&b.name) {
+            continue;
+        }
+        let files = scan
+            .backends
+            .iter()
+            .find(|(n, _)| *n == b.name)
+            .map_or(0, |(_, fs)| fs.len());
+        let Some(st) = stats.get(&b.name).filter(|s| s.seen > 0) else {
+            continue;
+        };
+        if files == 0 {
+            continue;
+        }
+        unmapped += st.next_server_unmapped;
+        parts.push(format!(
+            "backend `{}`: none of the {} scripts V8 ran is one of its {} or has a source map that names one",
+            b.name,
+            st.seen,
+            super::count(files, "scanned file")
+        ));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let mut msg = format!(
+        "{}, so its blocks count as not run. Check that `root` holds the code the server runs, and that RelicDig measures the process that serves requests: when a launcher forks the server, set `backend[].process` to a glob on the server's main script",
+        parts.join("; ")
+    );
+    if unmapped > 0 {
+        msg.push_str(&format!(
+            ". {} under .next/server have no source map: for `next build --webpack`, set `experimental.serverSourceMaps: true` in next.config and build again",
+            super::count(unmapped as usize, "script")
+        ));
+    }
+    Some(msg)
 }
 
 fn tier_blocks(scan: &ProjectScan, cov: &BTreeMap<String, FileCoverage>) -> (usize, usize) {
@@ -281,6 +445,9 @@ struct Ctx<'a> {
     /// `--repeat`: runs per test.
     repeats: u32,
     workers: u32,
+    remaps: RemapCache,
+    /// Backends whose V8 scripts matched a scanned file in some test.
+    measured: Mutex<HashSet<String>>,
 }
 
 /// What happened to one test, plus whether the backend crashed during it.
@@ -389,9 +556,17 @@ async fn end_test(
         let _ = writeln!(f, "{stem} browser blocks hit: {}", window.hits.len());
     }
 
-    let coverage = match warnings.lock() {
-        Ok(mut w) => correlate(cx.scan, cx.texts, &window, &snapshot, &mut w),
-        Err(_) => BTreeMap::new(),
+    let coverage = match (warnings.lock(), cx.measured.lock()) {
+        (Ok(mut w), Ok(mut m)) => {
+            let mut notes = Notes {
+                warnings: &mut w,
+                measured: &mut m,
+            };
+            correlate(
+                cx.scan, cx.texts, &window, &snapshot, &cx.remaps, &mut notes,
+            )
+        }
+        _ => BTreeMap::new(),
     };
     TestRun {
         result: TestResult {
@@ -573,6 +748,8 @@ struct Shared {
     frontend_stats: Mutex<rd_gateway::FrontendStats>,
     /// Lines to print once the stacks are down (`docker.keep`).
     notices: Mutex<Vec<String>>,
+    /// Script counts per Node backend, over all workers.
+    script_stats: Mutex<BTreeMap<String, ScriptStats>>,
 }
 
 impl Shared {
@@ -734,6 +911,11 @@ async fn retire(sh: &Shared, stack: Stack) {
     if let Some(n) = stack.docker.as_ref().and_then(|d| d.keep_notice()) {
         if let Ok(mut notices) = sh.notices.lock() {
             notices.push(n);
+        }
+    }
+    if let Ok(mut all) = sh.script_stats.lock() {
+        for (name, s) in stack.script_stats() {
+            *all.entry(name).or_default() += s;
         }
     }
     stack.stop().await;
@@ -1302,8 +1484,12 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
         super::count(scan.backend_files(), "backend file"),
         super::count(be_total, "block")
     ));
+    for n in &scan.notes {
+        out.line(&format!("      {n}"));
+    }
     out.event("scan_done", json!({ "frontend": { "files": scan.frontend.len(), "blocks": fe_total }, "backend": { "files": scan.backend_files(), "blocks": be_total } }));
     let texts = Texts::load(&project, &scan)?;
+    let scanned_sets = scan.scanned_sets(&project)?;
 
     let run_id = rd_model::new_run_id(time::OffsetDateTime::now_utc());
     let store = RunStore::create(&project.out_dir, &run_id)?;
@@ -1408,17 +1594,18 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
             receivers.push(None);
             None
         };
-        let (project, logs_dir, agents, dotnet, originals, docker) = (
+        let (project, logs_dir, agents, dotnet, originals, docker, sets) = (
             &project,
             &logs_dir,
             &agents,
             &dotnet,
             &originals,
             docker.as_ref(),
+            &scanned_sets,
         );
         starts.push(async move {
             Stack::start(
-                project, w, logs_dir, agents, &nonce, dotnet, originals, tx, docker,
+                project, w, logs_dir, agents, &nonce, dotnet, originals, tx, docker, sets,
             )
             .await
         });
@@ -1526,6 +1713,8 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
             .min(60),
         repeats,
         workers,
+        remaps: Mutex::new(HashMap::new()),
+        measured: Mutex::new(HashSet::new()),
     };
 
     let mut warnings: BTreeMap<(String, String), String> = BTreeMap::new();
@@ -1574,6 +1763,7 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
         late_requests: Default::default(),
         frontend_stats: Mutex::new(Default::default()),
         notices: Mutex::new(Vec::new()),
+        script_stats: Mutex::new(BTreeMap::new()),
     };
     let startup_ms = t0.elapsed().as_millis() as u64;
     // In `serve`, Ctrl+C ends the session normally rather than interrupting.
@@ -1699,6 +1889,11 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
         {
             warnings.insert((code.into(), String::new()), message);
         }
+    }
+    let measured = cx.measured.lock().map(|m| m.clone()).unwrap_or_default();
+    let script_stats = sh.script_stats.into_inner().unwrap_or_default();
+    if let Some(w) = not_measured(&project, &scan, &script_stats, &measured) {
+        warnings.insert(("backend_not_measured".into(), String::new()), w);
     }
     // Results in the listing's order, whichever worker ran them.
     let position: HashMap<&str, usize> = tests

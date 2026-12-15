@@ -14,7 +14,9 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub use ids::{block_id, file_id, new_run_id, sha12, sha256_hex, test_id};
+pub use ids::{
+    block_id, block_id_scoped, file_id, file_id_scoped, new_run_id, sha12, sha256_hex, test_id,
+};
 
 /// Current `results.json` schema version.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -92,6 +94,12 @@ pub struct FileRecord {
     /// Name of the backend this file belongs to (backend tier only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<String>,
+    /// Set when another record reports the same source file too (a Next.js
+    /// module that runs in the browser and on the server): this record's
+    /// file and block IDs are computed with this scope, e.g. `backend:next`.
+    /// The first role to report a file keeps the plain IDs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
     pub blocks: Vec<Block>,
     /// Lines that can be hit or missed (every other line is neutral).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

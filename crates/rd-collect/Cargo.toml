@@ -17,6 +17,7 @@ async-trait.workspace = true
 futures-util.workspace = true
 process-wrap.workspace = true
 rd-scan.workspace = true
+rd-srcmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
