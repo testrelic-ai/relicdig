@@ -1,16 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 TestRelic AI and RelicDig contributors
 
-//! Source map v3 for served bundles: find the map a script points at, decode
-//! its `mappings`, look up where generated code came from, and (for
-//! `frontend.keep_devtools_maps`) re-encode the map after counters were
-//! inserted.
+//! Source maps (v3): find the map a script points at, decode its `mappings`
+//! (an index map's `sections` come out as one flat map), look up where
+//! generated code came from, and (for `frontend.keep_devtools_maps`)
+//! re-encode the map after counters were inserted.
 //!
 //! Columns in source maps count UTF-16 code units; lines and columns are
 //! 0-based. The format is small enough that a dependency would add more than
 //! it saves.
 
 use serde_json::Value;
+
+/// Deepest nesting of index maps (an index map in a section) that is read.
+const MAX_DEPTH: u32 = 8;
+
+/// Most generated lines an index map may describe. A section's offset is a
+/// plain number, so without a limit a few bytes could ask for any amount of
+/// memory.
+const MAX_LINES: usize = 1 << 22;
 
 /// `(source index, original line, original column, name index)`.
 pub type OrigPos = (u32, u32, u32, Option<u32>);
@@ -24,15 +32,31 @@ pub struct Segment {
 }
 
 /// A decoded source map.
-#[derive(Debug, Clone)]
+///
+/// An index map comes out flat: the sections' sources, contents and names
+/// are concatenated in section order, and each section start becomes a
+/// barrier that [`SourceMap::lookup`] and [`SourceMap::lookup_shifted`] do
+/// not cross.
+#[derive(Debug, Clone, Default)]
 pub struct SourceMap {
+    /// The `sources` entries. In a flattened index map each section's own
+    /// `sourceRoot` is already applied.
     pub sources: Vec<String>,
+    /// `sourceRoot` of a flat map. None for a flattened index map.
     pub source_root: Option<String>,
+    /// `sourcesContent`, parallel to `sources` (None where missing).
     pub sources_content: Vec<Option<String>>,
     pub names: Vec<String>,
+    /// Parallel to `sources`: listed in `ignoreList` (or the older
+    /// `x_google_ignoreList`), i.e. code the bundler marks as not the app's.
+    pub ignored: Vec<bool>,
     /// One entry per generated line, segments sorted by column.
     pub lines: Vec<Vec<Segment>>,
-    /// The JSON as read, for re-encoding with the other fields kept.
+    /// Where each section of an index map starts, as sorted `(line, column)`.
+    /// Empty for a flat map.
+    barriers: Vec<(u32, u32)>,
+    /// A flat v3 map with the other fields kept, for re-encoding: the JSON as
+    /// read, or the flattened map for an index map.
     raw: Value,
 }
 
@@ -201,16 +225,196 @@ fn vlq_push(out: &mut String, v: i64) {
     }
 }
 
+/// Encode `mappings` from `(generated line, generated column, original)`
+/// sorted by line and column.
+fn encode_mappings(segments: impl IntoIterator<Item = (u32, u32, Option<OrigPos>)>) -> String {
+    let mut out = String::new();
+    let (mut src, mut oline, mut ocol, mut name) = (0i64, 0i64, 0i64, 0i64);
+    let mut cur_line = 0u32;
+    let mut prev_col = 0i64;
+    let mut first_on_line = true;
+    for (l, c, orig) in segments {
+        while cur_line < l {
+            out.push(';');
+            cur_line += 1;
+            prev_col = 0;
+            first_on_line = true;
+        }
+        if !first_on_line {
+            out.push(',');
+        }
+        first_on_line = false;
+        vlq_push(&mut out, i64::from(c) - prev_col);
+        prev_col = i64::from(c);
+        if let Some((s, ol, oc, n)) = orig {
+            vlq_push(&mut out, i64::from(s) - src);
+            vlq_push(&mut out, i64::from(ol) - oline);
+            vlq_push(&mut out, i64::from(oc) - ocol);
+            src = i64::from(s);
+            oline = i64::from(ol);
+            ocol = i64::from(oc);
+            if let Some(n) = n {
+                vlq_push(&mut out, i64::from(n) - name);
+                name = i64::from(n);
+            }
+        }
+    }
+    out
+}
+
 impl SourceMap {
-    /// Parse a v3 source map. Index maps (`sections`) are not supported.
+    /// Parse a v3 source map, flat or index. An index map (`sections`) is
+    /// flattened, nested index maps too; a section that points at a `url`
+    /// instead of holding its `map` makes the whole map unreadable (None).
     pub fn parse(json: &[u8]) -> Option<SourceMap> {
         let text = std::str::from_utf8(json).ok()?;
         // Some servers prefix maps with `)]}'` to defeat JSON hijacking.
         let text = text.strip_prefix(")]}'").unwrap_or(text);
         let raw: Value = serde_json::from_str(text).ok()?;
         if raw.get("sections").is_some() {
+            let mut map = SourceMap::index(&raw, 0)?;
+            map.raw = map.flat_json(raw.get("file"));
+            Some(map)
+        } else {
+            let mut map = SourceMap::flat(&raw)?;
+            map.raw = raw;
+            Some(map)
+        }
+    }
+
+    /// A flat map or an index map, without `raw`.
+    fn decode(value: &Value, depth: u32) -> Option<SourceMap> {
+        if value.get("sections").is_some() {
+            SourceMap::index(value, depth)
+        } else {
+            SourceMap::flat(value)
+        }
+    }
+
+    /// An index map: each section's map is moved to the section's offset
+    /// (its column applies to the section's first line only) and merged, and
+    /// each section start becomes a barrier. The top-level `sources` that
+    /// Turbopack writes next to `sections` is ignored.
+    fn index(raw: &Value, depth: u32) -> Option<SourceMap> {
+        if depth >= MAX_DEPTH {
             return None;
         }
+        let sections = raw["sections"].as_array()?;
+        let mut starts = Vec::with_capacity(sections.len());
+        for section in sections {
+            let offset = &section["offset"];
+            let line = u32::try_from(offset["line"].as_u64()?).ok()?;
+            let col = u32::try_from(offset["column"].as_u64()?).ok()?;
+            starts.push((line, col));
+        }
+        let mut sorted = starts.clone();
+        sorted.sort_unstable();
+        let mut out = SourceMap::default();
+        for (section, &start) in sections.iter().zip(&starts) {
+            // A section ends where the next one starts.
+            let end = sorted.get(sorted.partition_point(|&p| p <= start)).copied();
+            let map = SourceMap::decode(section.get("map")?, depth + 1)?;
+            out.append(map, start, end)?;
+        }
+        for line in &mut out.lines {
+            line.sort_by_key(|s| s.gen_col);
+        }
+        out.barriers.sort_unstable();
+        out.barriers.dedup();
+        Some(out)
+    }
+
+    /// Add one section's map, which starts at `start`. Its mappings at or
+    /// after `end` (the next section's start) are dropped. None when the map
+    /// would need more than [`MAX_LINES`] lines.
+    fn append(&mut self, map: SourceMap, start: (u32, u32), end: Option<(u32, u32)>) -> Option<()> {
+        let src_base = u32::try_from(self.sources.len()).ok()?;
+        let name_base = u32::try_from(self.names.len()).ok()?;
+        let (n_sources, n_names) = (map.sources.len(), map.names.len());
+        self.sources
+            .extend((0..n_sources).map(|i| map.source_path(i).unwrap_or_default()));
+        self.sources_content.extend(map.sources_content);
+        self.ignored.extend(map.ignored);
+        self.names.extend(map.names);
+        let moved = |(line, col): (u32, u32)| -> Option<(u32, u32)> {
+            let col = if line == 0 {
+                start.1.checked_add(col)?
+            } else {
+                col
+            };
+            Some((start.0.checked_add(line)?, col))
+        };
+        let before_end = |p: (u32, u32)| end.is_none_or(|e| p < e);
+        self.barriers.push(start);
+        for barrier in map.barriers {
+            let barrier = moved(barrier)?;
+            if before_end(barrier) {
+                self.barriers.push(barrier);
+            }
+        }
+        'lines: for (i, segments) in map.lines.into_iter().enumerate() {
+            for seg in segments {
+                let (line, gen_col) = moved((u32::try_from(i).ok()?, seg.gen_col))?;
+                if !before_end((line, gen_col)) {
+                    break 'lines;
+                }
+                // An index past the section's own lists is unmapped, so it
+                // cannot point into the next section's sources or names.
+                let orig = seg.orig.and_then(|(src, oline, ocol, name)| {
+                    if src as usize >= n_sources {
+                        return None;
+                    }
+                    let name = name
+                        .filter(|n| (*n as usize) < n_names)
+                        .and_then(|n| name_base.checked_add(n));
+                    Some((src_base.checked_add(src)?, oline, ocol, name))
+                });
+                let line = line as usize;
+                if line >= MAX_LINES {
+                    return None;
+                }
+                if self.lines.len() <= line {
+                    self.lines.resize_with(line + 1, Vec::new);
+                }
+                self.lines[line].push(Segment { gen_col, orig });
+            }
+        }
+        Some(())
+    }
+
+    /// This map as flat v3 JSON, for a flattened index map.
+    fn flat_json(&self, file: Option<&Value>) -> Value {
+        let mut o = serde_json::Map::new();
+        o.insert("version".into(), 3.into());
+        if let Some(file) = file {
+            o.insert("file".into(), file.clone());
+        }
+        o.insert("sources".into(), self.sources.clone().into());
+        if self.sources_content.iter().any(Option::is_some) {
+            let contents = self.sources_content.iter().map(|c| match c {
+                Some(c) => Value::String(c.clone()),
+                None => Value::Null,
+            });
+            o.insert("sourcesContent".into(), contents.collect());
+        }
+        o.insert("names".into(), self.names.clone().into());
+        let segments =
+            self.lines.iter().enumerate().flat_map(|(line, segs)| {
+                segs.iter().map(move |s| (line as u32, s.gen_col, s.orig))
+            });
+        o.insert("mappings".into(), encode_mappings(segments).into());
+        let ignored: Vec<Value> = (0..self.ignored.len())
+            .filter(|&i| self.ignored[i])
+            .map(Value::from)
+            .collect();
+        if !ignored.is_empty() {
+            o.insert("ignoreList".into(), ignored.into());
+        }
+        Value::Object(o)
+    }
+
+    /// A flat map, without `raw`.
+    fn flat(raw: &Value) -> Option<SourceMap> {
         let strings = |key: &str| -> Vec<String> {
             raw[key]
                 .as_array()
@@ -223,10 +427,20 @@ impl SourceMap {
         };
         let sources = strings("sources");
         let names = strings("names");
-        let sources_content = raw["sourcesContent"]
+        let mut sources_content: Vec<Option<String>> = raw["sourcesContent"]
             .as_array()
             .map(|a| a.iter().map(|v| v.as_str().map(str::to_string)).collect())
             .unwrap_or_default();
+        sources_content.resize(sources.len(), None);
+        let mut ignored = vec![false; sources.len()];
+        for key in ["ignoreList", "x_google_ignoreList"] {
+            let listed = raw[key].as_array().into_iter().flatten();
+            for i in listed.filter_map(Value::as_u64) {
+                if let Some(slot) = usize::try_from(i).ok().and_then(|i| ignored.get_mut(i)) {
+                    *slot = true;
+                }
+            }
+        }
         let source_root = raw["sourceRoot"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -279,19 +493,44 @@ impl SourceMap {
             source_root,
             sources_content,
             names,
+            ignored,
             lines,
-            raw,
+            barriers: Vec::new(),
+            raw: Value::Null,
         })
+    }
+
+    /// The columns `[from, to)` of the section that holds generated
+    /// `(line, col)`, on that line. The whole line for a flat map.
+    fn section_on_line(&self, line: u32, col: u32) -> (u32, u32) {
+        let i = self.barriers.partition_point(|&b| b <= (line, col));
+        let from = match i.checked_sub(1).map(|j| self.barriers[j]) {
+            Some((l, c)) if l == line => c,
+            _ => 0,
+        };
+        let to = match self.barriers.get(i) {
+            Some(&(l, c)) if l == line => c,
+            _ => u32::MAX,
+        };
+        (from, to)
     }
 
     /// Where generated `(line, col)` came from: the nearest mapping at or
     /// before it on the same line, else the first one after it on that line.
-    /// Returns `(source index, original line, original column)`.
+    /// In a flattened index map neither search leaves the section that holds
+    /// `(line, col)`. Returns `(source index, original line, original column)`.
     pub fn lookup(&self, line: u32, col: u32) -> Option<(u32, u32, u32)> {
         let segs = self.lines.get(line as usize)?;
+        let (from, to) = self.section_on_line(line, col);
+        let first = segs.partition_point(|s| s.gen_col < from);
         let i = segs.partition_point(|s| s.gen_col <= col);
-        let before = segs[..i].iter().rev().find_map(|s| s.orig);
-        let found = before.or_else(|| segs[i..].iter().find_map(|s| s.orig))?;
+        let before = segs[first..i].iter().rev().find_map(|s| s.orig);
+        let found = before.or_else(|| {
+            segs[i..]
+                .iter()
+                .take_while(|s| s.gen_col < to)
+                .find_map(|s| s.orig)
+        })?;
         Some((found.0, found.1, found.2))
     }
 
@@ -300,10 +539,17 @@ impl SourceMap {
     /// transform copied unchanged (TypeScript with its types stripped).
     pub fn lookup_shifted(&self, line: u32, col: u32) -> Option<(u32, u32, u32)> {
         let segs = self.lines.get(line as usize)?;
+        let (from, _) = self.section_on_line(line, col);
+        let first = segs.partition_point(|s| s.gen_col < from);
         let i = segs.partition_point(|s| s.gen_col <= col);
-        let seg = segs[..i].iter().rev().find(|s| s.orig.is_some())?;
+        let seg = segs[first..i].iter().rev().find(|s| s.orig.is_some())?;
         let (src, oline, ocol, _) = seg.orig?;
         Some((src, oline, ocol + (col - seg.gen_col)))
+    }
+
+    /// Whether source `index` is in the map's ignore list.
+    pub fn is_ignored(&self, index: usize) -> bool {
+        self.ignored.get(index).copied().unwrap_or(false)
     }
 
     /// The source entry with `sourceRoot` applied, as the map gives it.
@@ -332,39 +578,8 @@ impl SourceMap {
             }
         }
         moved.sort_by_key(|m| (m.0, m.1));
-        let mut out = String::new();
-        let (mut src, mut oline, mut ocol, mut name) = (0i64, 0i64, 0i64, 0i64);
-        let mut cur_line = 0u32;
-        let mut prev_col = 0i64;
-        let mut first_on_line = true;
-        for (l, c, orig) in moved {
-            while cur_line < l {
-                out.push(';');
-                cur_line += 1;
-                prev_col = 0;
-                first_on_line = true;
-            }
-            if !first_on_line {
-                out.push(',');
-            }
-            first_on_line = false;
-            vlq_push(&mut out, i64::from(c) - prev_col);
-            prev_col = i64::from(c);
-            if let Some((s, ol, oc, n)) = orig {
-                vlq_push(&mut out, i64::from(s) - src);
-                vlq_push(&mut out, i64::from(ol) - oline);
-                vlq_push(&mut out, i64::from(oc) - ocol);
-                src = i64::from(s);
-                oline = i64::from(ol);
-                ocol = i64::from(oc);
-                if let Some(n) = n {
-                    vlq_push(&mut out, i64::from(n) - name);
-                    name = i64::from(n);
-                }
-            }
-        }
         let mut raw = self.raw.clone();
-        raw["mappings"] = Value::String(out);
+        raw["mappings"] = Value::String(encode_mappings(moved));
         raw
     }
 }
@@ -505,5 +720,249 @@ mod tests {
         assert_eq!(m.source_path(0).as_deref(), Some("/src/a.ts"));
         assert_eq!(m.source_path(1).as_deref(), Some("/abs/b.ts"));
         assert_eq!(m.source_path(2).as_deref(), Some("webpack://x/c.ts"));
+    }
+
+    fn seg(gen_col: u32, orig: Option<OrigPos>) -> Segment {
+        Segment { gen_col, orig }
+    }
+
+    /// Re-encode `m` unchanged and parse the result.
+    fn reparsed(m: &SourceMap) -> (Value, SourceMap) {
+        let flat = m.rewritten(|l, c| (l, c));
+        let again = SourceMap::parse(&serde_json::to_vec(&flat).unwrap()).unwrap();
+        (flat, again)
+    }
+
+    #[test]
+    fn index_maps_are_flattened() {
+        // Section 0 at line 1, column 4, with its own sourceRoot and only one
+        // of its two contents; section 1 at line 3 with an older-style ignore
+        // list. The top-level `sources: []` is what Turbopack writes.
+        let m = SourceMap::parse(
+            br#"{"version":3,"file":"out.js","sources":[],"sections":[
+              {"offset":{"line":1,"column":4},"map":{"version":3,"sourceRoot":"src/",
+                "sources":["a.ts","b.ts"],"sourcesContent":["a"],"names":["x","y"],
+                "mappings":"AAAAA,EAAEC;ACAA"}},
+              {"offset":{"line":3,"column":0},"map":{"version":3,"sources":["lib.js"],
+                "names":["z"],"mappings":"AAAAA","x_google_ignoreList":[0]}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(m.sources, ["src/a.ts", "src/b.ts", "lib.js"]);
+        assert_eq!(m.source_root, None);
+        assert_eq!(m.source_path(0).as_deref(), Some("src/a.ts"));
+        assert_eq!(m.sources_content, [Some("a".to_string()), None, None]);
+        assert_eq!(m.names, ["x", "y", "z"]);
+        assert_eq!(m.ignored, [false, false, true]);
+        assert!(m.lines[0].is_empty());
+        // The offset's column applies to the section's first line only.
+        assert_eq!(
+            m.lines[1],
+            [
+                seg(4, Some((0, 0, 0, Some(0)))),
+                seg(6, Some((0, 0, 2, Some(1))))
+            ]
+        );
+        assert_eq!(m.lines[2], [seg(0, Some((1, 0, 2, None)))]);
+        // Source and name indexes are moved past the earlier sections'.
+        assert_eq!(m.lines[3], [seg(0, Some((2, 0, 0, Some(2))))]);
+        assert_eq!(m.lookup(1, 7), Some((0, 0, 2)));
+        assert_eq!(m.lookup(2, 5), Some((1, 0, 2)));
+
+        // Re-encoding gives a flat map with the same content.
+        let (flat, again) = reparsed(&m);
+        assert!(flat.get("sections").is_none());
+        assert_eq!(flat["file"], "out.js");
+        assert_eq!(flat["sourcesContent"], serde_json::json!(["a", null, null]));
+        assert_eq!(flat["ignoreList"], serde_json::json!([2]));
+        assert_eq!(again.sources, m.sources);
+        assert_eq!(again.sources_content, m.sources_content);
+        assert_eq!(again.names, m.names);
+        assert_eq!(again.ignored, m.ignored);
+        assert_eq!(again.lines, m.lines);
+    }
+
+    #[test]
+    fn section_starts_are_barriers() {
+        // Three sections on line 0, as in production chunks. The middle one
+        // is module wrapper code: one unmapped segment and no sources.
+        let m = SourceMap::parse(
+            br#"{"version":3,"sections":[
+              {"offset":{"line":0,"column":0},"map":{"version":3,"sources":["a.ts"],"mappings":"AAAA,EAAE"}},
+              {"offset":{"line":0,"column":10},"map":{"version":3,"sources":[],"mappings":"A"}},
+              {"offset":{"line":0,"column":20},"map":{"version":3,"sources":["b.ts"],"mappings":"AAAA"}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(m.lookup(0, 3), Some((0, 0, 2)));
+        assert_eq!(m.lookup(0, 9), Some((0, 0, 2)));
+        // Without the barrier at column 10 these would borrow a.ts's mapping.
+        assert_eq!(m.lookup(0, 12), None);
+        assert_eq!(m.lookup(0, 19), None);
+        assert_eq!(m.lookup_shifted(0, 12), None);
+        assert_eq!(m.lookup(0, 20), Some((1, 0, 0)));
+        assert_eq!(m.lookup_shifted(0, 25), Some((1, 0, 5)));
+
+        // The search forward stops at the next section too.
+        let m = SourceMap::parse(
+            br#"{"version":3,"sections":[
+              {"offset":{"line":0,"column":0},"map":{"version":3,"sources":[],"mappings":"A"}},
+              {"offset":{"line":0,"column":5},"map":{"version":3,"sources":["a.ts"],"mappings":"AAAA"}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(m.lookup(0, 2), None);
+        assert_eq!(m.lookup(0, 5), Some((0, 0, 0)));
+
+        // A flat map keeps the old rule: unmapped code takes the mapping
+        // before it on the line.
+        let m = SourceMap::parse(br#"{"version":3,"sources":["a.ts"],"mappings":"AAAA,K"}"#);
+        assert_eq!(m.unwrap().lookup(0, 7), Some((0, 0, 0)));
+    }
+
+    #[test]
+    fn mappings_past_the_next_section_are_dropped() {
+        // Section 0's second segment (column 10) runs into section 1 (column 8).
+        let m = SourceMap::parse(
+            br#"{"version":3,"sections":[
+              {"offset":{"line":0,"column":0},"map":{"version":3,"sources":["a.ts"],"mappings":"AAAA,UAAU;AACA"}},
+              {"offset":{"line":0,"column":8},"map":{"version":3,"sources":["b.ts"],"mappings":"AAAA"}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            m.lines,
+            [[seg(0, Some((0, 0, 0, None))), seg(8, Some((1, 0, 0, None)))]]
+        );
+    }
+
+    #[test]
+    fn nested_url_and_broken_index_maps() {
+        // A nested index map is flattened as well; the offsets add up.
+        let m = SourceMap::parse(
+            br#"{"version":3,"sections":[{"offset":{"line":1,"column":2},"map":
+              {"version":3,"sections":[{"offset":{"line":0,"column":3},"map":
+                {"version":3,"sources":["a.ts"],"mappings":"AAAA;AACA"}}]}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(m.lines[1], [seg(5, Some((0, 0, 0, None)))]);
+        assert_eq!(m.lines[2], [seg(0, Some((0, 1, 0, None)))]);
+        assert_eq!(m.barriers, [(1, 2), (1, 5)]);
+
+        // A source index past the section's own sources stays unmapped: it
+        // must not point at the next section's source.
+        let m = SourceMap::parse(
+            br#"{"version":3,"sections":[
+              {"offset":{"line":0,"column":0},"map":{"version":3,"sources":["a.ts"],"mappings":"ACAA"}},
+              {"offset":{"line":1,"column":0},"map":{"version":3,"sources":["b.ts"],"mappings":"AAAA"}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(m.lines[0], [seg(0, None)]);
+
+        let empty = SourceMap::parse(br#"{"version":3,"sections":[]}"#).unwrap();
+        assert!(empty.sources.is_empty() && empty.lines.is_empty());
+        for bad in [
+            // A section that points at another file.
+            r#"{"version":3,"sections":[{"offset":{"line":0,"column":0},"url":"a.js.map"}]}"#,
+            r#"{"version":3,"sections":[{"map":{"version":3,"sources":[],"mappings":""}}]}"#,
+            r#"{"version":3,"sections":[{"offset":{"line":-1,"column":0},"map":{"version":3,"sources":[],"mappings":""}}]}"#,
+            r#"{"version":3,"sections":{}}"#,
+            // Code on line four billion.
+            r#"{"version":3,"sections":[{"offset":{"line":4000000000,"column":0},"map":{"version":3,"sources":["a"],"mappings":"AAAA"}}]}"#,
+        ] {
+            assert!(SourceMap::parse(bad.as_bytes()).is_none(), "{bad}");
+        }
+        // A far offset with nothing to map costs nothing.
+        let far = r#"{"version":3,"sections":[{"offset":{"line":4000000000,"column":0},"map":{"version":3,"sources":[],"mappings":""}}]}"#;
+        assert!(SourceMap::parse(far.as_bytes()).unwrap().lines.is_empty());
+    }
+
+    #[test]
+    fn ignore_lists_of_flat_maps() {
+        let m = SourceMap::parse(
+            br#"{"version":3,"sources":["a.js","b.js","c.js"],"mappings":"","ignoreList":[1,7],"x_google_ignoreList":[2]}"#,
+        )
+        .unwrap();
+        assert_eq!(m.ignored, [false, true, true]);
+        assert!(m.is_ignored(1) && !m.is_ignored(0) && !m.is_ignored(99));
+        assert_eq!(m.sources_content, [None, None, None]);
+    }
+
+    /// `(line, UTF-16 column)` of the first `needle` in `js`.
+    fn at(js: &str, needle: &str) -> (u32, u32) {
+        position(js, &line_starts(js), js.find(needle).expect(needle))
+    }
+
+    /// File name and trimmed original line that `needle` in `js` maps to.
+    fn origin<'a>(m: &'a SourceMap, js: &str, needle: &str) -> (&'a str, &'a str) {
+        let (line, col) = at(js, needle);
+        let (src, oline, _) = m.lookup(line, col).expect(needle);
+        let content = m.sources_content[src as usize].as_deref().unwrap();
+        let name = m.sources[src as usize].rsplit('/').next().unwrap();
+        (name, content.lines().nth(oline as usize).unwrap().trim())
+    }
+
+    #[test]
+    fn real_turbopack_client_chunk() {
+        // `next build` (Turbopack, Next.js 16.5.1) with
+        // `productionBrowserSourceMaps`: a one-line chunk and an index map with
+        // two sections on line 0; the second is one unmapped segment.
+        let js = include_str!("../testdata/turbopack-client.js");
+        let m = SourceMap::parse(include_bytes!("../testdata/turbopack-client.js.map")).unwrap();
+        assert_eq!(
+            m.sources,
+            [
+                "turbopack:///[project]/app/Cart.tsx",
+                "turbopack:///[project]/app/Help.tsx"
+            ]
+        );
+        assert_eq!(m.ignored, [false, false]);
+        assert!(m.sources_content.iter().all(Option::is_some));
+        assert_eq!(
+            origin(&m, js, "function e(){"),
+            ("Help.tsx", "export default function Help() {")
+        );
+        assert_eq!(
+            origin(&m, js, "for(let c=0;c<d.length"),
+            (
+                "Help.tsx",
+                "for (let i = 0; i < TIPS.length && i < limit; i++) {"
+            )
+        );
+        assert_eq!(
+            origin(&m, js, "()=>{p(!0)}"),
+            ("Cart.tsx", "useEffect(() => {")
+        );
+        // The chunk's closing `]);` is the second section, which maps nothing.
+        let (line, col) = at(js, "],70111)}]);");
+        assert!(m.lookup(line, col).is_some());
+        assert_eq!(m.lookup(line, col + 9), None);
+        assert_eq!(m.lookup_shifted(line, col + 9), None);
+    }
+
+    #[test]
+    fn real_turbopack_server_chunk() {
+        // A `next build` server chunk: ten sections on line 0, some with an
+        // empty or a one-field mapping, sources relative to the map, and a
+        // generated client-reference proxy in `ignoreList`.
+        let js = include_str!("../testdata/turbopack-server.js");
+        let m = SourceMap::parse(include_bytes!("../testdata/turbopack-server.js.map")).unwrap();
+        assert_eq!(m.sources.len(), 2);
+        assert!(m.sources[0].starts_with("../../../../app/Cart.tsx/__nextjs-internal-proxy.mjs"));
+        assert_eq!(m.sources[1], "../../../../app/page.tsx");
+        assert_eq!(m.ignored, [true, false]);
+        assert_eq!(
+            origin(&m, js, "function(){let a=new Date"),
+            ("page.tsx", "export default function Page() {")
+        );
+        let (line, col) = at(js, "throw Error");
+        assert_eq!(m.lookup(line, col).map(|p| p.0), Some(0));
+        // Module wrappers between the sections map to nothing. Without the
+        // barriers they would borrow the proxy's last mapping.
+        for needle in ["31092,a=>", "var b=a.i(12047)", "93695,", "26030,"] {
+            let (line, col) = at(js, needle);
+            assert_eq!(m.lookup(line, col), None, "{needle}");
+        }
+        let (flat, again) = reparsed(&m);
+        assert!(flat.get("sections").is_none());
+        assert_eq!(flat["ignoreList"], serde_json::json!([0]));
+        assert_eq!(again.lines, m.lines);
+        assert_eq!(again.sources, m.sources);
     }
 }
