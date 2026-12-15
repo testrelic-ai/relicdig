@@ -74,7 +74,9 @@ pub fn render(results: &Results, base: Option<&Path>, timestamp: u64) -> String 
         packages.entry(pkg).or_default().push(f);
     }
 
-    let mut totals = (0usize, 0usize, 0usize, 0usize); // lines covered, valid, branches covered, valid
+    // The run's totals count a line once, even when two tiers report its
+    // file: (path, line) -> (hits in any tier, branch blocks, branch blocks hit).
+    let mut totals: BTreeMap<(String, u32), (bool, usize, usize)> = BTreeMap::new();
     let mut body = String::new();
     for (pkg, files) in &packages {
         let mut p_tot = (0usize, 0usize, 0usize, 0usize);
@@ -88,6 +90,10 @@ pub fn render(results: &Results, base: Option<&Path>, timestamp: u64) -> String 
             let bv: usize = lines.by_line.values().map(|(_, n, _)| *n).sum();
             p_tot = (p_tot.0 + lc, p_tot.1 + lv, p_tot.2 + bc, p_tot.3 + bv);
             let path = display_path(results, f, base);
+            for (l, (h, n, bh)) in &lines.by_line {
+                let t = totals.entry((path.clone(), *l)).or_insert((false, 0, 0));
+                *t = (t.0 || *h > 0, t.1.max(*n), t.2.max(*bh));
+            }
             let class_name = f
                 .path
                 .rsplit_once('.')
@@ -139,12 +145,6 @@ pub fn render(results: &Results, base: Option<&Path>, timestamp: u64) -> String 
             classes.push_str("          </lines>\n");
             classes.push_str("        </class>\n");
         }
-        totals = (
-            totals.0 + p_tot.0,
-            totals.1 + p_tot.1,
-            totals.2 + p_tot.2,
-            totals.3 + p_tot.3,
-        );
         let _ = writeln!(
             body,
             "    <package name=\"{}\" line-rate=\"{}\" branch-rate=\"{}\" complexity=\"0\">",
@@ -158,6 +158,12 @@ pub fn render(results: &Results, base: Option<&Path>, timestamp: u64) -> String 
         body.push_str("    </package>\n");
     }
 
+    let totals = (
+        totals.values().filter(|(h, _, _)| *h).count(),
+        totals.len(),
+        totals.values().map(|(_, _, bh)| bh).sum::<usize>(),
+        totals.values().map(|(_, n, _)| n).sum::<usize>(),
+    );
     let mut out = String::new();
     out.push_str("<?xml version=\"1.0\" ?>\n");
     out.push_str(
@@ -322,5 +328,22 @@ mod tests {
             }
         }
         assert!(stack.is_empty());
+    }
+
+    /// Each tier keeps its class; the run's totals count a path's line once.
+    #[test]
+    fn totals_count_a_file_in_two_tiers_once() {
+        let xml = render(&fixture::overlap(), None, 0);
+        assert_eq!(xml.matches("filename=\"/repo/app/shared.ts\"").count(), 2);
+        assert!(xml.contains("<package name=\"frontend.local\""));
+        assert!(xml.contains("<package name=\"backend.next\""));
+        // shared.ts: 5 lines, all run by some tier; route.ts: 2 lines.
+        // One branch block (`if (big)` on line 3), run on the server.
+        assert!(
+            xml.contains(
+                "lines-covered=\"7\" lines-valid=\"7\" branches-covered=\"1\" branches-valid=\"1\""
+            ),
+            "{xml}"
+        );
     }
 }
