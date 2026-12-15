@@ -194,17 +194,19 @@ pub fn data_url(url: &str) -> Option<Vec<u8>> {
     }
 }
 
-/// Decode one segment's base64 VLQ fields.
+/// Decode one segment's base64 VLQ fields. A value past 2^55 (no real map
+/// comes near) makes the segment unreadable.
 fn vlq_fields(seg: &str) -> Option<Vec<i64>> {
     let mut out = Vec::with_capacity(5);
     let mut value: i64 = 0;
     let mut shift = 0;
     for &c in seg.as_bytes() {
         let digit = i64::from(b64_value(c)?);
-        value += (digit & 31) << shift;
+        // shift <= 50 here, so this stays below 2^56.
+        value |= (digit & 31) << shift;
         if digit & 32 != 0 {
             shift += 5;
-            if shift > 60 {
+            if shift > 50 {
                 return None;
             }
         } else {
@@ -456,6 +458,9 @@ impl SourceMap {
         let mappings = raw["mappings"].as_str()?;
         let mut lines = Vec::new();
         let (mut src, mut line, mut col, mut name) = (0i64, 0i64, 0i64, 0i64);
+        // Running sums of VLQ deltas: checked, since a broken map can make
+        // them overflow. A value outside u32 makes that position unmapped.
+        let u32_of = |v: i64| u32::try_from(v).ok();
         for text_line in mappings.split(';') {
             let mut gen_col = 0i64;
             let mut segs = Vec::new();
@@ -464,33 +469,26 @@ impl SourceMap {
                 if f.is_empty() {
                     continue;
                 }
-                gen_col += f[0];
+                gen_col = gen_col.checked_add(f[0])?;
                 let orig = if f.len() >= 4 {
-                    src += f[1];
-                    line += f[2];
-                    col += f[3];
+                    src = src.checked_add(f[1])?;
+                    line = line.checked_add(f[2])?;
+                    col = col.checked_add(f[3])?;
                     let n = if f.len() >= 5 {
-                        name += f[4];
+                        name = name.checked_add(f[4])?;
                         Some(name)
                     } else {
                         None
                     };
-                    (src >= 0 && line >= 0 && col >= 0).then(|| {
-                        (
-                            src as u32,
-                            line as u32,
-                            col as u32,
-                            n.filter(|n| *n >= 0).map(|n| n as u32),
-                        )
-                    })
+                    match (u32_of(src), u32_of(line), u32_of(col)) {
+                        (Some(s), Some(l), Some(c)) => Some((s, l, c, n.and_then(u32_of))),
+                        _ => None,
+                    }
                 } else {
                     None
                 };
-                if gen_col >= 0 {
-                    segs.push(Segment {
-                        gen_col: gen_col as u32,
-                        orig,
-                    });
+                if let Some(gen_col) = u32_of(gen_col) {
+                    segs.push(Segment { gen_col, orig });
                 }
             }
             segs.sort_by_key(|s| s.gen_col);
@@ -532,9 +530,9 @@ impl SourceMap {
         let (from, to) = self.section_on_line(line, col);
         let first = segs.partition_point(|s| s.gen_col < from);
         let i = segs.partition_point(|s| s.gen_col <= col);
-        let before = segs[first..i].iter().rev().find_map(|s| s.orig);
+        let before = segs.get(first..i)?.iter().rev().find_map(|s| s.orig);
         let found = before.or_else(|| {
-            segs[i..]
+            segs.get(i..)?
                 .iter()
                 .take_while(|s| s.gen_col < to)
                 .find_map(|s| s.orig)
@@ -545,14 +543,19 @@ impl SourceMap {
     /// Like [`SourceMap::lookup`], but from the nearest mapping at or before
     /// `col` on the line, moved on by the distance to it: exact for code the
     /// transform copied unchanged (TypeScript with its types stripped).
+    /// None when the moved column would not fit (a broken map).
     pub fn lookup_shifted(&self, line: u32, col: u32) -> Option<(u32, u32, u32)> {
         let segs = self.lines.get(line as usize)?;
         let (from, _) = self.section_on_line(line, col);
         let first = segs.partition_point(|s| s.gen_col < from);
         let i = segs.partition_point(|s| s.gen_col <= col);
-        let seg = segs[first..i].iter().rev().find(|s| s.orig.is_some())?;
-        let (src, oline, ocol, _) = seg.orig?;
-        Some((src, oline, ocol + (col - seg.gen_col)))
+        let seg = segs
+            .get(first..i)?
+            .iter()
+            .rev()
+            .find(|s| s.orig.is_some())?;
+        let (src, oline, ocol) = seg.orig.map(|(s, l, c, _)| (s, l, c))?;
+        Some((src, oline, ocol.checked_add(col.checked_sub(seg.gen_col)?)?))
     }
 
     /// Whether source `index` is in the map's ignore list.
@@ -1085,6 +1088,72 @@ mod tests {
         // A far offset with nothing to map costs nothing.
         let far = r#"{"version":3,"sections":[{"offset":{"line":4000000000,"column":0},"map":{"version":3,"sources":[],"mappings":""}}]}"#;
         assert!(SourceMap::parse(far.as_bytes()).unwrap().lines.is_empty());
+    }
+
+    fn one_vlq(v: i64) -> String {
+        let mut s = String::new();
+        vlq_push(&mut s, v);
+        s
+    }
+
+    /// `mappings` with these VLQ values, one segment.
+    fn one_segment(fields: &[i64]) -> String {
+        let mut m = String::new();
+        for &v in fields {
+            vlq_push(&mut m, v);
+        }
+        format!(r#"{{"version":3,"sources":["a.ts"],"names":["n"],"mappings":"{m}"}}"#)
+    }
+
+    #[test]
+    fn huge_values_never_panic() {
+        // An original column near u32::MAX: shifting past it gives None.
+        let m =
+            SourceMap::parse(one_segment(&[0, 0, 0, i64::from(u32::MAX) - 1]).as_bytes()).unwrap();
+        assert_eq!(m.lookup(0, 0), Some((0, 0, u32::MAX - 1)));
+        assert_eq!(m.lookup_shifted(0, 1), Some((0, 0, u32::MAX)));
+        assert_eq!(m.lookup_shifted(0, 2), None);
+        assert_eq!(m.lookup_shifted(0, u32::MAX), None);
+        // Values past u32: that position is unmapped, the map still reads.
+        let past = i64::from(u32::MAX) + 5;
+        for fields in [
+            vec![past, 0, 0, 0],
+            vec![0, past, 0, 0],
+            vec![0, 0, past, 0],
+            vec![0, 0, 0, past],
+            vec![0, 0, 0, 0, past],
+            vec![0, -1, 0, 0],
+        ] {
+            let m = SourceMap::parse(one_segment(&fields).as_bytes()).unwrap();
+            assert!(m.lookup(0, 0).is_none_or(|p| p == (0, 0, 0)), "{fields:?}");
+            assert!(m.lookup_shifted(0, 9).is_none_or(|p| p == (0, 0, 9)));
+            let _ = m.rewritten(|l, c| (l, c));
+        }
+        // Sums of large deltas that would overflow i64, and VLQ runs that
+        // are too long: the map is unreadable.
+        let big = (1i64 << 53) + 1;
+        assert_eq!(vlq_fields(&one_vlq(big)), Some(vec![big]));
+        let mut many = String::new();
+        for _ in 0..1100 {
+            vlq_push(&mut many, big);
+            many.push(',');
+        }
+        let json = format!(r#"{{"version":3,"sources":[],"mappings":"{many}"}}"#);
+        assert!(SourceMap::parse(json.as_bytes()).is_none());
+        let long = format!(
+            r#"{{"version":3,"sources":[],"mappings":"{}A"}}"#,
+            "/".repeat(20)
+        );
+        assert!(SourceMap::parse(long.as_bytes()).is_none());
+        assert_eq!(vlq_fields(&"/".repeat(13)), None);
+        // An index map whose offset plus a column passes u32: unreadable.
+        let wide = r#"{"version":3,"sections":[{"offset":{"line":0,"column":4294967295},"map":{"version":3,"sources":["a"],"mappings":"CAAA"}}]}"#;
+        assert!(SourceMap::parse(wide.as_bytes()).is_none());
+        // Positions far past the text.
+        let starts = line_starts("ab\ncd");
+        assert_eq!(byte_at("ab\ncd", &starts, u32::MAX, u32::MAX), None);
+        assert_eq!(byte_at("ab\ncd", &starts, 1, u32::MAX), Some(5));
+        assert_eq!(position("ab\ncd", &starts, usize::MAX), (1, 2));
     }
 
     #[test]
