@@ -126,6 +126,10 @@ impl Original {
 pub struct Originals {
     files: Vec<Original>,
     by_key: HashMap<String, usize>,
+    /// The same files by their real path, where it differs: a project
+    /// reached through a symbolic link, whose dev server names the real path
+    /// (`/private/tmp/…` on macOS for `/tmp/…`).
+    by_real: HashMap<String, usize>,
 }
 
 impl Originals {
@@ -133,7 +137,15 @@ impl Originals {
     pub fn new(files: Vec<(PathBuf, ScannedFile, String)>) -> Originals {
         let mut o = Originals::default();
         for (path, file, text) in files {
-            o.by_key.insert(frontend::path_key(&path), o.files.len());
+            let i = o.files.len();
+            let key = frontend::path_key(&path);
+            if let Some(real) = frontend::real_path(&path) {
+                let real = frontend::path_key(&real);
+                if real != key {
+                    o.by_real.entry(real).or_insert(i);
+                }
+            }
+            o.by_key.insert(key, i);
             o.files.push(Original::new(path, file, text));
         }
         o
@@ -147,10 +159,23 @@ impl Originals {
         self.files.is_empty()
     }
 
+    /// The file at `path`, or whose real path `path` is.
     pub fn by_path(&self, path: &Path) -> Option<&Original> {
+        let key = frontend::path_key(path);
         self.by_key
-            .get(&frontend::path_key(path))
+            .get(&key)
+            .or_else(|| self.by_real.get(&key))
             .map(|i| &self.files[*i])
+    }
+
+    /// The file `path` is once symbolic links are resolved, when `path` goes
+    /// through one (reads the file system; for paths `by_path` did not find).
+    pub fn by_real_path(&self, path: &Path) -> Option<&Original> {
+        let real = frontend::real_path(path)?;
+        if frontend::path_key(&real) == frontend::path_key(path) {
+            return None;
+        }
+        self.by_path(&real)
     }
 
     /// The one file whose path ends with `suffix` (whole segments), if exactly one does.

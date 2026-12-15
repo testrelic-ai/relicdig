@@ -1246,6 +1246,7 @@ fn resolve_source<'a>(cfg: &'a ProxyConfig, base: &str, source: &str) -> Option<
             }
             o.by_path(Path::new(&p))
                 .or_else(|| host_path(cfg, &p).and_then(|h| o.by_path(&h)))
+                .or_else(|| o.by_real_path(Path::new(&p)))
         }
         SourceRef::ProjectRelative(rest) => {
             if in_node_modules(&rest) {
@@ -1270,6 +1271,7 @@ fn resolve_source<'a>(cfg: &'a ProxyConfig, base: &str, source: &str) -> Option<
             }
             o.by_path(Path::new(&p))
                 .or_else(|| host_path(cfg, &p).and_then(|h| o.by_path(&h)))
+                .or_else(|| o.by_real_path(Path::new(&p)))
                 .or_else(|| by_url_path(cfg, base, &p))
         }
         SourceRef::Relative(s) => by_url_path(cfg, base, &s),
@@ -1374,6 +1376,20 @@ async fn tunnel(inner: &Arc<Inner>, up: &Upstream, mut req: Request<Body>) -> Re
     *out.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
     *out.headers_mut() = resp_headers;
     out
+}
+
+/// `p` with symbolic links resolved, when it exists; without the `\\?\`
+/// prefix Windows puts on it.
+pub(crate) fn real_path(p: &Path) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(p).ok()?;
+    let s = real.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return Some(PathBuf::from(format!(r"\\{rest}")));
+    }
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        return Some(PathBuf::from(rest));
+    }
+    Some(real)
 }
 
 /// Normalised key for an absolute path: `/` separators, `.` and `..` resolved,
@@ -1564,5 +1580,66 @@ mod tests {
     fn path_keys_resolve_dots() {
         let k = path_key(Path::new("/a/b/../c/./d.ts"));
         assert_eq!(k, "/a/c/d.ts");
+    }
+
+    /// A folder link: a symbolic link, or a junction on Windows (which
+    /// needs no privilege). False when the system refuses.
+    fn link_dir(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link).is_ok()
+        }
+        #[cfg(windows)]
+        {
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .is_ok_and(|o| o.status.success())
+        }
+    }
+
+    #[test]
+    fn file_sources_resolve_through_a_linked_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = real_path(tmp.path()).unwrap();
+        let real = base.join("real");
+        std::fs::create_dir_all(real.join("app")).unwrap();
+        let text = "export function f() { return 1; }\n";
+        std::fs::write(real.join("app/Cart.tsx"), text).unwrap();
+        let link = base.join("link");
+        if !link_dir(&real, &link) {
+            eprintln!("cannot make a folder link here; skipped");
+            return;
+        }
+        let scanned = rd_scan::scan_source("web", "app/Cart.tsx", Lang::Tsx, text).unwrap();
+        // The config reaches the project through the link and the dev server
+        // names the real path (macOS `/tmp`), and the other way round.
+        for (scanned_at, served_as) in [(&link, &real), (&real, &link)] {
+            let originals = crate::Originals::new(vec![(
+                scanned_at.join("app/Cart.tsx"),
+                scanned.clone(),
+                text.to_string(),
+            )]);
+            let cfg = ProxyConfig {
+                source_dir: scanned_at.clone(),
+                root: scanned_at.join("app"),
+                originals: std::sync::Arc::new(originals),
+                ..Default::default()
+            };
+            let file = served_as.join("app/Cart.tsx");
+            let file = file.to_string_lossy().replace('\\', "/");
+            for source in [
+                format!("file:///{}", file.trim_start_matches('/')),
+                file.clone(),
+            ] {
+                assert_eq!(
+                    resolved(&cfg, "/x.js", &source),
+                    Some("app/Cart.tsx".to_string()),
+                    "{source}"
+                );
+            }
+        }
     }
 }
