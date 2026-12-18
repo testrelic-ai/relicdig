@@ -295,13 +295,29 @@ impl SourceMap {
         Some((found.0, found.1, found.2))
     }
 
-    /// Like [`SourceMap::lookup`], but from the nearest mapping at or before
-    /// `col` on the line, moved on by the distance to it: exact for code the
-    /// transform copied unchanged (TypeScript with its types stripped).
+    /// Like [`SourceMap::lookup`], but an unmapped segment is an answer: when
+    /// the nearest segment at or before `col` maps nowhere (code the bundler
+    /// or a transform added), there is no original position. Use this to
+    /// attribute a block; `lookup` skips such code on purpose.
+    pub fn lookup_exact(&self, line: u32, col: u32) -> Option<(u32, u32, u32)> {
+        let segs = self.lines.get(line as usize)?;
+        let i = segs.partition_point(|s| s.gen_col <= col);
+        let seg = match i {
+            0 => segs.first()?,
+            _ => &segs[i - 1],
+        };
+        let (src, oline, ocol, _) = seg.orig?;
+        Some((src, oline, ocol))
+    }
+
+    /// The nearest segment at or before `col` on the line, moved on by the
+    /// distance to it: exact for code the transform copied unchanged
+    /// (TypeScript with its types stripped). `None` when that segment is
+    /// unmapped, so injected code never borrows an earlier position.
     pub fn lookup_shifted(&self, line: u32, col: u32) -> Option<(u32, u32, u32)> {
         let segs = self.lines.get(line as usize)?;
         let i = segs.partition_point(|s| s.gen_col <= col);
-        let seg = segs[..i].iter().rev().find(|s| s.orig.is_some())?;
+        let seg = segs[..i].last()?;
         let (src, oline, ocol, _) = seg.orig?;
         Some((src, oline, ocol + (col - seg.gen_col)))
     }
@@ -455,6 +471,25 @@ mod tests {
             b"{}"
         );
         assert_eq!(data_url("data:application/json,%7B%7D").unwrap(), b"{}");
+    }
+
+    #[test]
+    fn unmapped_segments_stop_exact_and_shifted_lookups() {
+        // One line: col 0 -> a.ts (0,0); col 5 unmapped (an injected helper);
+        // col 10 -> a.ts (0,2).
+        let map = br#"{"version":3,"sources":["a.ts"],"names":[],"mappings":"AAAA,K,KAAE"}"#;
+        let m = SourceMap::parse(map).unwrap();
+        // Before the unmapped segment: mapped, and shifted by the distance.
+        assert_eq!(m.lookup_exact(0, 3), Some((0, 0, 0)));
+        assert_eq!(m.lookup_shifted(0, 3), Some((0, 0, 3)));
+        // Inside the injected code: no original position for a block...
+        assert_eq!(m.lookup_exact(0, 7), None);
+        assert_eq!(m.lookup_shifted(0, 7), None);
+        // ...while the probe lookup still skips back to mapped code.
+        assert_eq!(m.lookup(0, 7), Some((0, 0, 0)));
+        // After it, the next mapping takes over again.
+        assert_eq!(m.lookup_exact(0, 12), Some((0, 0, 2)));
+        assert_eq!(m.lookup_shifted(0, 12), Some((0, 0, 4)));
     }
 
     #[test]
