@@ -441,6 +441,55 @@ fn shop_vite_matches_golden() {
 }
 
 #[test]
+fn shop_vite_survives_a_dev_server_crash() {
+    if !enabled() {
+        eprintln!("skipped: set RELICDIG_E2E=1");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = tmp.path().join("dev-crash.marker");
+    let marker = marker.to_string_lossy().into_owned();
+    let (code, results) = run(
+        "shop-vite",
+        &["--filter", "coupon"],
+        &[("SHOP_DEV_CRASH_ONCE", &marker)],
+        &tmp.path().join("out"),
+    );
+    assert!(
+        std::path::Path::new(&marker).exists(),
+        "the drill crashed the dev server"
+    );
+    assert_eq!(code, 5, "a crashed dev server exits 5");
+    let tests = results["tests"].as_array().unwrap();
+    assert_eq!(tests.len(), 2);
+    assert_eq!(tests[0]["status"], "infra_error");
+    assert!(
+        tests[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("the frontend dev server exited during the test"),
+        "{}",
+        tests[0]["error"]
+    );
+    assert_eq!(
+        tests[1]["status"], "passed",
+        "the dev server restarted and the next test ran: {}",
+        tests[1]
+    );
+    let n = normalise(&results);
+    let after = n["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == tests[1]["title"])
+        .unwrap();
+    assert!(
+        after["frontend_blocks"].as_u64().unwrap() > 0,
+        "the restarted dev server's scripts are instrumented again: {after}"
+    );
+}
+
+#[test]
 fn shop_vite_hot_reloads_through_the_gateway() {
     if !enabled() {
         eprintln!("skipped: set RELICDIG_E2E=1");
