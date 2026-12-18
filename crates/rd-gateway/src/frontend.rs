@@ -112,6 +112,162 @@ fn set_host(headers: &mut HeaderMap, up: &Upstream) {
     }
 }
 
+/// Conditional request headers. They reach the dev server as sent, so
+/// pass-through assets revalidate; see [`proxy`] for scripts and pages.
+const CONDITIONAL: &[&str] = &[
+    "if-none-match",
+    "if-modified-since",
+    "if-match",
+    "if-unmodified-since",
+    "if-range",
+];
+
+/// Content codings [`decode`] can undo.
+const DECODABLE: &[&str] = &["gzip", "x-gzip", "deflate", "br", "identity"];
+
+/// The browser's `Accept-Encoding` with only the codings the gateway can
+/// decode, so a script or page it has to rewrite never arrives as, say, zstd,
+/// while everything else keeps its compression. `None` leaves the header out.
+fn decodable_accept_encoding(headers: &HeaderMap) -> Option<HeaderValue> {
+    let v = headers.get(header::ACCEPT_ENCODING)?.to_str().ok()?;
+    let kept: Vec<&str> = v
+        .split(',')
+        .map(str::trim)
+        .filter(|t| {
+            let name = t.split(';').next().unwrap_or_default().trim();
+            DECODABLE.iter().any(|d| name.eq_ignore_ascii_case(d))
+        })
+        .collect();
+    let kept = if kept.is_empty() {
+        "identity".to_string()
+    } else {
+        kept.join(", ")
+    };
+    HeaderValue::from_str(&kept).ok()
+}
+
+/// Could this request get an HTML page or a script of ours back? Decides
+/// whether a `304` to a conditional request is retried unconditionally: the
+/// browser may hold a copy from before the gateway rewrote (or could rewrite)
+/// it. Other files revalidate normally.
+fn may_be_rewritten(method: &Method, headers: &HeaderMap, path: &str) -> bool {
+    if method != Method::GET || library_path(path) {
+        return false;
+    }
+    let dest = headers
+        .get("sec-fetch-dest")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    if matches!(
+        dest,
+        "script" | "document" | "iframe" | "frame" | "worker" | "sharedworker" | "serviceworker"
+    ) {
+        return true;
+    }
+    let file = path.rsplit('/').next().unwrap_or_default();
+    match file.rsplit_once('.') {
+        None => true,
+        Some((_, ext)) => matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "js" | "mjs"
+                | "cjs"
+                | "jsx"
+                | "ts"
+                | "tsx"
+                | "mts"
+                | "cts"
+                | "vue"
+                | "svelte"
+                | "astro"
+                | "html"
+                | "htm"
+        ),
+    }
+}
+
+/// A body that replays bytes already read, then the rest of the stream:
+/// for a response too large to rewrite, after part of it was buffered.
+struct Prefixed {
+    prefix: Option<Bytes>,
+    rest: hyper::body::Incoming,
+}
+
+impl hyper::body::Body for Prefixed {
+    type Data = Bytes;
+    type Error = hyper::Error;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Bytes>, hyper::Error>>> {
+        if let Some(p) = self.prefix.take() {
+            return std::task::Poll::Ready(Some(Ok(hyper::body::Frame::data(p))));
+        }
+        std::pin::Pin::new(&mut self.rest).poll_frame(cx)
+    }
+}
+
+/// A response body read up to [`MAX_BODY`].
+enum Buffered {
+    Whole(Bytes),
+    /// Larger than the limit: what was read, and the rest still to come.
+    TooLarge(Prefixed),
+}
+
+async fn buffer(mut body: hyper::body::Incoming) -> Result<Buffered, hyper::Error> {
+    let mut buf = bytes::BytesMut::new();
+    while let Some(frame) = body.frame().await {
+        if let Ok(data) = frame?.into_data() {
+            buf.extend_from_slice(&data);
+            if buf.len() > MAX_BODY {
+                return Ok(Buffered::TooLarge(Prefixed {
+                    prefix: Some(buf.freeze()),
+                    rest: body,
+                }));
+            }
+        }
+    }
+    Ok(Buffered::Whole(buf.freeze()))
+}
+
+async fn send(
+    inner: &Inner,
+    up: &Upstream,
+    method: &Method,
+    pq: &str,
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Result<hyper::Response<hyper::body::Incoming>, Response> {
+    let Ok(uri) = format!("http://{}{}", up.authority, pq).parse::<hyper::Uri>() else {
+        return Err(StatusCode::BAD_REQUEST.into_response());
+    };
+    let mut builder = hyper::Request::builder()
+        .method(method.clone())
+        .uri(uri)
+        .version(hyper::Version::HTTP_11);
+    if let Some(h) = builder.headers_mut() {
+        *h = headers.clone();
+    }
+    let Ok(req) = builder.body(Full::new(body.clone())) else {
+        return Err(StatusCode::BAD_REQUEST.into_response());
+    };
+    inner.client.request(req).await.map_err(|e| {
+        tracing::warn!(error = %e, "dev server unreachable");
+        (
+            StatusCode::BAD_GATEWAY,
+            "RelicDig gateway: the frontend dev server is unreachable",
+        )
+            .into_response()
+    })
+}
+
+/// Forward one request to the dev server.
+///
+/// The response is classified before its body is read. Only a successful
+/// non-`HEAD` request for HTML or JavaScript is buffered (up to [`MAX_BODY`]) and possibly
+/// rewritten; everything else streams back as the dev server sent it, with
+/// its length, encoding and validators: event streams, assets, `HEAD`,
+/// `304` and range responses alike.
 pub(crate) async fn proxy(inner: &Inner, cfg: &ProxyConfig, req: Request<Body>) -> Response {
     let Some(up) = inner.upstream.clone() else {
         return StatusCode::BAD_GATEWAY.into_response();
@@ -138,55 +294,37 @@ pub(crate) async fn proxy(inner: &Inner, cfg: &ProxyConfig, req: Request<Body>) 
     };
     let mut headers = parts.headers.clone();
     strip_hop_by_hop(&mut headers);
-    // Always get a full body back, so what the browser caches is instrumented.
-    for h in [
-        "if-none-match",
-        "if-modified-since",
-        "if-match",
-        "if-unmodified-since",
-        "if-range",
-    ] {
-        headers.remove(h);
+    match decodable_accept_encoding(&headers) {
+        Some(v) => {
+            headers.insert(header::ACCEPT_ENCODING, v);
+        }
+        None => {
+            headers.remove(header::ACCEPT_ENCODING);
+        }
     }
-    headers.insert(
-        header::ACCEPT_ENCODING,
-        HeaderValue::from_static("identity"),
-    );
     set_host(&mut headers, &up);
-    let Ok(uri) = format!("http://{}{}", up.authority, pq).parse::<hyper::Uri>() else {
-        return StatusCode::BAD_REQUEST.into_response();
-    };
-    let mut builder = hyper::Request::builder()
-        .method(parts.method.clone())
-        .uri(uri)
-        .version(hyper::Version::HTTP_11);
-    if let Some(h) = builder.headers_mut() {
-        *h = headers;
-    }
-    let Ok(upstream_req) = builder.body(Full::new(body)) else {
-        return StatusCode::BAD_REQUEST.into_response();
-    };
-    let resp = match inner.client.request(upstream_req).await {
+    let mut resp = match send(inner, &up, &parts.method, &pq, &headers, &body).await {
         Ok(r) => r,
-        Err(e) => {
-            tracing::warn!(error = %e, "dev server unreachable");
-            return (
-                StatusCode::BAD_GATEWAY,
-                "RelicDig gateway: the frontend dev server is unreachable",
-            )
-                .into_response();
-        }
+        Err(r) => return r,
     };
+    // The browser's copy of a page or script may be one the gateway did not
+    // rewrite (it was not ours then, or its map was missing): ask again
+    // without validators so the current version is the one judged.
+    let conditional = CONDITIONAL.iter().any(|h| headers.contains_key(*h));
+    if resp.status() == StatusCode::NOT_MODIFIED
+        && conditional
+        && may_be_rewritten(&parts.method, &parts.headers, &path)
+    {
+        for h in CONDITIONAL {
+            headers.remove(*h);
+        }
+        resp = match send(inner, &up, &parts.method, &pq, &headers, &body).await {
+            Ok(r) => r,
+            Err(r) => return r,
+        };
+    }
     let (mut rparts, rbody) = resp.into_parts();
-    let bytes = match rbody.collect().await {
-        Ok(c) => c.to_bytes(),
-        Err(e) => {
-            tracing::warn!(error = %e, "dev server response failed");
-            return (StatusCode::BAD_GATEWAY, "dev server response failed").into_response();
-        }
-    };
     strip_hop_by_hop(&mut rparts.headers);
-    rparts.headers.remove(header::CONTENT_LENGTH);
 
     let ctype = rparts
         .headers
@@ -198,9 +336,24 @@ pub(crate) async fn proxy(inner: &Inner, cfg: &ProxyConfig, req: Request<Body>) 
     let is_js = ctype.contains("javascript")
         || ctype.contains("ecmascript")
         || (ctype.is_empty() && has_js_ext(&path));
-    if !rparts.status.is_success() || parts.method == Method::HEAD || !(is_html || is_js) {
-        return Response::from_parts(rparts, Body::from(bytes));
+    if rparts.status != StatusCode::OK || parts.method == Method::HEAD || !(is_html || is_js) {
+        return Response::from_parts(rparts, Body::new(rbody));
     }
+    let bytes = match buffer(rbody).await {
+        Ok(Buffered::Whole(b)) => b,
+        Ok(Buffered::TooLarge(rest)) => {
+            inner.warn(
+                "not_instrumented",
+                &path,
+                &format!("{path}: larger than 64 MiB, served unchanged"),
+            );
+            return Response::from_parts(rparts, Body::new(rest));
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "dev server response failed");
+            return (StatusCode::BAD_GATEWAY, "dev server response failed").into_response();
+        }
+    };
     let decoded = match decode(&rparts.headers, &bytes) {
         Ok(Some(d)) => Bytes::from(d),
         Ok(None) => bytes.clone(),
@@ -210,7 +363,7 @@ pub(crate) async fn proxy(inner: &Inner, cfg: &ProxyConfig, req: Request<Body>) 
         }
     };
     let new_body = if is_html {
-        Some(html(inner, &mut rparts.headers, &decoded))
+        html(inner, &mut rparts.headers, &decoded)
     } else {
         js(inner, cfg, &up, &path, &decoded).await
     };
@@ -218,6 +371,7 @@ pub(crate) async fn proxy(inner: &Inner, cfg: &ProxyConfig, req: Request<Body>) 
         Some(b) => {
             for h in [
                 header::CONTENT_ENCODING,
+                header::CONTENT_LENGTH,
                 header::ETAG,
                 header::LAST_MODIFIED,
             ] {
@@ -228,6 +382,7 @@ pub(crate) async fn proxy(inner: &Inner, cfg: &ProxyConfig, req: Request<Body>) 
                 .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             Response::from_parts(rparts, Body::from(b))
         }
+        // Served as received: its own length, encoding and validators hold.
         None => Response::from_parts(rparts, Body::from(bytes)),
     }
 }
@@ -280,8 +435,17 @@ fn decode(headers: &HeaderMap, body: &[u8]) -> Result<Option<Vec<u8>>, String> {
     Ok(Some(out))
 }
 
-fn html(inner: &Inner, headers: &mut HeaderMap, body: &[u8]) -> Bytes {
-    let text = String::from_utf8_lossy(body);
+/// The page with the prelude, and room for it in any CSP. `None` leaves the
+/// page as it is (UTF-16, which the byte-level scan cannot read).
+fn html(inner: &Inner, headers: &mut HeaderMap, body: &[u8]) -> Option<Bytes> {
+    if body.starts_with(&[0xFF, 0xFE]) || body.starts_with(&[0xFE, 0xFF]) {
+        inner.warn(
+            "not_instrumented",
+            "",
+            "a page is UTF-16 encoded; the prelude was not added to it",
+        );
+        return None;
+    }
     let policies: Vec<String> = headers
         .get_all(header::CONTENT_SECURITY_POLICY)
         .iter()
@@ -296,15 +460,16 @@ fn html(inner: &Inner, headers: &mut HeaderMap, body: &[u8]) -> Bytes {
             }
         }
     }
-    let text = if text
-        .to_ascii_lowercase()
-        .contains("content-security-policy")
-    {
-        csp::rewrite_meta(&text, &inner.prelude_hash)
+    const NEEDLE: &[u8] = b"content-security-policy";
+    let has_meta_csp = body
+        .windows(NEEDLE.len())
+        .any(|w| w.eq_ignore_ascii_case(NEEDLE));
+    let page = if has_meta_csp {
+        std::borrow::Cow::Owned(csp::rewrite_meta(body, &inner.prelude_hash))
     } else {
-        text.into_owned()
+        std::borrow::Cow::Borrowed(body)
     };
-    Bytes::from(inject_prelude(&text, &inner.prelude))
+    Some(Bytes::from(inject_prelude(&page, &inner.prelude)))
 }
 
 /// Paths that are never the app's own code.
@@ -317,6 +482,66 @@ fn library_path(path: &str) -> bool {
         || path.starts_with("/_next/static/chunks/webpack")
 }
 
+/// Where a script's source map comes from, as read for this request.
+enum MapSource {
+    /// No map comment, maps off, or a map on another origin.
+    None,
+    /// A `data:` URL in the script itself.
+    Inline(String),
+    /// A map file on the dev server: its URL path and its bytes now
+    /// (`None` when it could not be fetched).
+    External {
+        path: String,
+        bytes: Option<Vec<u8>>,
+    },
+}
+
+impl MapSource {
+    async fn read(inner: &Inner, up: &Upstream, js_path: &str, url: &str) -> MapSource {
+        if url.starts_with("data:") {
+            return MapSource::Inline(url.to_string());
+        }
+        let Some(path) = external_map_path(up, js_path, url) else {
+            return MapSource::None;
+        };
+        let bytes = fetch(inner, up, &path).await;
+        MapSource::External { path, bytes }
+    }
+
+    /// The parsed map and the URL path its sources are relative to.
+    fn parse(&self, js_path: &str) -> Option<(SourceMap, String)> {
+        match self {
+            MapSource::None => None,
+            MapSource::Inline(url) => {
+                SourceMap::parse(&srcmap::data_url(url)?).map(|m| (m, js_path.to_string()))
+            }
+            MapSource::External { path, bytes } => {
+                SourceMap::parse(bytes.as_deref()?).map(|m| (m, path.clone()))
+            }
+        }
+    }
+}
+
+/// The cache key of one version of a script. An external map is part of it:
+/// the script can stay byte for byte the same while its map changes, or
+/// becomes readable after a failed fetch, and either changes the counters.
+fn script_key(path: &str, data: &[u8], map: &MapSource) -> String {
+    let mut input = Vec::with_capacity(path.len() + data.len() + 80);
+    input.extend_from_slice(path.as_bytes());
+    input.push(0);
+    input.extend_from_slice(data);
+    if let MapSource::External { path, bytes } = map {
+        input.push(0);
+        input.extend_from_slice(path.as_bytes());
+        input.push(0);
+        match bytes {
+            Some(b) => input.extend_from_slice(rd_model::sha256_hex(b).as_bytes()),
+            None => input.push(b'-'),
+        }
+    }
+    rd_model::sha256_hex(&input)
+}
+
 async fn js(
     inner: &Inner,
     cfg: &ProxyConfig,
@@ -324,11 +549,16 @@ async fn js(
     path: &str,
     data: &[u8],
 ) -> Option<Bytes> {
-    let mut key_input = Vec::with_capacity(path.len() + 1 + data.len());
-    key_input.extend_from_slice(path.as_bytes());
-    key_input.push(0);
-    key_input.extend_from_slice(data);
-    let key = rd_model::sha256_hex(&key_input);
+    if library_path(path) {
+        return None;
+    }
+    let text = std::str::from_utf8(data).ok()?;
+    let comment = srcmap::find_comment(text);
+    let map = match (&comment, cfg.sourcemaps) {
+        (Some(c), true) => MapSource::read(inner, up, path, &c.url).await,
+        _ => MapSource::None,
+    };
+    let key = script_key(path, data, &map);
     if let Ok(reg) = inner.registry.read() {
         if let Some((_, body)) = reg.cache.get(&key) {
             return Some(body.clone());
@@ -337,22 +567,13 @@ async fn js(
             return None;
         }
     }
-    let text = match std::str::from_utf8(data) {
-        Ok(text) if !library_path(path) => text,
-        _ => {
-            if let Ok(mut reg) = inner.registry.write() {
-                reg.passthrough.insert(key);
-            }
-            return None;
-        }
-    };
     // Reserve this file's index; an unused slot is harmless.
     let idx = {
         let mut reg = inner.registry.write().ok()?;
         reg.files.push(Vec::new());
         (reg.files.len() - 1) as u32
     };
-    let result = instrument(inner, cfg, up, path, text, idx).await;
+    let result = instrument(inner, cfg, path, text, comment.as_ref(), &map, idx);
     let mut reg = inner.registry.write().ok()?;
     match result {
         Some((ids, text)) => {
@@ -372,21 +593,18 @@ async fn js(
 
 /// Instrumented text and the block ID each generated block counts for;
 /// `None` when nothing in the file is ours.
-async fn instrument(
+fn instrument(
     inner: &Inner,
     cfg: &ProxyConfig,
-    up: &Upstream,
     path: &str,
     text: &str,
+    comment: Option<&srcmap::MapComment>,
+    map: &MapSource,
     idx: u32,
 ) -> Option<(Vec<Option<String>>, String)> {
-    let comment = srcmap::find_comment(text);
-    let map = match (&comment, cfg.sourcemaps) {
-        (Some(c), true) => load_map(inner, up, path, &c.url).await,
-        _ => None,
-    };
+    let map = map.parse(path);
     // Blank the old map comment out (same length, so every offset holds).
-    let text: String = match &comment {
+    let text: String = match comment {
         Some(c) => {
             let mut t = String::with_capacity(text.len());
             t.push_str(&text[..c.start]);
@@ -407,6 +625,19 @@ async fn instrument(
             idx,
         ),
     }
+}
+
+/// How a generated position is looked up in a source map.
+#[derive(Clone, Copy)]
+enum Lookup {
+    /// The nearest mapping at or before it, moved by the distance to it;
+    /// none when that mapping is unmapped code.
+    Shifted,
+    /// The nearest mapping at or before it; none when that is unmapped code.
+    Exact,
+    /// The nearest *mapped* segment, skipping unmapped code (for a block's
+    /// first statement, where transforms insert helpers like `_s()`).
+    SkipUnmapped,
 }
 
 fn with_map(
@@ -450,12 +681,12 @@ fn with_map(
     };
     let starts = srcmap::line_starts(text);
     // Where a generated position came from, as (original file, byte).
-    let original_at = |pos: usize, shifted: bool| -> Option<(&Original, usize)> {
+    let original_at = |pos: usize, how: Lookup| -> Option<(&Original, usize)> {
         let (line, col) = srcmap::position(text, &starts, pos);
-        let (src, oline, ocol) = if shifted {
-            map.lookup_shifted(line, col)?
-        } else {
-            map.lookup(line, col)?
+        let (src, oline, ocol) = match how {
+            Lookup::Shifted => map.lookup_shifted(line, col)?,
+            Lookup::Exact => map.lookup_exact(line, col)?,
+            Lookup::SkipUnmapped => map.lookup(line, col)?,
         };
         let orig = (*ours.get(src as usize)?)?;
         Some((
@@ -469,7 +700,7 @@ fn with_map(
         .map(|b| {
             // 1. The block's own start lands on the start of an original block
             //    of the same kind: that block.
-            if let Some((orig, byte)) = original_at(b.start_byte, true) {
+            if let Some((orig, byte)) = original_at(b.start_byte, Lookup::Shifted) {
                 if let Some(o) = orig
                     .file
                     .blocks
@@ -482,9 +713,11 @@ fn with_map(
             }
             // 2. Else the innermost original block around its first statement
             //    (transforms may insert unmapped code there, e.g. React
-            //    Refresh's `_s()`), then around its start.
-            original_at(b.probe, false)
-                .or_else(|| original_at(b.start_byte, false))
+            //    Refresh's `_s()`, so this lookup alone skips back past
+            //    unmapped segments), then around its start, where unmapped
+            //    code (a bundler-injected helper) maps nowhere.
+            original_at(b.probe, Lookup::SkipUnmapped)
+                .or_else(|| original_at(b.start_byte, Lookup::Exact))
                 .and_then(|(orig, byte)| orig.innermost(byte).map(str::to_string))
         })
         .collect();
@@ -575,31 +808,20 @@ pub(crate) fn join_url_path(base: &str, rel: &str) -> String {
     format!("/{}", segs.join("/"))
 }
 
-async fn load_map(
-    inner: &Inner,
-    up: &Upstream,
-    js_path: &str,
-    url: &str,
-) -> Option<(SourceMap, String)> {
-    if url.starts_with("data:") {
-        let bytes = srcmap::data_url(url)?;
-        return SourceMap::parse(&bytes).map(|m| (m, js_path.to_string()));
-    }
-    let map_path = if let Some(rest) = url
+/// The URL path of an external map on the dev server, or `None` for an
+/// absolute URL on another origin (never followed).
+fn external_map_path(up: &Upstream, js_path: &str, url: &str) -> Option<String> {
+    if let Some(rest) = url
         .strip_prefix("http://")
         .or_else(|| url.strip_prefix("https://"))
     {
-        // An absolute URL: only follow it on this origin.
         let (auth, p) = rest.split_once('/').unwrap_or((rest, ""));
         if !auth.eq_ignore_ascii_case(&up.authority) && !up.loopback {
             return None;
         }
-        join_url_path("/", p)
-    } else {
-        join_url_path(js_path, url)
-    };
-    let bytes = fetch(inner, up, &map_path).await?;
-    SourceMap::parse(&bytes).map(|m| (m, map_path))
+        return Some(join_url_path("/", p));
+    }
+    Some(join_url_path(js_path, url))
 }
 
 async fn fetch(inner: &Inner, up: &Upstream, path: &str) -> Option<Vec<u8>> {

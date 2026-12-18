@@ -489,3 +489,388 @@ async fn proxy_passes_upgrades_through() {
         .unwrap();
     assert_eq!(&got, b"ping");
 }
+
+// ---- proxy mode: streaming, caching and map changes ---------------------------
+
+/// A gateway in proxy mode in front of `upstream`, with `files` (relative to
+/// `web/`, each with its TypeScript text) as the originals.
+async fn proxy_over(upstream: Router, files: &[(&str, &str)]) -> ProxyFixture {
+    let dir = tempfile::tempdir().unwrap();
+    let web = dir.path().join("web");
+    let mut originals = Vec::new();
+    for (rel, text) in files {
+        let p = web.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, text).unwrap();
+        let scanned = rd_scan::scan_source("web", rel, rd_scan::Lang::TypeScript, text).unwrap();
+        originals.push((p, scanned, text.to_string()));
+    }
+    let originals = Arc::new(Originals::new(originals));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, upstream).await.unwrap();
+    });
+    let nonce = new_trace_id();
+    let mut cfg = GatewayConfig::new(nonce.clone());
+    cfg.proxy = Some(ProxyConfig {
+        upstream: format!("http://{addr}"),
+        source: "web".into(),
+        source_dir: web.clone(),
+        root: web.join("src"),
+        sourcemaps: true,
+        keep_devtools_maps: false,
+        originals: originals.clone(),
+    });
+    let gw = Gateway::start(cfg).await.unwrap();
+    ProxyFixture {
+        gw,
+        nonce,
+        originals,
+        _dir: dir,
+    }
+}
+
+/// Send `method path` with extra headers; status, headers and body.
+async fn send_with(
+    gw: &Gateway,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> (u16, HeaderMap, Bytes) {
+    let client = proxy::client();
+    let mut req = hyper::Request::builder()
+        .method(method)
+        .uri(format!("{}{path}", gw.url()));
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let resp = client
+        .request(req.body(Full::new(Bytes::new())).unwrap())
+        .await
+        .unwrap();
+    let status = resp.status().as_u16();
+    let headers = resp.headers().clone();
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    (status, headers, body)
+}
+
+/// Load `path`, record a hit on every counter in it, and return the
+/// original block IDs those hits counted for.
+async fn hit_everything(f: &ProxyFixture, path: &str) -> BTreeSet<String> {
+    let (_, _, js) = get_full(&f.gw, path).await;
+    let calls = counters(&js);
+    f.gw.open_window("t_hits");
+    let body = serde_json::to_vec(&calls).unwrap();
+    let url = format!("/__relicdig/{}/hits", f.nonce);
+    request(&f.gw, "POST", &url, Bytes::from(body)).await;
+    f.gw.close_window().hits
+}
+
+fn block_ids(f: &ProxyFixture, suffix: &str) -> BTreeSet<String> {
+    f.originals
+        .by_suffix(suffix)
+        .unwrap()
+        .file
+        .blocks
+        .iter()
+        .map(|b| b.id.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn proxy_streams_events_before_the_upstream_finishes() {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+    let release_rx = Arc::new(Mutex::new(Some(release_rx)));
+    let upstream = Router::new().fallback(any(move |_: axum::extract::Request| {
+        let release = release_rx.lock().unwrap().take();
+        async move {
+            let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(4);
+            tokio::spawn(async move {
+                let _ = tx.send(Ok(Bytes::from_static(b"data: ready\n\n"))).await;
+                if let Some(r) = release {
+                    let _ = r.await;
+                }
+                let _ = tx.send(Ok(Bytes::from_static(b"data: bye\n\n"))).await;
+            });
+            (
+                [(header::CONTENT_TYPE, "text/event-stream")],
+                axum::body::Body::new(ChannelBody(rx)),
+            )
+                .into_response()
+        }
+    }));
+    let f = proxy_over(upstream, &[]).await;
+    let client = proxy::client();
+    let req = hyper::Request::get(format!("{}/events", f.gw.url()))
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    // Headers and the first event both arrive while the upstream still holds
+    // the stream open.
+    let resp = tokio::time::timeout(std::time::Duration::from_secs(5), client.request(req))
+        .await
+        .expect("the response is not held back until the stream ends")
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let mut body = resp.into_body();
+    let first = tokio::time::timeout(std::time::Duration::from_secs(5), body.frame())
+        .await
+        .expect("the first event is not held back until the stream ends")
+        .unwrap()
+        .unwrap()
+        .into_data()
+        .unwrap();
+    assert_eq!(&first[..], b"data: ready\n\n");
+    release_tx.send(()).unwrap();
+    let rest = body.collect().await.unwrap().to_bytes();
+    assert_eq!(&rest[..], b"data: bye\n\n");
+}
+
+/// A response body fed from a channel, so a test controls when it ends.
+struct ChannelBody(tokio::sync::mpsc::Receiver<Result<Bytes, std::io::Error>>);
+
+impl hyper::body::Body for ChannelBody {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Bytes>, std::io::Error>>> {
+        self.0
+            .poll_recv(cx)
+            .map(|o| o.map(|r| r.map(hyper::body::Frame::data)))
+    }
+}
+
+#[tokio::test]
+async fn proxy_serves_an_oversized_script_unchanged() {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    // One byte over the 64 MiB limit, ending in a function of ours.
+    let mut big = vec![b' '; 64 << 20];
+    big.extend_from_slice(APP_JS.as_bytes());
+    let big = Bytes::from(big);
+    let served = big.clone();
+    let upstream = Router::new().fallback(any(move |_: axum::extract::Request| {
+        let served = served.clone();
+        async move { ([(header::CONTENT_TYPE, "text/javascript")], served).into_response() }
+    }));
+    let f = proxy_over(upstream, &[("src/app.ts", APP_TS)]).await;
+    let (status, _, body) = send_with(&f.gw, "GET", "/src/app.js", &[]).await;
+    assert_eq!(status, 200);
+    assert_eq!(body.len(), big.len(), "every byte arrives");
+    assert!(body == big, "served unchanged");
+    let w = f.gw.warnings();
+    assert!(
+        w.iter()
+            .any(|w| w.code == "not_instrumented" && w.message.contains("64 MiB")),
+        "{w:?}"
+    );
+}
+
+#[tokio::test]
+async fn proxy_passes_validators_304_and_head_through() {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    let seen: Arc<Mutex<Vec<HeaderMap>>> = Arc::default();
+    let log = seen.clone();
+    let upstream = Router::new().fallback(any(move |req: axum::extract::Request| {
+        log.lock().unwrap().push(req.headers().clone());
+        let fresh = req
+            .headers()
+            .get(header::IF_NONE_MATCH)
+            .is_some_and(|v| v == "\"img1\"");
+        async move {
+            if fresh {
+                return (StatusCode::NOT_MODIFIED, [(header::ETAG, "\"img1\"")]).into_response();
+            }
+            (
+                [
+                    (header::CONTENT_TYPE, "image/png"),
+                    (header::ETAG, "\"img1\""),
+                    (header::CONTENT_ENCODING, "gzip"),
+                ],
+                Bytes::from_static(b"not-really-gzip-png-bytes"),
+            )
+                .into_response()
+        }
+    }));
+    let f = proxy_over(upstream, &[]).await;
+
+    // First load: body, validator, length and encoding as the dev server sent them.
+    let (status, headers, body) = send_with(
+        &f.gw,
+        "GET",
+        "/src/logo.png",
+        &[("accept-encoding", "gzip, zstd")],
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(headers.get("etag").unwrap(), "\"img1\"");
+    assert_eq!(headers.get("content-encoding").unwrap(), "gzip");
+    assert_eq!(headers.get("content-length").unwrap(), "25");
+    assert_eq!(&body[..], b"not-really-gzip-png-bytes");
+    // Only codings the gateway can decode are asked for.
+    assert_eq!(
+        seen.lock().unwrap()[0].get("accept-encoding").unwrap(),
+        "gzip"
+    );
+
+    // Revalidation reaches the dev server and its 304 reaches the browser.
+    let (status, _, body) = send_with(
+        &f.gw,
+        "GET",
+        "/src/logo.png",
+        &[("if-none-match", "\"img1\"")],
+    )
+    .await;
+    assert_eq!(status, 304);
+    assert!(body.is_empty());
+    assert_eq!(
+        seen.lock().unwrap()[1].get("if-none-match").unwrap(),
+        "\"img1\""
+    );
+
+    // HEAD keeps its Content-Length.
+    let (status, headers, _) = send_with(&f.gw, "HEAD", "/src/logo.png", &[]).await;
+    assert_eq!(status, 200);
+    assert_eq!(headers.get("content-length").unwrap(), "25");
+}
+
+#[tokio::test]
+async fn proxy_refetches_a_script_the_browser_revalidates() {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    let inline = format!(
+        "{APP_JS}//# sourceMappingURL=data:application/json;base64,{}\n",
+        srcmap::base64_encode(identity_map(APP_JS, "app.ts").as_bytes())
+    );
+    let calls: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let log = calls.clone();
+    let upstream = Router::new().fallback(any(move |req: axum::extract::Request| {
+        let conditional = req.headers().contains_key(header::IF_NONE_MATCH);
+        log.lock().unwrap().push(conditional);
+        let inline = inline.clone();
+        async move {
+            if conditional {
+                return (StatusCode::NOT_MODIFIED, [(header::ETAG, "\"js1\"")]).into_response();
+            }
+            (
+                [
+                    (header::CONTENT_TYPE, "text/javascript"),
+                    (header::ETAG, "\"js1\""),
+                ],
+                inline,
+            )
+                .into_response()
+        }
+    }));
+    let f = proxy_over(upstream, &[("src/app.ts", APP_TS)]).await;
+    // A browser holding an old, uninstrumented copy revalidates it.
+    let (status, headers, body) = send_with(
+        &f.gw,
+        "GET",
+        "/src/app.ts",
+        &[("if-none-match", "\"js1\""), ("sec-fetch-dest", "script")],
+    )
+    .await;
+    assert_eq!(
+        status, 200,
+        "the current version is fetched and instrumented"
+    );
+    assert_eq!(*calls.lock().unwrap(), [true, false]);
+    let js = String::from_utf8(body.to_vec()).unwrap();
+    assert_eq!(counters(&js).len(), 2, "{js}");
+    assert!(headers.get("etag").is_none());
+    assert_eq!(headers.get("cache-control").unwrap(), "no-store");
+}
+
+/// Two identical originals: which one a script counts for depends only on
+/// its source map.
+const SAME_TS: &str = "export function greet() {\n  return 'hello';\n}\n";
+const SAME_JS: &str = "export function greet() {\n  return 'hello';\n}\n";
+
+fn map_for(source: &str) -> String {
+    let mut mappings = String::new();
+    vlq(&mut mappings, 0);
+    vlq(&mut mappings, 0);
+    vlq(&mut mappings, 0);
+    vlq(&mut mappings, 0);
+    serde_json::json!({
+        "version": 3, "sources": [source], "sourcesContent": [SAME_TS], "names": [], "mappings": mappings
+    })
+    .to_string()
+}
+
+#[tokio::test]
+async fn proxy_follows_an_external_map_that_changes_under_the_same_script() {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    let script = format!("{SAME_JS}//# sourceMappingURL=bundle.js.map\n");
+    let source: Arc<Mutex<&'static str>> = Arc::new(Mutex::new("a.ts"));
+    let current = source.clone();
+    let upstream = Router::new().fallback(any(move |req: axum::extract::Request| {
+        let script = script.clone();
+        let src = *current.lock().unwrap();
+        async move {
+            match req.uri().path() {
+                "/src/bundle.js" => {
+                    ([(header::CONTENT_TYPE, "text/javascript")], script).into_response()
+                }
+                "/src/bundle.js.map" => {
+                    ([(header::CONTENT_TYPE, "application/json")], map_for(src)).into_response()
+                }
+                _ => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    }));
+    let f = proxy_over(upstream, &[("src/a.ts", SAME_TS), ("src/b.ts", SAME_TS)]).await;
+    let a = block_ids(&f, "src/a.ts");
+    let b = block_ids(&f, "src/b.ts");
+    assert_ne!(a, b);
+
+    assert_eq!(hit_everything(&f, "/src/bundle.js").await, a);
+    // Same script bytes, new map: the hits now belong to b.ts only.
+    *source.lock().unwrap() = "b.ts";
+    assert_eq!(hit_everything(&f, "/src/bundle.js").await, b);
+    assert!(f.gw.warnings().is_empty(), "{:?}", f.gw.warnings());
+}
+
+#[tokio::test]
+async fn proxy_instruments_once_a_missing_map_becomes_available() {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    let script = format!("{SAME_JS}//# sourceMappingURL=late.js.map\n");
+    let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let up_ready = ready.clone();
+    let upstream = Router::new().fallback(any(move |req: axum::extract::Request| {
+        let script = script.clone();
+        let ok = up_ready.load(std::sync::atomic::Ordering::SeqCst);
+        async move {
+            match req.uri().path() {
+                "/src/late.js" => {
+                    ([(header::CONTENT_TYPE, "text/javascript")], script).into_response()
+                }
+                "/src/late.js.map" if ok => (
+                    [(header::CONTENT_TYPE, "application/json")],
+                    map_for("a.ts"),
+                )
+                    .into_response(),
+                _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            }
+        }
+    }));
+    let f = proxy_over(upstream, &[("src/a.ts", SAME_TS)]).await;
+    // The map fails: nothing can be tied to a.ts, so the script is left alone.
+    let (_, _, first) = get_full(&f.gw, "/src/late.js").await;
+    assert!(counters(&first).is_empty(), "{first}");
+    // The dev server recovers: the same script is now instrumented.
+    ready.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        hit_everything(&f, "/src/late.js").await,
+        block_ids(&f, "src/a.ts")
+    );
+}
