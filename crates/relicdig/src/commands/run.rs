@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use rd_collect::{DotnetApp, LineHits, RawBackendCoverage, V8Script};
-use rd_correlate::{correlate_blocks, correlate_frontend, correlate_lines, correlate_v8};
+use rd_correlate::{correlate_blocks, correlate_frontend, correlate_python, correlate_v8};
 use rd_gateway::{Gateway, WindowData};
 use rd_model::{
     BackendInfo, FileCoverage, Results, RunInfo, RunnerInfo, Telemetry, TestResult, TestStatus,
@@ -189,7 +189,8 @@ fn correlate(
                         continue;
                     };
                     if let Some(h) = by_path.get(&path_key(abs)) {
-                        let c = correlate_lines(f, &h.executed, &h.executable);
+                        let c =
+                            correlate_python(f, &h.executed, &h.executable, h.positions.as_deref());
                         if !c.is_empty() {
                             cov.insert(f.id.clone(), c);
                         }
