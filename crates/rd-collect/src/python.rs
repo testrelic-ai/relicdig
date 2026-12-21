@@ -36,6 +36,7 @@ const AGENT_TIMEOUT: Duration = Duration::from_secs(60);
 struct FileLines {
     executed: Vec<u32>,
     executable: Vec<u32>,
+    positions: Option<Vec<usize>>,
 }
 
 pub struct PythonCollector {
@@ -112,6 +113,7 @@ pub fn files_from_snapshot(body: &str, root: &Path) -> Result<Vec<LineHits>> {
             path,
             executed: lines.executed,
             executable: lines.executable,
+            positions: lines.positions,
         });
     }
     Ok(files)
@@ -208,7 +210,7 @@ impl PythonCollector {
                     )
                 } else {
                     format!(
-                        "RelicDig's Python agent did not answer on 127.0.0.1:{}. It starts in the process that imports code from {}: check that the start command runs Python without -I or -E (which ignore PYTHONPATH) and that `root` holds the app's modules",
+                        "RelicDig's Python agent did not answer on 127.0.0.1:{}. It requires a Python process that binds the application port through Python sockets and imports code from {}: check that the start command runs Python without -I or -E (which ignore PYTHONPATH) and that `root` holds the app's modules",
                         self.agent_port,
                         ctx.root.display()
                     )
@@ -340,6 +342,7 @@ mod tests {
                 path: inside,
                 executed: vec![3, 4],
                 executable: vec![1, 3, 4, 5],
+                positions: None,
             }]
         );
         assert!(files_from_snapshot("[]", &root).is_err());

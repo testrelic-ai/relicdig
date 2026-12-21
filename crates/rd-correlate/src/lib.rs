@@ -229,17 +229,49 @@ fn one_line_blocks(file: &ScannedFile) -> Vec<bool> {
 ///   status of the next reported line of the same block, else the previous
 ///   one, else the block's.
 pub fn correlate_lines(file: &ScannedFile, executed: &[u32], executable: &[u32]) -> FileCoverage {
+    correlate_python(file, executed, executable, None)
+}
+
+/// Live Python agents provide instruction positions. None preserves the
+/// line-only interpretation of recordings from older agents.
+pub fn correlate_python(
+    file: &ScannedFile,
+    executed: &[u32],
+    executable: &[u32],
+    positions: Option<&[usize]>,
+) -> FileCoverage {
     let executed: HashSet<u32> = executed.iter().copied().collect();
     let executable: HashSet<u32> = executable.iter().copied().collect();
     let ran = |i: usize| executed.contains(&(i as u32 + 1));
     let one_line = one_line_blocks(file);
     let mut block_hit = vec![false; file.blocks.len()];
+    if let Some(points) = positions {
+        // A function's definition and a lambda's construction precede the
+        // body probe. An inline branch starts at the suite, after its test.
+        // Select only the innermost body so calling a stored lambda after
+        // reset never credits its factory.
+        for &point in points {
+            if let Some((index, _)) = file
+                .blocks
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.probe <= point && point < b.end_byte)
+                .max_by_key(|(_, b)| b.start_byte)
+            {
+                block_hit[index] = true;
+            }
+        }
+    }
     for (i, info) in file.lines.iter().enumerate() {
         if !ran(i) || info.first_code.is_none() {
             continue;
         }
         match (info.header_of, info.owner) {
-            (Some(h), _) if one_line[h] => block_hit[h] = true,
+            (Some(h), _) if one_line[h] => {
+                if positions.is_none() {
+                    block_hit[h] = true;
+                }
+            }
             (Some(h), _) => {
                 if let Some(p) = file.blocks[h].parent {
                     block_hit[p] = true;

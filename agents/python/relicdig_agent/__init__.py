@@ -8,8 +8,8 @@
    error line and ends the process with exit code 86, which RelicDig reports as
    a missing requirement.
 2. coverage.py starts on RELICDIG_SOURCE (the backend root), in memory only.
-3. The control API opens only in the process that imports the app's own code
-   (a module file under RELICDIG_SOURCE). A reloader or process manager that
+3. The control API opens when the process imports an app module under
+   RELICDIG_SOURCE and holds the listening socket on PORT. A reloader or process manager that
    never imports the app stays quiet, and so do the app's own child processes.
    RelicDig measures one process per backend.
 
@@ -24,9 +24,11 @@ Environment:
 """
 
 import os
+import socket
 import sys
 import threading
 import time
+import weakref
 
 #: Exit code when coverage.py is missing or too old.
 EXIT_NEEDS_COVERAGE = 86
@@ -89,6 +91,15 @@ def install():
     cov.start()
     _state["cov"] = cov
     _state["root"] = os.path.normcase(os.path.realpath(root))
+    from . import positions
+
+    if not positions.install(lambda path: _is_app_file(path, _state["root"])):
+        sys.stderr.write("RelicDig: shared-line Python blocks lack instruction evidence "
+                         "(requires Python 3.12+ with a free monitoring slot and debug ranges)\n")
+
+    if os.environ.get("PORT"):
+        _state["port"] = int(os.environ["PORT"])
+        sys.addaudithook(_observe_bind)
     if hasattr(os, "register_at_fork"):
         os.register_at_fork(after_in_child=_after_fork_in_child)
     _start_watcher()
@@ -105,6 +116,30 @@ def _is_app_file(path, root):
     return "site-packages" not in parts and "dist-packages" not in parts
 
 
+def _observe_bind(event, args):
+    # The audit event precedes bind. Verify the actual listener in the
+    # watcher and never keep a server socket alive on the app's behalf.
+    if event == "socket.bind":
+        sock, addr = args
+        if sock.family in (socket.AF_INET, socket.AF_INET6) and addr[1] == _state["port"]:
+            _state["listener"] = weakref.ref(sock)
+
+
+def _listening():
+    if "port" not in _state:
+        return True
+    ref = _state.get("listener")
+    sock = ref and ref()
+    try:
+        return (
+            sock is not None
+            and sock.getsockname()[1] == _state["port"]
+            and sock.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
+        )
+    except OSError:
+        return False
+
+
 def _start_watcher():
     if _state["watching"] or _state["server"] is not None:
         return
@@ -115,10 +150,13 @@ def _start_watcher():
 
 
 def _watch():
-    """Open the control API once a module from the backend root is loaded."""
+    """Wait for the server, even when a launcher imports application code."""
     root = _state["root"]
     seen = set()
     while _state["server"] is None:
+        if not _listening():
+            _sleep(0.05)
+            continue
         try:
             modules = list(sys.modules.items())
         except RuntimeError:  # the dict changed while it was copied
