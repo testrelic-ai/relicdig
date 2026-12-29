@@ -874,3 +874,43 @@ async fn proxy_instruments_once_a_missing_map_becomes_available() {
         block_ids(&f, "src/a.ts")
     );
 }
+
+#[tokio::test]
+async fn proxy_preserves_versioned_map_queries_for_coverage() {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+
+    // Both files contain the same code. Dropping the query returns a valid
+    // default map, silently crediting a.ts instead of b.ts.
+    let upstream = Router::new().fallback(any(|req: axum::extract::Request| async move {
+        match req.uri().path() {
+            "/src/bundle.js" => (
+                [(header::CONTENT_TYPE, "text/javascript")],
+                format!(
+                    "{SAME_JS}//# sourceMappingURL=./bundle.map?build=b.ts&dir=x/y&v=%23#ignored\n"
+                ),
+            )
+                .into_response(),
+            "/src/bundle.map" => {
+                let source = if req.uri().query() == Some("build=b.ts&dir=x/y&v=%23") {
+                    "b.ts"
+                } else {
+                    "a.ts"
+                };
+                (
+                    [(header::CONTENT_TYPE, "application/json")],
+                    map_for(source),
+                )
+                    .into_response()
+            }
+            _ => StatusCode::NOT_FOUND.into_response(),
+        }
+    }));
+    let f = proxy_over(upstream, &[("src/a.ts", SAME_TS), ("src/b.ts", SAME_TS)]).await;
+    let expected = block_ids(&f, "src/b.ts");
+    assert!(!expected.is_empty());
+    for _ in 0..2 {
+        assert_eq!(hit_everything(&f, "/src/bundle.js").await, expected);
+    }
+    assert!(f.gw.warnings().is_empty());
+}

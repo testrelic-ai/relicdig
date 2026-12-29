@@ -14,6 +14,7 @@ use std::path::Path;
 
 use axum::body::Body;
 use axum::extract::Request;
+use axum::http::uri::PathAndQuery;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
@@ -488,10 +489,10 @@ enum MapSource {
     None,
     /// A `data:` URL in the script itself.
     Inline(String),
-    /// A map file on the dev server: its URL path and its bytes now
+    /// A map file on the dev server: its request target and current bytes
     /// (`None` when it could not be fetched).
     External {
-        path: String,
+        target: PathAndQuery,
         bytes: Option<Vec<u8>>,
     },
 }
@@ -501,11 +502,11 @@ impl MapSource {
         if url.starts_with("data:") {
             return MapSource::Inline(url.to_string());
         }
-        let Some(path) = external_map_path(up, js_path, url) else {
+        let Some(target) = external_map_target(up, js_path, url) else {
             return MapSource::None;
         };
-        let bytes = fetch(inner, up, &path).await;
-        MapSource::External { path, bytes }
+        let bytes = fetch(inner, up, target.as_str()).await;
+        MapSource::External { target, bytes }
     }
 
     /// The parsed map and the URL path its sources are relative to.
@@ -515,8 +516,8 @@ impl MapSource {
             MapSource::Inline(url) => {
                 SourceMap::parse(&srcmap::data_url(url)?).map(|m| (m, js_path.to_string()))
             }
-            MapSource::External { path, bytes } => {
-                SourceMap::parse(bytes.as_deref()?).map(|m| (m, path.clone()))
+            MapSource::External { target, bytes } => {
+                SourceMap::parse(bytes.as_deref()?).map(|m| (m, target.path().to_string()))
             }
         }
     }
@@ -530,9 +531,9 @@ fn script_key(path: &str, data: &[u8], map: &MapSource) -> String {
     input.extend_from_slice(path.as_bytes());
     input.push(0);
     input.extend_from_slice(data);
-    if let MapSource::External { path, bytes } = map {
+    if let MapSource::External { target, bytes } = map {
         input.push(0);
-        input.extend_from_slice(path.as_bytes());
+        input.extend_from_slice(target.as_str().as_bytes());
         input.push(0);
         match bytes {
             Some(b) => input.extend_from_slice(rd_model::sha256_hex(b).as_bytes()),
@@ -808,20 +809,27 @@ pub(crate) fn join_url_path(base: &str, rel: &str) -> String {
     format!("/{}", segs.join("/"))
 }
 
-/// The URL path of an external map on the dev server, or `None` for an
-/// absolute URL on another origin (never followed).
-fn external_map_path(up: &Upstream, js_path: &str, url: &str) -> Option<String> {
-    if let Some(rest) = url
+/// Resolve only the path. The query selects the map version and must reach
+/// the upstream unchanged, while a fragment is never part of an HTTP request.
+fn external_map_target(up: &Upstream, js_path: &str, url: &str) -> Option<PathAndQuery> {
+    let url = url.split('#').next()?;
+    let (path, query) = url.split_at(url.find('?').unwrap_or(url.len()));
+    let mut target = if let Some(rest) = path
         .strip_prefix("http://")
-        .or_else(|| url.strip_prefix("https://"))
+        .or_else(|| path.strip_prefix("https://"))
     {
         let (auth, p) = rest.split_once('/').unwrap_or((rest, ""));
         if !auth.eq_ignore_ascii_case(&up.authority) && !up.loopback {
             return None;
         }
-        return Some(join_url_path("/", p));
-    }
-    Some(join_url_path(js_path, url))
+        join_url_path("/", p)
+    } else if path.is_empty() {
+        js_path.to_string()
+    } else {
+        join_url_path(js_path, path)
+    };
+    target.push_str(query);
+    target.parse().ok()
 }
 
 async fn fetch(inner: &Inner, up: &Upstream, path: &str) -> Option<Vec<u8>> {
@@ -1040,6 +1048,23 @@ mod tests {
         assert_eq!(join_url_path("/src/a/b.js", "../c.ts?x=1"), "/src/c.ts");
         assert_eq!(join_url_path("/assets/x.js", "/src/y.ts"), "/src/y.ts");
         assert_eq!(join_url_path("/x.js", "../../y.ts"), "/y.ts");
+    }
+
+    #[test]
+    fn external_map_queries_are_not_path_segments() {
+        let up = parse_upstream("http://web:5173").unwrap();
+        let resolve = |url: &str| external_map_target(&up, "/src/app.js", url);
+        for url in [
+            "../maps/app.map",
+            "/maps/app.map",
+            "http://web:5173/maps/app.map",
+        ] {
+            let target = resolve(&format!("{url}?v=1&v=2&dir=a/../b%23#fragment")).unwrap();
+            assert_eq!(target.path(), "/maps/app.map");
+            assert_eq!(target.query(), Some("v=1&v=2&dir=a/../b%23"));
+        }
+        assert_eq!(resolve("?map=1").unwrap().as_str(), "/src/app.js?map=1");
+        assert!(resolve("http://other:5173/app.map?v=1").is_none());
     }
 
     #[test]
