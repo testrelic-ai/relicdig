@@ -36,8 +36,39 @@ struct Insert {
 /// prelude after any hashbang and directive prologue so the file also works
 /// where the HTML prelude did not run (web workers).
 pub fn instrument_js(text: &str, file: &ScannedFile, file_idx: u32, prelude: &str) -> String {
+    instrument_js_masked(text, file, file_idx, prelude, None).text
+}
+
+/// Instrumented text and where text was inserted.
+#[derive(Debug, Clone)]
+pub struct Instrumented {
+    pub text: String,
+    /// `(byte in the input, inserted length)` of every insertion made, in order.
+    pub inserts: Vec<(usize, usize)>,
+}
+
+impl Instrumented {
+    /// Where byte `pos` of the input is in the output.
+    pub fn shift(&self, pos: usize) -> usize {
+        let i = self.inserts.partition_point(|(p, _)| *p <= pos);
+        pos + self.inserts[..i].iter().map(|(_, l)| l).sum::<usize>()
+    }
+}
+
+/// Like [`instrument_js`], but only blocks whose `mask` entry is true get a
+/// counter (all of them when `mask` is `None`).
+pub fn instrument_js_masked(
+    text: &str,
+    file: &ScannedFile,
+    file_idx: u32,
+    prelude: &str,
+    mask: Option<&[bool]>,
+) -> Instrumented {
     let mut inserts: Vec<Insert> = Vec::with_capacity(file.blocks.len() * 2 + 1);
     for (i, b) in file.blocks.iter().enumerate() {
+        if mask.is_some_and(|m| !m.get(i).copied().unwrap_or(false)) {
+            continue;
+        }
         let call = format!("__rd({file_idx},{i})");
         match b.counter {
             Counter::AfterOpen { pos } => inserts.push(Insert {
@@ -93,6 +124,7 @@ pub fn instrument_js(text: &str, file: &ScannedFile, file_idx: u32, prelude: &st
 
     let mut out =
         String::with_capacity(text.len() + inserts.iter().map(|i| i.text.len()).sum::<usize>());
+    let mut applied = Vec::with_capacity(inserts.len());
     let mut last = 0;
     for ins in inserts {
         let pos = ins.pos.min(text.len());
@@ -101,10 +133,14 @@ pub fn instrument_js(text: &str, file: &ScannedFile, file_idx: u32, prelude: &st
         }
         out.push_str(&text[last..pos]);
         out.push_str(&ins.text);
+        applied.push((pos, ins.text.len()));
         last = pos;
     }
     out.push_str(&text[last..]);
-    out
+    Instrumented {
+        text: out,
+        inserts: applied,
+    }
 }
 
 /// Byte after a leading hashbang and `"use strict"`-style directives.
@@ -159,32 +195,24 @@ fn prologue_end(text: &str) -> usize {
     }
 }
 
-/// Insert `<script>prelude</script>` as the first child of `<head>`.
-pub fn inject_prelude(html: &str, prelude: &str) -> String {
+/// Insert `<script>prelude</script>` as the first child of `<head>` (else of
+/// `<html>`, else at the very start). Only a real start tag counts: a `<head>`
+/// in a comment, a script or another raw-text element, or a `>` inside a
+/// quoted attribute, is skipped. The page is bytes, so any ASCII-compatible
+/// charset passes through unchanged.
+pub fn inject_prelude(html: &[u8], prelude: &str) -> Vec<u8> {
     let tag = format!("<script>{prelude}</script>");
-    let lower = html.to_ascii_lowercase();
-    let find_open = |name: &str| -> Option<usize> {
-        let mut from = 0;
-        while let Some(i) = lower[from..].find(name) {
-            let at = from + i;
-            let next = lower.as_bytes().get(at + name.len()).copied();
-            if matches!(
-                next,
-                Some(b'>') | Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r') | Some(b'/')
-            ) {
-                return lower[at..].find('>').map(|j| at + j + 1);
-            }
-            from = at + name.len();
-        }
-        None
+    let tags = crate::html::start_tags(html);
+    let end_of = |name: &str| {
+        tags.iter()
+            .find(|(t, _)| t.name == name)
+            .map(|(t, _)| t.end)
     };
-    let at = find_open("<head")
-        .or_else(|| find_open("<html"))
-        .unwrap_or(0);
-    let mut out = String::with_capacity(html.len() + tag.len());
-    out.push_str(&html[..at]);
-    out.push_str(&tag);
-    out.push_str(&html[at..]);
+    let at = end_of("head").or_else(|| end_of("html")).unwrap_or(0);
+    let mut out = Vec::with_capacity(html.len() + tag.len());
+    out.extend_from_slice(&html[..at]);
+    out.extend_from_slice(tag.as_bytes());
+    out.extend_from_slice(&html[at..]);
     out
 }
 
@@ -224,22 +252,53 @@ mod tests {
         );
     }
 
+    fn injected(html: &str) -> String {
+        String::from_utf8(inject_prelude(html.as_bytes(), "P")).unwrap()
+    }
+
     #[test]
     fn prelude_is_first_child_of_head() {
         let html =
             "<!doctype html><html lang=\"en\"><HEAD><title>x</title></HEAD><body></body></html>";
         assert_eq!(
-            inject_prelude(html, "P"),
+            injected(html),
             "<!doctype html><html lang=\"en\"><HEAD><script>P</script><title>x</title></HEAD><body></body></html>"
         );
-        assert_eq!(
-            inject_prelude("<p>hi</p>", "P"),
-            "<script>P</script><p>hi</p>"
-        );
+        assert_eq!(injected("<p>hi</p>"), "<script>P</script><p>hi</p>");
         // `<header>` is not `<head>`
         assert_eq!(
-            inject_prelude("<html><header></header></html>", "P"),
+            injected("<html><header></header></html>"),
             "<html><script>P</script><header></header></html>"
+        );
+    }
+
+    #[test]
+    fn prelude_skips_head_in_comments_strings_and_attributes() {
+        // In a comment: the real <head> gets it.
+        assert_eq!(
+            injected("<html><!-- <head> --><head><title>x</title></head></html>"),
+            "<html><!-- <head> --><head><script>P</script><title>x</title></head></html>"
+        );
+        // In a script string before <head> (no real head: after <html>).
+        assert_eq!(
+            injected("<html><script>document.write('<head>')</script><body></body></html>"),
+            "<html><script>P</script><script>document.write('<head>')</script><body></body></html>"
+        );
+        // A `>` in a quoted attribute does not end the tag.
+        assert_eq!(
+            injected("<html><head data-x=\"a>b\"><title>x</title></head></html>"),
+            "<html><head data-x=\"a>b\"><script>P</script><title>x</title></head></html>"
+        );
+    }
+
+    #[test]
+    fn prelude_keeps_non_utf8_bytes() {
+        let page: &[u8] =
+            b"<html><head><meta charset=\"iso-8859-1\"><title>caf\xe9</title></head></html>";
+        let out = inject_prelude(page, "P");
+        assert_eq!(
+            out,
+            b"<html><head><script>P</script><meta charset=\"iso-8859-1\"><title>caf\xe9</title></head></html>"
         );
     }
 

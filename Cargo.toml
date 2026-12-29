@@ -39,9 +39,11 @@ rd-suggest = { path = "crates/rd-suggest" }
 anyhow = "1.0.105"
 async-trait = "0.1.92"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json", "query"] }
+brotli-decompressor = "5"
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive", "env", "wrap_help"] }
 clap_complete = "4.6.12"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 globset = "0.4.22"
 hex = "0.4.3"
@@ -65,7 +67,7 @@ sha2 = "0.11.3"
 sourcemap = "9.3.2"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "macros"] }
-tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "time", "process", "io-util", "fs", "signal", "sync"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "time", "process", "io-util", "io-std", "fs", "signal", "sync"] }
 tokio-tungstenite = "0.30.0"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }

@@ -382,3 +382,237 @@ fn shop_dotnet_survives_a_backend_crash() {
     );
     assert_eq!(tests[1]["requests"][0]["status"], 400);
 }
+
+#[test]
+fn shop_vite_matches_golden() {
+    if !enabled() {
+        eprintln!("skipped: set RELICDIG_E2E=1");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let (code, results) = run("shop-vite", &[], &[], tmp.path());
+    assert_eq!(code, 1, "one test fails on purpose, so the exit code is 1");
+    assert_eq!(
+        results["warnings"],
+        json!([]),
+        "every module maps through Vite's source maps"
+    );
+    assert_eq!(results["run"]["frontend_mode"], "proxy");
+    let n = normalise(&results);
+    let table: Vec<(String, u64, u64, usize)> = n["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["title"].as_str().unwrap().to_string(),
+                t["frontend_blocks"].as_u64().unwrap(),
+                t["backend_blocks"].as_u64().unwrap(),
+                t["requests"].as_array().unwrap().len(),
+            )
+        })
+        .collect();
+    // Hand-verified (docs/decisions/0011): the React app's blocks on the
+    // .tsx files, and the tsx-run TypeScript backend matching shop-node.
+    let expect = [
+        ("checkout › declined card shows error", 8, 6, 1),
+        ("checkout › empty card number blocked", 5, 0, 0),
+        ("checkout › guest pays with card", 8, 7, 1),
+        ("coupon › apply valid coupon", 8, 4, 1),
+        ("coupon › reject expired coupon", 9, 5, 1),
+    ];
+    let expect: Vec<(String, u64, u64, usize)> = expect
+        .iter()
+        .map(|(t, f, b, r)| (t.to_string(), *f, *b, *r))
+        .collect();
+    assert_eq!(table, expect);
+    let guest = n["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == "checkout › guest pays with card")
+        .unwrap();
+    let blocks = &guest["files"]["backend/src/checkout.ts"]["blocks"];
+    assert!(
+        blocks.as_array().unwrap().contains(&json!("sendReceipt()")),
+        "{blocks}"
+    );
+    check_golden("shop-vite", &n);
+}
+
+#[test]
+fn shop_vite_survives_a_dev_server_crash() {
+    if !enabled() {
+        eprintln!("skipped: set RELICDIG_E2E=1");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = tmp.path().join("dev-crash.marker");
+    let marker = marker.to_string_lossy().into_owned();
+    let (code, results) = run(
+        "shop-vite",
+        &["--filter", "coupon"],
+        &[("SHOP_DEV_CRASH_ONCE", &marker)],
+        &tmp.path().join("out"),
+    );
+    assert!(
+        std::path::Path::new(&marker).exists(),
+        "the drill crashed the dev server"
+    );
+    assert_eq!(code, 5, "a crashed dev server exits 5");
+    let tests = results["tests"].as_array().unwrap();
+    assert_eq!(tests.len(), 2);
+    assert_eq!(tests[0]["status"], "infra_error");
+    assert!(
+        tests[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("the frontend dev server exited during the test"),
+        "{}",
+        tests[0]["error"]
+    );
+    assert_eq!(
+        tests[1]["status"], "passed",
+        "the dev server restarted and the next test ran: {}",
+        tests[1]
+    );
+    let n = normalise(&results);
+    let after = n["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == tests[1]["title"])
+        .unwrap();
+    assert!(
+        after["frontend_blocks"].as_u64().unwrap() > 0,
+        "the restarted dev server's scripts are instrumented again: {after}"
+    );
+}
+
+#[test]
+fn shop_vite_hot_reloads_through_the_gateway() {
+    if !enabled() {
+        eprintln!("skipped: set RELICDIG_E2E=1");
+        return;
+    }
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    let tmp = tempfile::tempdir().unwrap();
+    let example = root().join("examples/shop-vite");
+    let mut serve = std::process::Command::new(assert_cmd::cargo::cargo_bin("relicdig"))
+        .current_dir(&example)
+        .env("NO_COLOR", "1")
+        .args(["serve", "--json", "--run-dir"])
+        .arg(tmp.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(serve.stdout.take().unwrap()).lines();
+    let mut url = None;
+    for line in lines.by_ref() {
+        let line = line.unwrap();
+        let event: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        if event["event"] == "stack_ready" {
+            url = event["gateway"].as_str().map(str::to_string);
+            break;
+        }
+    }
+    let url = url.expect("serve never reported stack_ready");
+    let module = example.join("tests/node_modules/@playwright/test");
+    let status = std::process::Command::new("node")
+        .arg(root().join("tests/proxy/hmr.cjs"))
+        .arg(&url)
+        .arg(example.join("frontend/src/Heading.tsx"))
+        .env("PLAYWRIGHT_MODULE", &module)
+        .status()
+        .unwrap();
+    // Enter ends the session and writes the report.
+    serve.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
+    let code = serve.wait().unwrap();
+    for _ in lines {}
+    assert!(status.success(), "the HMR check failed");
+    assert!(code.success(), "serve exited with {code}");
+    let latest = std::fs::read_to_string(tmp.path().join("latest"))
+        .ok()
+        .map(|s| tmp.path().join(s.trim()))
+        .or_else(|| {
+            std::fs::read_link(tmp.path().join("latest"))
+                .ok()
+                .map(|p| tmp.path().join(p))
+        })
+        .unwrap();
+    let results: Value =
+        serde_json::from_slice(&std::fs::read(latest.join("results.json")).unwrap()).unwrap();
+    assert_eq!(results["run"]["mode"], "manual");
+    let n = normalise(&results);
+    let session = &n["tests"][0];
+    assert_eq!(session["title"], "manual session");
+    let app = &session["files"]["frontend/src/App.tsx"]["blocks"];
+    assert!(
+        app.as_array().unwrap().contains(&json!("onApply()")),
+        "the session recorded the coupon form: {app}"
+    );
+    assert_eq!(session["backend_blocks"], 4, "{session}");
+}
+
+#[tokio::test]
+async fn shop_node_isolates_cases_declared_on_one_line() {
+    use rd_runner::{Playwright, Runner};
+    use std::fs;
+
+    if !enabled() {
+        return;
+    }
+    // Reuse the example's installed Playwright without changing its test suite.
+    let dir = tempfile::tempdir_in(root().join("examples/shop-node/tests")).unwrap();
+    let cwd = dir.path();
+    fs::write(
+        cwd.join("playwright.config.js"),
+        "module.exports = { testMatch: '**/selection.js', projects: [{ name: 'chromium' }] };",
+    )
+    .unwrap();
+    fs::write(
+        cwd.join("selection.js"),
+        r#"
+const { test } = require('@playwright/test');
+test.describe('checkout', () => {
+  for (const title of ['pay', 'pay [2] (A+B)']) {
+    test(title, async () => { require('fs').appendFileSync('executed.txt', title + '\n'); });
+  }
+});
+"#,
+    )
+    .unwrap();
+    let runner = Playwright {
+        cwd: cwd.to_owned(),
+        command: "npx playwright test".into(),
+        project: None,
+        base_url_env: "E2E_BASE_URL".into(),
+        env: vec![],
+        tmp_dir: cwd.join("tmp"),
+        version: Default::default(),
+        shared_cases: Default::default(),
+    };
+    let log = cwd.join("runner.log");
+    let tests = runner.list(&log).await.unwrap();
+    assert_eq!(tests.len(), 2);
+    assert_eq!(tests[0].line, tests[1].line);
+    for test in tests {
+        let outcome = runner
+            .run_one(
+                &test,
+                "http://127.0.0.1:9",
+                std::time::Duration::from_secs(60),
+                &log,
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome.status, rd_model::TestStatus::Passed, "{outcome:?}");
+        let marker = cwd.join("executed.txt");
+        let executed = fs::read_to_string(&marker).unwrap();
+        assert_eq!(format!("checkout › {}", executed.trim_end()), test.title);
+        fs::remove_file(marker).unwrap();
+    }
+}

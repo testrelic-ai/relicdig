@@ -14,7 +14,9 @@ workspace = true
 
 [dependencies]
 axum.workspace = true
+brotli-decompressor.workspace = true
 bytes.workspace = true
+flate2.workspace = true
 hex.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true

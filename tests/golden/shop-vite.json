@@ -1,0 +1,1018 @@
+{
+  "files": [
+    {
+      "id": "f_7ac216b3c376",
+      "tier": "frontend",
+      "path": "frontend/src/App.tsx",
+      "blocks": 11,
+      "code_lines": [
+        13,
+        14,
+        15,
+        16,
+        17,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        38,
+        39,
+        40,
+        42,
+        43,
+        44,
+        46,
+        47,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59,
+        60,
+        61,
+        62,
+        63,
+        64,
+        65,
+        66,
+        67,
+        68,
+        69,
+        70
+      ]
+    },
+    {
+      "id": "f_8749b0059937",
+      "tier": "frontend",
+      "path": "frontend/src/Heading.tsx",
+      "blocks": 1,
+      "code_lines": [
+        6,
+        7
+      ]
+    },
+    {
+      "id": "f_bda1872a883a",
+      "tier": "frontend",
+      "path": "frontend/src/api.ts",
+      "blocks": 4,
+      "code_lines": [
+        12,
+        13,
+        14,
+        15,
+        16,
+        18,
+        21,
+        22,
+        23,
+        24,
+        26,
+        29,
+        30,
+        31
+      ]
+    },
+    {
+      "id": "f_be5e8ae2aca3",
+      "tier": "frontend",
+      "path": "frontend/src/format.ts",
+      "blocks": 1,
+      "code_lines": [
+        4,
+        5
+      ]
+    },
+    {
+      "id": "f_12141e900cd2",
+      "tier": "frontend",
+      "path": "frontend/src/main.tsx",
+      "blocks": 0,
+      "code_lines": null
+    },
+    {
+      "id": "f_00665c2f2eb5",
+      "tier": "backend",
+      "path": "backend/src/checkout.ts",
+      "blocks": 9,
+      "code_lines": [
+        20,
+        21,
+        22,
+        25,
+        26,
+        27,
+        30,
+        31,
+        32,
+        34,
+        35,
+        36,
+        38,
+        39,
+        41,
+        42,
+        43,
+        44,
+        47,
+        48,
+        49,
+        50,
+        52,
+        53,
+        55,
+        56
+      ]
+    },
+    {
+      "id": "f_ce4aaf5fdf4e",
+      "tier": "backend",
+      "path": "backend/src/coupons.ts",
+      "blocks": 4,
+      "code_lines": [
+        21,
+        22,
+        23,
+        24,
+        26,
+        27,
+        29,
+        30,
+        32,
+        33
+      ]
+    },
+    {
+      "id": "f_319f16b6f963",
+      "tier": "backend",
+      "path": "backend/src/server.ts",
+      "blocks": 6,
+      "code_lines": [
+        11,
+        12,
+        13,
+        14,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        26,
+        27,
+        28,
+        29,
+        30,
+        32,
+        33,
+        34,
+        35,
+        36,
+        38,
+        39,
+        40,
+        41,
+        42
+      ]
+    }
+  ],
+  "tests": [
+    {
+      "title": "checkout › declined card shows error",
+      "id": "t_49f406a3cd73",
+      "status": "failed",
+      "frontend_blocks": 8,
+      "backend_blocks": 6,
+      "requests": [
+        "POST /api/checkout 402"
+      ],
+      "files": {
+        "backend/src/checkout.ts": {
+          "blocks": [
+            "chargeCard()",
+            "checkout()",
+            "if (!charge.ok)"
+          ],
+          "lines_hit": [
+            20,
+            21,
+            22,
+            30,
+            31,
+            34,
+            35,
+            36
+          ],
+          "lines_miss": [
+            25,
+            26,
+            27,
+            32,
+            38,
+            39,
+            41,
+            42,
+            43,
+            44,
+            47,
+            48,
+            49,
+            50,
+            52,
+            53,
+            55,
+            56
+          ]
+        },
+        "backend/src/server.ts": {
+          "blocks": [
+            "readJson()",
+            "http.createServer callback",
+            "if (req.method === 'POST' && req.url ==…)"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            14,
+            17,
+            18,
+            19,
+            20,
+            26,
+            27,
+            28,
+            29,
+            30
+          ],
+          "lines_miss": [
+            21,
+            22,
+            23,
+            24,
+            32,
+            33,
+            34,
+            35,
+            36,
+            38,
+            39,
+            40,
+            41,
+            42
+          ]
+        },
+        "frontend/src/App.tsx": {
+          "blocks": [
+            "App()",
+            "onPay()",
+            "if (!result.ok)",
+            "onChange callback"
+          ],
+          "lines_hit": [
+            13,
+            14,
+            15,
+            16,
+            17,
+            31,
+            32,
+            33,
+            34,
+            38,
+            39,
+            40,
+            42,
+            43,
+            46,
+            51,
+            52,
+            53,
+            54,
+            55,
+            56,
+            57,
+            58,
+            60,
+            61,
+            62,
+            63,
+            64,
+            65,
+            66,
+            67,
+            68,
+            69,
+            70
+          ],
+          "lines_miss": [
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            35,
+            36,
+            44,
+            47,
+            59
+          ]
+        },
+        "frontend/src/Heading.tsx": {
+          "blocks": [
+            "Heading()"
+          ],
+          "lines_hit": [
+            6,
+            7
+          ],
+          "lines_miss": []
+        },
+        "frontend/src/api.ts": {
+          "blocks": [
+            "post()",
+            "pay()"
+          ],
+          "lines_hit": [
+            12,
+            13,
+            14,
+            15,
+            16,
+            18,
+            29,
+            30,
+            31
+          ],
+          "lines_miss": [
+            21,
+            22,
+            23,
+            24,
+            26
+          ]
+        },
+        "frontend/src/format.ts": {
+          "blocks": [
+            "formatTotal()"
+          ],
+          "lines_hit": [
+            4,
+            5
+          ],
+          "lines_miss": []
+        }
+      }
+    },
+    {
+      "title": "checkout › empty card number blocked",
+      "id": "t_1f6a8043337b",
+      "status": "passed",
+      "frontend_blocks": 5,
+      "backend_blocks": 0,
+      "requests": [],
+      "files": {
+        "frontend/src/App.tsx": {
+          "blocks": [
+            "App()",
+            "onPay()",
+            "if (!number)"
+          ],
+          "lines_hit": [
+            13,
+            14,
+            15,
+            16,
+            17,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            38,
+            39,
+            40,
+            43,
+            46,
+            51,
+            52,
+            53,
+            54,
+            55,
+            56,
+            57,
+            58,
+            60,
+            61,
+            62,
+            63,
+            64,
+            66,
+            67,
+            68,
+            69,
+            70
+          ],
+          "lines_miss": [
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            42,
+            44,
+            47,
+            59,
+            65
+          ]
+        },
+        "frontend/src/Heading.tsx": {
+          "blocks": [
+            "Heading()"
+          ],
+          "lines_hit": [
+            6,
+            7
+          ],
+          "lines_miss": []
+        },
+        "frontend/src/format.ts": {
+          "blocks": [
+            "formatTotal()"
+          ],
+          "lines_hit": [
+            4,
+            5
+          ],
+          "lines_miss": []
+        }
+      }
+    },
+    {
+      "title": "checkout › guest pays with card",
+      "id": "t_d508438eea8f",
+      "status": "passed",
+      "frontend_blocks": 8,
+      "backend_blocks": 7,
+      "requests": [
+        "POST /api/checkout 201"
+      ],
+      "files": {
+        "backend/src/checkout.ts": {
+          "blocks": [
+            "chargeCard()",
+            "sendReceipt()",
+            "checkout()",
+            "setTimeout callback"
+          ],
+          "lines_hit": [
+            20,
+            21,
+            22,
+            25,
+            26,
+            27,
+            30,
+            31,
+            34,
+            35,
+            38,
+            39,
+            41,
+            42,
+            43,
+            44
+          ],
+          "lines_miss": [
+            32,
+            36,
+            47,
+            48,
+            49,
+            50,
+            52,
+            53,
+            55,
+            56
+          ]
+        },
+        "backend/src/server.ts": {
+          "blocks": [
+            "readJson()",
+            "http.createServer callback",
+            "if (req.method === 'POST' && req.url ==…)"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            14,
+            17,
+            18,
+            19,
+            20,
+            26,
+            27,
+            28,
+            29,
+            30
+          ],
+          "lines_miss": [
+            21,
+            22,
+            23,
+            24,
+            32,
+            33,
+            34,
+            35,
+            36,
+            38,
+            39,
+            40,
+            41,
+            42
+          ]
+        },
+        "frontend/src/App.tsx": {
+          "blocks": [
+            "App()",
+            "onPay()",
+            "else of if (!result.ok)",
+            "onChange callback"
+          ],
+          "lines_hit": [
+            13,
+            14,
+            15,
+            16,
+            17,
+            31,
+            32,
+            33,
+            34,
+            38,
+            39,
+            40,
+            43,
+            44,
+            46,
+            51,
+            52,
+            53,
+            54,
+            55,
+            56,
+            57,
+            58,
+            60,
+            61,
+            62,
+            63,
+            64,
+            65,
+            66,
+            67,
+            68,
+            69,
+            70
+          ],
+          "lines_miss": [
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            35,
+            36,
+            42,
+            47,
+            59
+          ]
+        },
+        "frontend/src/Heading.tsx": {
+          "blocks": [
+            "Heading()"
+          ],
+          "lines_hit": [
+            6,
+            7
+          ],
+          "lines_miss": []
+        },
+        "frontend/src/api.ts": {
+          "blocks": [
+            "post()",
+            "pay()"
+          ],
+          "lines_hit": [
+            12,
+            13,
+            14,
+            15,
+            16,
+            18,
+            29,
+            30,
+            31
+          ],
+          "lines_miss": [
+            21,
+            22,
+            23,
+            24,
+            26
+          ]
+        },
+        "frontend/src/format.ts": {
+          "blocks": [
+            "formatTotal()"
+          ],
+          "lines_hit": [
+            4,
+            5
+          ],
+          "lines_miss": []
+        }
+      }
+    },
+    {
+      "title": "coupon › apply valid coupon",
+      "id": "t_247e8c28dd68",
+      "status": "passed",
+      "frontend_blocks": 8,
+      "backend_blocks": 4,
+      "requests": [
+        "POST /api/coupons/apply 200"
+      ],
+      "files": {
+        "backend/src/coupons.ts": {
+          "blocks": [
+            "applyCoupon()"
+          ],
+          "lines_hit": [
+            21,
+            22,
+            23,
+            26,
+            29,
+            32,
+            33
+          ],
+          "lines_miss": [
+            24,
+            27,
+            30
+          ]
+        },
+        "backend/src/server.ts": {
+          "blocks": [
+            "readJson()",
+            "http.createServer callback",
+            "if (req.method === 'POST' && req.url ==…)"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            14,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "lines_miss": [
+            26,
+            27,
+            28,
+            29,
+            30,
+            32,
+            33,
+            34,
+            35,
+            36,
+            38,
+            39,
+            40,
+            41,
+            42
+          ]
+        },
+        "frontend/src/App.tsx": {
+          "blocks": [
+            "App()",
+            "onApply()",
+            "else of if (!result.ok)",
+            "onChange callback"
+          ],
+          "lines_hit": [
+            13,
+            14,
+            15,
+            16,
+            17,
+            19,
+            20,
+            21,
+            22,
+            23,
+            25,
+            26,
+            27,
+            51,
+            52,
+            53,
+            54,
+            55,
+            56,
+            57,
+            58,
+            59,
+            60,
+            61,
+            62,
+            63,
+            64,
+            66,
+            67,
+            68,
+            69,
+            70
+          ],
+          "lines_miss": [
+            24,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            38,
+            39,
+            40,
+            42,
+            43,
+            44,
+            46,
+            47,
+            65
+          ]
+        },
+        "frontend/src/Heading.tsx": {
+          "blocks": [
+            "Heading()"
+          ],
+          "lines_hit": [
+            6,
+            7
+          ],
+          "lines_miss": []
+        },
+        "frontend/src/api.ts": {
+          "blocks": [
+            "post()",
+            "applyCoupon()"
+          ],
+          "lines_hit": [
+            12,
+            13,
+            14,
+            15,
+            16,
+            18,
+            21,
+            22,
+            23,
+            26
+          ],
+          "lines_miss": [
+            24,
+            29,
+            30,
+            31
+          ]
+        },
+        "frontend/src/format.ts": {
+          "blocks": [
+            "formatTotal()"
+          ],
+          "lines_hit": [
+            4,
+            5
+          ],
+          "lines_miss": []
+        }
+      }
+    },
+    {
+      "title": "coupon › reject expired coupon",
+      "id": "t_fe2fb8097feb",
+      "status": "passed",
+      "frontend_blocks": 9,
+      "backend_blocks": 5,
+      "requests": [
+        "POST /api/coupons/apply 400"
+      ],
+      "files": {
+        "backend/src/coupons.ts": {
+          "blocks": [
+            "applyCoupon()",
+            "if (new Date(coupon.expires) < new Date…)"
+          ],
+          "lines_hit": [
+            21,
+            22,
+            23,
+            26,
+            27
+          ],
+          "lines_miss": [
+            24,
+            29,
+            30,
+            32,
+            33
+          ]
+        },
+        "backend/src/server.ts": {
+          "blocks": [
+            "readJson()",
+            "http.createServer callback",
+            "if (req.method === 'POST' && req.url ==…)"
+          ],
+          "lines_hit": [
+            11,
+            12,
+            13,
+            14,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "lines_miss": [
+            26,
+            27,
+            28,
+            29,
+            30,
+            32,
+            33,
+            34,
+            35,
+            36,
+            38,
+            39,
+            40,
+            41,
+            42
+          ]
+        },
+        "frontend/src/App.tsx": {
+          "blocks": [
+            "App()",
+            "onApply()",
+            "if (!result.ok)",
+            "onChange callback"
+          ],
+          "lines_hit": [
+            13,
+            14,
+            15,
+            16,
+            17,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            51,
+            52,
+            53,
+            54,
+            55,
+            56,
+            57,
+            58,
+            59,
+            60,
+            61,
+            62,
+            63,
+            64,
+            66,
+            67,
+            68,
+            69,
+            70
+          ],
+          "lines_miss": [
+            26,
+            27,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            38,
+            39,
+            40,
+            42,
+            43,
+            44,
+            46,
+            47,
+            65
+          ]
+        },
+        "frontend/src/Heading.tsx": {
+          "blocks": [
+            "Heading()"
+          ],
+          "lines_hit": [
+            6,
+            7
+          ],
+          "lines_miss": []
+        },
+        "frontend/src/api.ts": {
+          "blocks": [
+            "post()",
+            "applyCoupon()",
+            "if (!ok)"
+          ],
+          "lines_hit": [
+            12,
+            13,
+            14,
+            15,
+            16,
+            18,
+            21,
+            22,
+            23,
+            24,
+            26
+          ],
+          "lines_miss": [
+            29,
+            30,
+            31
+          ]
+        },
+        "frontend/src/format.ts": {
+          "blocks": [
+            "formatTotal()"
+          ],
+          "lines_hit": [
+            4,
+            5
+          ],
+          "lines_miss": []
+        }
+      }
+    }
+  ]
+}

@@ -267,6 +267,9 @@ pub struct RawProxy {
     pub upstream: Option<String>,
     #[serde(default, deserialize_with = "de::opt_string")]
     pub ready: Option<String>,
+    /// Longest wait for the dev server to answer `ready` with a 2xx.
+    #[serde(default = "dev_ready_timeout", deserialize_with = "de::num")]
+    pub ready_timeout_s: u64,
 }
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -511,6 +514,9 @@ fn test_timeout() -> u64 {
 }
 fn ready_timeout() -> u64 {
     30
+}
+fn dev_ready_timeout() -> u64 {
+    120
 }
 fn max_suggestions() -> u32 {
     10
