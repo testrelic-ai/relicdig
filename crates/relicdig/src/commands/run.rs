@@ -780,6 +780,7 @@ async fn run_mode(global: &Global, args: &RunArgs, out: &Out, manual: bool) -> R
             env: Vec::new(),
             tmp_dir: store.dir.join("tmp"),
             version: Default::default(),
+            shared_cases: Default::default(),
         }),
     };
 
