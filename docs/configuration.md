@@ -126,7 +126,7 @@ thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 | `frontend.mode` | `serve` \| `proxy` | `serve` | Serve static files, or front a dev server |
 | `frontend.serve.dir`, `.index` | path, string | `root`, `index.html` | Folder served in serve mode |
 | `frontend.proxy.start` / `.upstream` / `.ready` | command / URL / path | — / required / `/` | Dev server start command (optional if it is already running), its `http://` URL, and the path polled until it answers 2xx. `${PORT}` in either is a free port per stack |
-| `frontend.proxy.ready_timeout_s` | int | 120 | Longest wait for the dev server to answer `ready` |
+| `frontend.proxy.ready_timeout_s` | int | 120 | Longest wait for the dev server to answer `ready` (1–1800, like the backend's) |
 | `frontend.sourcemaps` | bool | true | Map generated JS back to `root` |
 | `frontend.keep_devtools_maps` | bool | false | Proxy mode: keep a rewritten source map on instrumented scripts for the browser's devtools (slower); by default the stale map comment is dropped |
 | `backend` | object or list | | One entry per backend process |

@@ -147,86 +147,48 @@ pub fn allow_prelude(header: &str, hash: &str) -> String {
         .join(", ")
 }
 
-fn attr_value(tag: &str, lower: &str, name: &str) -> Option<(usize, usize, char)> {
-    let mut from = 0;
-    while let Some(i) = lower[from..].find(name) {
-        let at = from + i;
-        let before_ok = at == 0 || lower.as_bytes()[at - 1].is_ascii_whitespace();
-        let mut p = at + name.len();
-        let bytes = tag.as_bytes();
-        while p < bytes.len() && bytes[p].is_ascii_whitespace() {
-            p += 1;
-        }
-        if before_ok && p < bytes.len() && bytes[p] == b'=' {
-            p += 1;
-            while p < bytes.len() && bytes[p].is_ascii_whitespace() {
-                p += 1;
-            }
-            let quote = *bytes.get(p)? as char;
-            if quote == '"' || quote == '\'' {
-                let start = p + 1;
-                let end = tag[start..].find(quote).map(|e| start + e)?;
-                return Some((start, end, quote));
-            }
-            let start = p;
-            let end = tag[start..]
-                .find(|c: char| c.is_ascii_whitespace() || c == '>')
-                .map(|e| start + e)
-                .unwrap_or(tag.len());
-            return Some((start, end, ' '));
-        }
-        from = at + name.len();
-    }
-    None
-}
-
-fn html_unescape(s: &str) -> String {
-    s.replace("&#39;", "'")
-        .replace("&#x27;", "'")
-        .replace("&apos;", "'")
-        .replace("&quot;", "\"")
-        .replace("&amp;", "&")
-}
-
 /// Rewrite every `<meta http-equiv="Content-Security-Policy" content="…">` tag.
-pub fn rewrite_meta(html: &str, hash: &str) -> String {
-    let lower = html.to_ascii_lowercase();
-    let mut out = String::with_capacity(html.len() + 128);
+///
+/// Only real start tags count: a `<meta` inside a comment, a script, a style
+/// or another raw-text element is left as it is. The document is bytes, so a
+/// page in any ASCII-compatible charset passes through unchanged; a policy
+/// that is not ASCII is left alone.
+pub fn rewrite_meta(html: &[u8], hash: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(html.len() + 128);
     let mut last = 0;
-    let mut from = 0;
-    while let Some(i) = lower[from..].find("<meta") {
-        let start = from + i;
-        let Some(end) = lower[start..].find('>').map(|e| start + e + 1) else {
-            break;
-        };
-        from = end;
-        let tag = &html[start..end];
-        let tag_lower = &lower[start..end];
-        let Some((hs, he, _)) = attr_value(tag, tag_lower, "http-equiv") else {
-            continue;
-        };
-        if !tag_lower[hs..he]
-            .trim()
-            .eq_ignore_ascii_case("content-security-policy")
-        {
+    for (tag, attrs) in crate::html::start_tags(html) {
+        if tag.name != "meta" {
             continue;
         }
-        let Some((cs, ce, quote)) = attr_value(tag, tag_lower, "content") else {
+        let value = |name: &str| attrs.iter().find(|a| a.name == name);
+        let is_csp = value("http-equiv").is_some_and(|a| {
+            html[a.value.0..a.value.1]
+                .trim_ascii()
+                .eq_ignore_ascii_case(b"content-security-policy")
+        });
+        let Some(content) = value("content").filter(|_| is_csp) else {
             continue;
         };
-        let policy = html_unescape(&tag[cs..ce]);
-        let mut new = allow_prelude(&policy, hash);
-        new = match quote {
-            '"' => new.replace('"', "&quot;"),
-            '\'' => new.replace('\'', "&#39;"),
-            _ => format!("\"{}\"", new.replace('"', "&quot;")),
+        let (cs, ce) = content.value;
+        if content.quote.is_none() && cs == ce {
+            continue; // a bare `content` with no value
+        }
+        let Ok(raw) = std::str::from_utf8(&html[cs..ce]) else {
+            continue;
         };
-        out.push_str(&html[last..start + cs]);
-        out.push_str(&new);
-        out.push_str(&html[start + ce..end]);
-        last = end;
+        if !raw.is_ascii() {
+            continue;
+        }
+        let new = allow_prelude(&crate::html::unescape(raw), hash);
+        let new = match content.quote {
+            Some(q) => crate::html::escape(&new, q),
+            None => format!("\"{}\"", crate::html::escape(&new, b'"')),
+        };
+        out.extend_from_slice(&html[last..cs]);
+        out.extend_from_slice(new.as_bytes());
+        last = ce;
     }
-    out.push_str(&html[last..]);
+    out.extend_from_slice(&html[last..]);
     out
 }
 
@@ -289,21 +251,66 @@ mod tests {
         );
     }
 
+    fn meta(html: &str) -> String {
+        String::from_utf8(rewrite_meta(html.as_bytes(), H)).unwrap()
+    }
+
+    #[test]
+    fn meta_samples_in_scripts_and_comments_are_left_alone() {
+        let sample = r#"<meta http-equiv="Content-Security-Policy" content="script-src 'self'">"#;
+        for page in [
+            format!("<head><script>const sample = '{sample}';</script></head>"),
+            format!("<head><!-- {sample} --></head>"),
+            format!("<head><textarea>{sample}</textarea></head>"),
+            format!("<head><script type=\"text/template\">`{sample}`</script></head>"),
+        ] {
+            assert_eq!(meta(&page), page);
+        }
+        // The real tag after a script sample is still rewritten.
+        let page = format!("<head><script>'{sample}'</script>{sample}</head>");
+        let want = format!(
+            "<head><script>'{sample}'</script>{}</head>",
+            sample.replace("'self'", "'self' 'sha256-abc='")
+        );
+        assert_eq!(meta(&page), want);
+    }
+
+    #[test]
+    fn meta_keeps_entities_escaped() {
+        // `&amp;` stays escaped, and `>` in another attribute does not end the tag.
+        let page = r#"<meta data-x="a > b" http-equiv="Content-Security-Policy" content="script-src 'self' https://x.test/?a=1&amp;b=2">"#;
+        assert_eq!(
+            meta(page),
+            r#"<meta data-x="a > b" http-equiv="Content-Security-Policy" content="script-src 'self' https://x.test/?a=1&amp;b=2 'sha256-abc='">"#
+        );
+    }
+
+    #[test]
+    fn meta_keeps_non_utf8_bytes() {
+        let page: &[u8] = b"<head><meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'self'\"><title>caf\xe9</title></head>";
+        let out = rewrite_meta(page, H);
+        assert!(out.ends_with(b"<title>caf\xe9</title></head>"));
+        assert!(
+            out.windows(b"'sha256-abc='".len())
+                .any(|w| w == b"'sha256-abc='")
+        );
+    }
+
     #[test]
     fn meta_tags() {
         let html = r#"<head><meta charset="utf-8"><META HTTP-EQUIV="Content-Security-Policy" CONTENT="script-src 'self'"><title>x</title>"#;
         assert_eq!(
-            rewrite_meta(html, H),
+            meta(html),
             r#"<head><meta charset="utf-8"><META HTTP-EQUIV="Content-Security-Policy" CONTENT="script-src 'self' 'sha256-abc='"><title>x</title>"#
         );
         let single =
             "<meta http-equiv='content-security-policy' content='script-src &#39;self&#39;'>";
         assert_eq!(
-            rewrite_meta(single, H),
+            meta(single),
             "<meta http-equiv='content-security-policy' content='script-src &#39;self&#39; &#39;sha256-abc=&#39;'>"
         );
         let other = r#"<meta name="viewport" content="width=device-width">"#;
-        assert_eq!(rewrite_meta(other, H), other);
+        assert_eq!(meta(other), other);
     }
 
     #[test]

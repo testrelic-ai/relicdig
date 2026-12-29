@@ -441,6 +441,55 @@ fn shop_vite_matches_golden() {
 }
 
 #[test]
+fn shop_vite_survives_a_dev_server_crash() {
+    if !enabled() {
+        eprintln!("skipped: set RELICDIG_E2E=1");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = tmp.path().join("dev-crash.marker");
+    let marker = marker.to_string_lossy().into_owned();
+    let (code, results) = run(
+        "shop-vite",
+        &["--filter", "coupon"],
+        &[("SHOP_DEV_CRASH_ONCE", &marker)],
+        &tmp.path().join("out"),
+    );
+    assert!(
+        std::path::Path::new(&marker).exists(),
+        "the drill crashed the dev server"
+    );
+    assert_eq!(code, 5, "a crashed dev server exits 5");
+    let tests = results["tests"].as_array().unwrap();
+    assert_eq!(tests.len(), 2);
+    assert_eq!(tests[0]["status"], "infra_error");
+    assert!(
+        tests[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("the frontend dev server exited during the test"),
+        "{}",
+        tests[0]["error"]
+    );
+    assert_eq!(
+        tests[1]["status"], "passed",
+        "the dev server restarted and the next test ran: {}",
+        tests[1]
+    );
+    let n = normalise(&results);
+    let after = n["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == tests[1]["title"])
+        .unwrap();
+    assert!(
+        after["frontend_blocks"].as_u64().unwrap() > 0,
+        "the restarted dev server's scripts are instrumented again: {after}"
+    );
+}
+
+#[test]
 fn shop_vite_hot_reloads_through_the_gateway() {
     if !enabled() {
         eprintln!("skipped: set RELICDIG_E2E=1");
@@ -506,4 +555,64 @@ fn shop_vite_hot_reloads_through_the_gateway() {
         "the session recorded the coupon form: {app}"
     );
     assert_eq!(session["backend_blocks"], 4, "{session}");
+}
+
+#[tokio::test]
+async fn shop_node_isolates_cases_declared_on_one_line() {
+    use rd_runner::{Playwright, Runner};
+    use std::fs;
+
+    if !enabled() {
+        return;
+    }
+    // Reuse the example's installed Playwright without changing its test suite.
+    let dir = tempfile::tempdir_in(root().join("examples/shop-node/tests")).unwrap();
+    let cwd = dir.path();
+    fs::write(
+        cwd.join("playwright.config.js"),
+        "module.exports = { testMatch: '**/selection.js', projects: [{ name: 'chromium' }] };",
+    )
+    .unwrap();
+    fs::write(
+        cwd.join("selection.js"),
+        r#"
+const { test } = require('@playwright/test');
+test.describe('checkout', () => {
+  for (const title of ['pay', 'pay [2] (A+B)']) {
+    test(title, async () => { require('fs').appendFileSync('executed.txt', title + '\n'); });
+  }
+});
+"#,
+    )
+    .unwrap();
+    let runner = Playwright {
+        cwd: cwd.to_owned(),
+        command: "npx playwright test".into(),
+        project: None,
+        base_url_env: "E2E_BASE_URL".into(),
+        env: vec![],
+        tmp_dir: cwd.join("tmp"),
+        version: Default::default(),
+        shared_cases: Default::default(),
+    };
+    let log = cwd.join("runner.log");
+    let tests = runner.list(&log).await.unwrap();
+    assert_eq!(tests.len(), 2);
+    assert_eq!(tests[0].line, tests[1].line);
+    for test in tests {
+        let outcome = runner
+            .run_one(
+                &test,
+                "http://127.0.0.1:9",
+                std::time::Duration::from_secs(60),
+                &log,
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome.status, rd_model::TestStatus::Passed, "{outcome:?}");
+        let marker = cwd.join("executed.txt");
+        let executed = fs::read_to_string(&marker).unwrap();
+        assert_eq!(format!("checkout › {}", executed.trim_end()), test.title);
+        fs::remove_file(marker).unwrap();
+    }
 }

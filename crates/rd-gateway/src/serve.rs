@@ -138,11 +138,10 @@ pub async fn serve(inner: &Inner, req: Request<Body>) -> Response {
     };
     let ctype = content_type(&file);
     if ctype.starts_with("text/html") {
-        let html = String::from_utf8_lossy(&data);
         return response(
             StatusCode::OK,
             ctype,
-            Bytes::from(inject_prelude(&html, &inner.prelude)),
+            Bytes::from(inject_prelude(&data, &inner.prelude)),
             head,
         );
     }

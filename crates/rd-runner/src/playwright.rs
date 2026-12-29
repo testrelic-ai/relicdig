@@ -3,8 +3,11 @@
 
 //! Playwright adapter, spawn mode: one Playwright process per test.
 
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -26,7 +29,9 @@ pub struct Playwright {
     /// Where JSON reports are written.
     pub tmp_dir: PathBuf,
     /// Playwright version from the last `--list` report.
-    pub version: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    pub version: Arc<Mutex<Option<String>>>,
+    /// IDs that need more than a file and line to select a single test.
+    pub shared_cases: Arc<Mutex<HashSet<String>>>,
 }
 
 /// Quote one argument for the platform shell.
@@ -205,6 +210,61 @@ pub fn parse_list(report: &Value, configured_project: Option<&str>) -> Vec<TestC
         .collect()
 }
 
+// Count before applying any RelicDig title filter. Playwright still sees
+// siblings that the user omitted from the run.
+fn shared_cases(tests: &[TestCase]) -> HashSet<String> {
+    fn location(t: &TestCase) -> (&str, u32) {
+        (&t.file, t.line)
+    }
+    let mut counts = HashMap::new();
+    for test in tests {
+        *counts.entry(location(test)).or_insert(0usize) += 1;
+    }
+    tests
+        .iter()
+        .filter(|t| counts[&location(t)] > 1)
+        .map(|t| t.id.clone())
+        .collect()
+}
+
+// Playwright test lists match literal title components, including describe
+// groups. Never interpolate user-provided titles into the shell command.
+fn test_list_entry(test: &TestCase) -> Result<String> {
+    let entry = format!("[{}] › {} › {}", test.project, test.file, test.title);
+    if entry.contains(['\r', '\n'])
+        || test
+            .title
+            .split(" › ")
+            .any(|part| part.is_empty() || part.trim() != part)
+    {
+        return Err(RunnerError::Spawn(format!(
+            "cannot select a single Playwright test at {}:{} with this title; use separate declaration lines",
+            test.file, test.line
+        )));
+    }
+    Ok(entry)
+}
+
+// A mixed trace cannot be separated after execution. Ignore dependency
+// projects, but never publish a sibling's traffic as the requested test's.
+fn checked_outcome(report: &Value, test: &TestCase) -> Result<Outcome> {
+    for spec in specs(report) {
+        if spec.file == test.file && spec.title == test.title {
+            continue;
+        }
+        if spec.tests.iter().any(|t| {
+            t["projectName"] == test.project
+                && t["results"].as_array().is_some_and(|r| !r.is_empty())
+        }) {
+            return Err(RunnerError::Spawn(format!(
+                "Playwright also ran '{}' while selecting '{}'; refusing to attribute mixed coverage",
+                spec.title, test.title
+            )));
+        }
+    }
+    Ok(parse_outcome(report, test))
+}
+
 fn first_error(v: &Value) -> Option<String> {
     let msg = v["error"]["message"].as_str().or_else(|| {
         v["errors"]
@@ -352,6 +412,7 @@ impl Runner for Playwright {
                 });
             }
         }
+        *self.shared_cases.lock().unwrap_or_else(|e| e.into_inner()) = shared_cases(&tests);
         Ok(tests)
     }
 
@@ -364,10 +425,27 @@ impl Runner for Playwright {
     ) -> Result<Outcome> {
         std::fs::create_dir_all(&self.tmp_dir)?;
         let report = self.report_path("run");
+        let shared = self
+            .shared_cases
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&test.id);
+        // Keep the file alive until the child exits, including on Windows.
+        let list;
+        let selector = if shared {
+            list = tempfile::NamedTempFile::new_in(&self.tmp_dir)?;
+            writeln!(list.as_file(), "{}", test_list_entry(test)?)?;
+            format!(
+                "--test-list={}",
+                quote(&std::path::absolute(list.path())?.to_string_lossy())
+            )
+        } else {
+            quote(&format!("{}:{}", test.file, test.line))
+        };
         let line = format!(
             "{} {} --project={} --reporter=json --retries=0 --workers=1",
             self.command,
-            quote(&format!("{}:{}", test.file, test.line)),
+            selector,
             quote(&test.project)
         );
         let env = self.base_env(base_url, &report);
@@ -384,7 +462,7 @@ impl Runner for Playwright {
             });
         };
         match Self::read_report(&report) {
-            Some(json) => Ok(parse_outcome(&json, test)),
+            Some(json) => checked_outcome(&json, test),
             None => Ok(Outcome {
                 status: TestStatus::Failed,
                 duration_ms: started.elapsed().as_millis() as u64,
@@ -467,6 +545,37 @@ mod tests {
             bad.error.as_deref(),
             Some("Error: expect(locator).toHaveText(expected)")
         );
+    }
+
+    #[test]
+    fn shared_location_uses_literal_project_file_and_nested_title() {
+        let mut json = report();
+        let specs = &mut json["suites"][0]["suites"][0]["specs"];
+        specs[1]["line"] = json!(6);
+        specs[1]["title"] = json!("guest pays with card [2] (A+B) $5");
+        let tests = parse_list(&json, None);
+        assert_eq!(shared_cases(&tests).len(), 2);
+        assert_eq!(
+            test_list_entry(&tests[1]).unwrap(),
+            "[chromium] › checkout.spec.js › checkout › guest pays with card [2] (A+B) $5"
+        );
+        assert!(checked_outcome(&json, &tests[0]).is_err());
+        json["suites"][0]["suites"][0]["specs"][1]["tests"][0]["results"] = json!([]);
+        assert_eq!(
+            checked_outcome(&json, &tests[0]).unwrap().status,
+            TestStatus::Passed
+        );
+    }
+
+    #[test]
+    fn separate_locations_and_invalid_list_entries() {
+        let mut tests = parse_list(&report(), None);
+        assert!(shared_cases(&tests).is_empty());
+        tests[1].line = tests[0].line;
+        tests[1].file = "other.spec.js".into();
+        assert!(shared_cases(&tests).is_empty());
+        tests[1].title = "one\nother.spec.js".into();
+        assert!(test_list_entry(&tests[1]).is_err());
     }
 
     #[test]
