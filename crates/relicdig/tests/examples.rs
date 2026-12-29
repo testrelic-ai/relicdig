@@ -556,3 +556,63 @@ fn shop_vite_hot_reloads_through_the_gateway() {
     );
     assert_eq!(session["backend_blocks"], 4, "{session}");
 }
+
+#[tokio::test]
+async fn shop_node_isolates_cases_declared_on_one_line() {
+    use rd_runner::{Playwright, Runner};
+    use std::fs;
+
+    if !enabled() {
+        return;
+    }
+    // Reuse the example's installed Playwright without changing its test suite.
+    let dir = tempfile::tempdir_in(root().join("examples/shop-node/tests")).unwrap();
+    let cwd = dir.path();
+    fs::write(
+        cwd.join("playwright.config.js"),
+        "module.exports = { testMatch: '**/selection.js', projects: [{ name: 'chromium' }] };",
+    )
+    .unwrap();
+    fs::write(
+        cwd.join("selection.js"),
+        r#"
+const { test } = require('@playwright/test');
+test.describe('checkout', () => {
+  for (const title of ['pay', 'pay [2] (A+B)']) {
+    test(title, async () => { require('fs').appendFileSync('executed.txt', title + '\n'); });
+  }
+});
+"#,
+    )
+    .unwrap();
+    let runner = Playwright {
+        cwd: cwd.to_owned(),
+        command: "npx playwright test".into(),
+        project: None,
+        base_url_env: "E2E_BASE_URL".into(),
+        env: vec![],
+        tmp_dir: cwd.join("tmp"),
+        version: Default::default(),
+        shared_cases: Default::default(),
+    };
+    let log = cwd.join("runner.log");
+    let tests = runner.list(&log).await.unwrap();
+    assert_eq!(tests.len(), 2);
+    assert_eq!(tests[0].line, tests[1].line);
+    for test in tests {
+        let outcome = runner
+            .run_one(
+                &test,
+                "http://127.0.0.1:9",
+                std::time::Duration::from_secs(60),
+                &log,
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome.status, rd_model::TestStatus::Passed, "{outcome:?}");
+        let marker = cwd.join("executed.txt");
+        let executed = fs::read_to_string(&marker).unwrap();
+        assert_eq!(format!("checkout › {}", executed.trim_end()), test.title);
+        fs::remove_file(marker).unwrap();
+    }
+}
