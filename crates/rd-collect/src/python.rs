@@ -36,11 +36,13 @@ const AGENT_TIMEOUT: Duration = Duration::from_secs(60);
 struct FileLines {
     executed: Vec<u32>,
     executable: Vec<u32>,
+    positions: Option<Vec<usize>>,
 }
 
 pub struct PythonCollector {
     start: String,
     proc: Option<Proc>,
+    bytecode: Option<tempfile::TempDir>,
     agent_port: u16,
     token: String,
     root: PathBuf,
@@ -112,6 +114,7 @@ pub fn files_from_snapshot(body: &str, root: &Path) -> Result<Vec<LineHits>> {
             path,
             executed: lines.executed,
             executable: lines.executable,
+            positions: lines.positions,
         });
     }
     Ok(files)
@@ -123,6 +126,7 @@ impl PythonCollector {
         PythonCollector {
             start,
             proc: None,
+            bytecode: None,
             agent_port: 0,
             token: String::new(),
             root: PathBuf::new(),
@@ -208,7 +212,7 @@ impl PythonCollector {
                     )
                 } else {
                     format!(
-                        "RelicDig's Python agent did not answer on 127.0.0.1:{}. It starts in the process that imports code from {}: check that the start command runs Python without -I or -E (which ignore PYTHONPATH) and that `root` holds the app's modules",
+                        "RelicDig's Python agent did not answer on 127.0.0.1:{}. It requires a Python process that binds the application port through Python sockets and imports code from {}: check that the start command runs Python without -I or -E (which ignore PYTHONPATH) and that `root` holds the app's modules",
                         self.agent_port,
                         ctx.root.display()
                     )
@@ -248,6 +252,15 @@ impl Collector for PythonCollector {
         env.push(("RELICDIG_AGENT_PORT".into(), self.agent_port.to_string()));
         env.push(("RELICDIG_SOURCE".into(), ctx.root.display().to_string()));
         env.push(("RELICDIG_TOKEN".into(), self.token.clone()));
+        // CPython accepts cached code compiled with -X no_debug_ranges even
+        // when ranges are enabled again. -B only prevents writes, not reads.
+        // Isolate this launch (including any children) from previous caches.
+        let cache = tempfile::tempdir()?;
+        env.push((
+            "PYTHONPYCACHEPREFIX".into(),
+            cache.path().display().to_string(),
+        ));
+        self.bytecode = Some(cache);
         // Without this, Python buffers the app's output and a crash loses the log tail.
         if !ctx.env.iter().any(|(k, _)| k == "PYTHONUNBUFFERED")
             && std::env::var_os("PYTHONUNBUFFERED").is_none()
@@ -281,6 +294,7 @@ impl Collector for PythonCollector {
         if let Some(mut p) = self.proc.take() {
             p.kill().await;
         }
+        self.bytecode = None;
         Ok(())
     }
 }
@@ -340,6 +354,7 @@ mod tests {
                 path: inside,
                 executed: vec![3, 4],
                 executable: vec![1, 3, 4, 5],
+                positions: None,
             }]
         );
         assert!(files_from_snapshot("[]", &root).is_err());

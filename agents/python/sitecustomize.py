@@ -30,7 +30,16 @@ def _relicdig_chain_load():
     if spec is None or spec.loader is None:
         return
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    previous = _sys.modules.get("sitecustomize")
+    _sys.modules["sitecustomize"] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        if previous is None:
+            _sys.modules.pop("sitecustomize", None)
+        else:
+            _sys.modules["sitecustomize"] = previous
+        raise
 
 
 if _os.environ.get("RELICDIG_AGENT_PORT"):

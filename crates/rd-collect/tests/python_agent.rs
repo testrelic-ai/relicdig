@@ -242,3 +242,159 @@ async fn an_old_coverage_is_a_missing_requirement() {
     }
     c.stop().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn in_root_launcher_leaves_the_agent_for_the_server() {
+    if !enabled() {
+        return;
+    }
+    let dir = project();
+    std::fs::write(
+        dir.path().join("app/launcher.py"),
+        format!("import time\ntime.sleep(0.5)\n{SPAWNS}"),
+    )
+    .unwrap();
+    let ctx = ctx(dir.path(), Vec::new());
+    let mut c = PythonCollector::new(format!("{} -m app.launcher", python()));
+    c.start(&ctx).await.unwrap();
+    check_requests(&mut c, &ctx).await;
+    c.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shadowed_sitecustomize_is_registered_and_runs_once() {
+    if !enabled() {
+        return;
+    }
+    let dir = project();
+    std::fs::write(
+        dir.path().join("sitecustomize.py"),
+        r#"from typing import get_type_hints
+class Settings:
+    fallback: 'Settings'
+assert get_type_hints(Settings)['fallback'] is Settings
+with open('hook-count', 'a') as marker:
+    marker.write('x')
+"#,
+    )
+    .unwrap();
+    let ctx = ctx(
+        dir.path(),
+        vec![("PYTHONPATH".into(), dir.path().display().to_string())],
+    );
+    let mut c = PythonCollector::new(format!("{} -m app.server", python()));
+    c.start(&ctx).await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("hook-count")).unwrap(),
+        "x"
+    );
+    c.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shared_line_positions_are_scoped_to_the_request() {
+    if !enabled() {
+        return;
+    }
+    let dir = project();
+    let shared = "def one(): return 42\ndef factory():\n    return lambda: 17\ndef choose(ok):\n    if ok: return 23\n    return 0\n";
+    std::fs::write(dir.path().join("app/shared.py"), shared).unwrap();
+    // A normal import accepts this bytecode even though it has no columns.
+    // The collector must still distinguish bodies sharing a source line.
+    assert!(
+        std::process::Command::new(python())
+            .current_dir(dir.path())
+            .env_remove("PYTHONPYCACHEPREFIX")
+            .args(["-X", "no_debug_ranges", "-m", "py_compile", "app/shared.py"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let server = SERVER.replace(
+        "def greet(name):",
+        r#"def greet(name):
+    global stored
+    from app import shared
+    if name == 'create':
+        stored = shared.factory()
+        assert shared.choose(False) == 0
+    else:
+        assert stored() == 17 and shared.one() == 42 and shared.choose(True) == 23"#,
+    );
+    std::fs::write(dir.path().join("app/server.py"), server).unwrap();
+    let ctx = ctx(dir.path(), Vec::new());
+    let mut c = PythonCollector::new(format!("{} -m app.server", python()));
+    c.start(&ctx).await.unwrap();
+    for action in ["create", "call", "call"] {
+        c.reset().await.unwrap();
+        let response = request(ctx.app_port, &format!("GET /{action} HTTP/1.1")).await;
+        assert!(response.contains("200 OK"), "{response}");
+        let RawBackendCoverage::Lines { files } = c.snapshot().await.unwrap() else {
+            panic!("not line coverage");
+        };
+        let file = files
+            .iter()
+            .find(|f| f.path.ends_with("shared.py"))
+            .unwrap();
+        let points = file.positions.as_ref().unwrap();
+        for literal in ["42", "17", "23"] {
+            let offset = shared.find(literal).unwrap();
+            assert_eq!(
+                points.iter().any(|p| (offset..offset + 2).contains(p)),
+                action == "call",
+                "{action} {literal} {points:?}"
+            );
+        }
+        assert_eq!(
+            points.contains(&shared.find("lambda").unwrap()),
+            action == "create"
+        );
+    }
+    c.stop().await.unwrap();
+}
+
+// Exercise a real TCP server even if the OS or Python build cannot
+// tell us whether the bound socket is listening.
+async fn check_portable_listener(setup: &str) {
+    let dir = project();
+    // Keep server.py unchanged so check_requests verifies its original line numbers.
+    std::fs::write(
+        dir.path().join("portable.py"),
+        format!("{setup}\nfrom app.server import main\nmain()\n"),
+    )
+    .unwrap();
+    let ctx = ctx(dir.path(), Vec::new());
+    let mut c = PythonCollector::new(format!("{} -m portable", python()));
+    c.start(&ctx).await.unwrap();
+    check_requests(&mut c, &ctx).await;
+    c.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn absent_acceptconn_does_not_hide_the_server() {
+    if enabled() {
+        check_portable_listener(
+            "import socket\nif hasattr(socket, 'SO_ACCEPTCONN'): del socket.SO_ACCEPTCONN",
+        )
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unsupported_acceptconn_does_not_hide_the_server() {
+    if !enabled() {
+        return;
+    }
+    let setup = r#"import errno
+import socket
+
+class PortableSocket(socket.socket):
+    def getsockopt(self, level, option, *args):
+        if level == socket.SOL_SOCKET and option == getattr(socket, "SO_ACCEPTCONN", None):
+            raise OSError(errno.ENOPROTOOPT, "Protocol not available")
+        return super().getsockopt(level, option, *args)
+
+socket.socket = PortableSocket
+"#;
+    check_portable_listener(setup).await;
+}

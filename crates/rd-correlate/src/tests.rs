@@ -404,3 +404,25 @@ fn base64_and_vlq_round_trip() {
     vlq(1000, &mut s);
     assert_eq!(s, "jBw+B");
 }
+
+#[test]
+fn python_shared_lines_need_body_evidence() {
+    let text = "def unused(): raise AssertionError()\ndef factory():\n    return lambda: 42\ndef choose(ok):\n    if ok: return 1\n    return 0\n";
+    let file = scan_source("api", "shared.py", Lang::Python, text).unwrap();
+    let run = |lines: &[u32], needles: &[&str]| {
+        let points: Vec<_> = needles.iter().map(|s| text.find(s).unwrap()).collect();
+        correlate_python(&file, lines, &[1, 2, 3, 4, 5, 6], Some(&points))
+    };
+    assert!(run(&[1, 2, 4], &[]).is_empty());
+    assert_eq!(names(&file, &run(&[1], &["raise"])), ["unused()"]);
+    assert_eq!(names(&file, &run(&[3], &["lambda"])), ["factory()"]);
+    assert_eq!(names(&file, &run(&[3], &["42"])), ["<lambda>"]);
+    let both = run(&[3], &["lambda", "42"]);
+    assert_eq!(names(&file, &both), ["factory()", "<lambda>"]);
+    assert_eq!(both.lines_hit, [2, 3]);
+    assert_eq!(names(&file, &run(&[5, 6], &["ok:"])), ["choose()"]);
+    assert_eq!(
+        names(&file, &run(&[5], &["ok:", "1"])),
+        ["choose()", "if (ok)"]
+    );
+}

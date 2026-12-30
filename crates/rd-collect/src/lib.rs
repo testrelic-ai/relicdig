@@ -108,6 +108,9 @@ pub struct LineHits {
     pub path: PathBuf,
     pub executed: Vec<u32>,
     pub executable: Vec<u32>,
+    /// Executed UTF-8 byte positions on potentially shared lines.
+    #[serde(default)]
+    pub positions: Option<Vec<usize>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
