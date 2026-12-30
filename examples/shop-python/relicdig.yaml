@@ -1,0 +1,14 @@
+# RelicDig example: static frontend (serve mode), FastAPI backend, Playwright tests.
+version: 1
+project: shop-python
+frontend: { root: frontend/src }
+backend:
+  name: api
+  root: app
+  runtime: python
+  # One process, no reloader: RelicDig measures the process that imports `app`.
+  start: python -m uvicorn app.main:app --port ${PORT} --workers 1
+  routes: [/api]
+e2e: { root: tests }
+# The crash drill is only for RelicDig's own tests.
+exclude: ["**/crash_drill.py"]

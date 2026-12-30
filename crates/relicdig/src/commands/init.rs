@@ -149,6 +149,7 @@ pub fn run(global: &Global, args: &InitArgs, out: &Out) -> Result<Code> {
             ],
         )
     });
+    let be = be.or_else(|| cwd.join("app/main.py").is_file().then(|| "app".to_owned()));
     // A .NET repository often keeps the app under src/<Name>/.
     let be = be.or_else(|| {
         let app = app_csproj(&cwd.join("src"))?;
@@ -190,7 +191,22 @@ pub fn run(global: &Global, args: &InitArgs, out: &Out) -> Result<Code> {
             || dir.join("app").is_dir() && has_ext(&dir.join("app"), "py")
         {
             runtime = rd_config::Runtime::Python;
-            start = Some("uvicorn main:app --port ${PORT} --workers 1".to_string());
+            // The backend command runs from the project root. Only interpolate
+            // module components that are safe in the shell command.
+            let module = ["main.py", "app/main.py"]
+                .into_iter()
+                .find(|file| dir.join(file).is_file())
+                .map(|file| rel(&cwd, &dir.join(file)))
+                .filter(|path| {
+                    path.trim_end_matches(".py").split('/').all(|part| {
+                        !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_')
+                    })
+                })
+                .map(|path| path.trim_end_matches(".py").replace('/', "."))
+                .unwrap_or_else(|| "main".into());
+            start = Some(format!(
+                "python -m uvicorn {module}:app --port ${{PORT}} --workers 1"
+            ));
         } else {
             let js = [
                 "server.js",

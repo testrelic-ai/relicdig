@@ -1,0 +1,4 @@
+# The example backend, and coverage.py for RelicDig's Python agent (it needs coverage>=7.4).
+fastapi==0.168.0
+uvicorn==0.57.0
+coverage==7.18.0

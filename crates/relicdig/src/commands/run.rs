@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use rd_collect::{DotnetApp, RawBackendCoverage, V8Script};
-use rd_correlate::{correlate_blocks, correlate_frontend, correlate_v8};
+use rd_collect::{DotnetApp, LineHits, RawBackendCoverage, V8Script};
+use rd_correlate::{correlate_blocks, correlate_frontend, correlate_python, correlate_v8};
 use rd_gateway::{Gateway, WindowData};
 use rd_model::{
     BackendInfo, FileCoverage, Results, RunInfo, RunnerInfo, Telemetry, TestResult, TestStatus,
@@ -181,7 +181,22 @@ fn correlate(
                     }
                 }
             }
-            RawBackendCoverage::Lines { .. } => {}
+            RawBackendCoverage::Lines { files: line_files } => {
+                let by_path: HashMap<String, &LineHits> =
+                    line_files.iter().map(|h| (path_key(&h.path), h)).collect();
+                for f in files {
+                    let Some((abs, _)) = texts.by_id.get(&f.id) else {
+                        continue;
+                    };
+                    if let Some(h) = by_path.get(&path_key(abs)) {
+                        let c =
+                            correlate_python(f, &h.executed, &h.executable, h.positions.as_deref());
+                        if !c.is_empty() {
+                            cov.insert(f.id.clone(), c);
+                        }
+                    }
+                }
+            }
         }
     }
     cov

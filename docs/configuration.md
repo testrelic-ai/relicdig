@@ -96,7 +96,7 @@ backend:
   - name: api
     source: api
     root: src
-    runtime: python              # node | dotnet | python (python arrives in M5)
+    runtime: python              # node | dotnet | python
     start: uvicorn app.main:app --port ${PORT} --workers 1
     routes: [/api, /auth]
     env: { DATABASE_URL: "${API_DB_URL}" }
@@ -131,10 +131,10 @@ thresholds: { frontend_blocks: 60, backend_blocks: 70 }
 | `frontend.keep_devtools_maps` | bool | false | Proxy mode: keep a rewritten source map on instrumented scripts for the browser's devtools (slower); by default the stale map comment is dropped |
 | `backend` | object or list | | One entry per backend process |
 | `backend[].name` | string | `backend` | Used in logs and reports |
-| `backend[].runtime` | `node` \| `dotnet` \| `python` | required | `python` arrives in M5 |
+| `backend[].runtime` | `node` \| `dotnet` \| `python` | required | Python: see [Python backends](#python-backends) |
 | `backend[].entry` | path | | Node: started as `node --inspect-brk=... <entry>` (relative to the source). A TypeScript entry works with a loader, e.g. `env: { NODE_OPTIONS: "--import tsx" }`: coverage maps back to the `.ts` files through the loader's inline source maps. .NET (required): the app's `.csproj`, built with probes into `.relicdig/dotnet/<name>/` and started as `dotnet <app>.dll` from the project's folder |
-| `backend[].ready_timeout_s` | int | 30 | Longest wait for the backend's inspector and port (raise it for servers that migrate a database at start-up) |
-| `backend[].start` | command | | Any start command; Node uses the bootloader. Not for .NET, which RelicDig builds and starts itself |
+| `backend[].ready_timeout_s` | int | 30 | Longest wait for the backend's inspector (Node) or agent (Python) and its port (raise it for servers that migrate a database at start-up) |
+| `backend[].start` | command | | Any start command, run by the shell from the source's folder; Node uses the bootloader. Required for Python ([below](#python-backends)). Not for .NET, which RelicDig builds and starts itself |
 | `backend[].port` | int | allocated | Exposed as `${PORT}` |
 | `backend[].routes` | list | `[/api]` | Path prefixes forwarded to this backend, matched on whole segments (`/api` never matches `/api.js`) |
 | `backend[].env` | map | | Extra env vars; `${RD_WORKER}` is the worker index |
@@ -177,6 +177,29 @@ frontend:
 - **Inline `<script>` blocks** in HTML are not instrumented; code in modules is.
 
 `relicdig serve` starts the same stack with no tests: use the app in a browser through the gateway and press Enter to write a report of everything you did. [`examples/shop-vite`](https://github.com/testrelic-ai/relicdig/tree/main/examples/shop-vite) is a Vite + React + TypeScript frontend with a TypeScript backend run by `tsx`; see [decision 0011](decisions/0011-proxy-mode.md).
+
+## Python backends
+
+`runtime: python` measures a Python backend per test with coverage.py ([decision 0012](decisions/0012-python-backends.md)). The app needs no change.
+
+```yaml
+backend:
+  name: api
+  root: app                      # the app's own code: only files under it are measured
+  runtime: python
+  start: python -m uvicorn app.main:app --port ${PORT} --workers 1
+  routes: [/api]
+  # env: { RELICDIG_COVERAGE_CONCURRENCY: gevent }   # gevent or eventlet apps only
+```
+
+- **Project discovery.** For a project with `app/main.py`, `relicdig init` can generate the command above. Check the module path and change the name after `:` if your ASGI object is named differently.
+- **Bytecode cache.** Each measured backend gets a temporary `PYTHONPYCACHEPREFIX` shared with its children. This keeps cached bytecode compiled without debug ranges from hiding executed inline code. The project’s existing cache stays untouched. Avoid overriding the prefix in the start command.
+- **coverage.py 7.4 or later** must be installed in the Python environment the start command uses (`pip install "coverage>=7.4"`). Without it the backend stops at start-up with one line that names that Python and the `pip` command to run, and `relicdig run` exits with code 3.
+- **The start command** runs through the shell from the source's folder, with `${PORT}` filled in. The server must listen on `127.0.0.1:${PORT}`. RelicDig puts its MIT agent in front of any `PYTHONPATH` you set, so don't start Python with `-I` or `-E`, which ignore `PYTHONPATH`. Unless you set `PYTHONUNBUFFERED`, it is set to `1`, so a crash's last log lines are not lost in a buffer.
+- **One process.** RelicDig waits for a process that imports code from `root` and holds the Python socket listening on `${PORT}`. A launcher may live inside `root` and start the server in a child. If a native server bypasses Python socket binding, use a Python socket server such as Uvicorn with `--loop asyncio`. Run one worker and no reloader: `uvicorn --workers 1` without `--reload`, `gunicorn -w 1`, `flask run --no-reload`, `manage.py runserver --noreload`. A second worker is not measured, and the requests it serves are lost from the report.
+- **Concurrency.** Threads and asyncio need nothing. gevent and eventlet apps set `RELICDIG_COVERAGE_CONCURRENCY` in the backend's `env` (comma-separated); it becomes coverage.py's `concurrency` option.
+- **Lines** come from coverage.py: a line that ran is hit, a statement that didn't run is missed, and module-level code (imports, class bodies, decorators, route registration) is neutral. A `def` line is hit when its function ran. For one-line functions, lambdas and inline branches, use CPython 3.12+ with debug ranges enabled and a free monitoring slot (3 or 4). RelicDig checks which body instructions ran. Without that evidence, shared bodies can appear missed and the agent logs a warning.
+- Your own coverage settings (`.coveragerc`, `setup.cfg`, `pyproject.toml`) are not read.
 
 ## AI-suggested tests
 
