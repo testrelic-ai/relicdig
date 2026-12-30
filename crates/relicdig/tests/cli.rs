@@ -284,3 +284,30 @@ fn suggest_with_a_mock_provider_writes_suggestions_and_the_report() {
         );
     }
 }
+
+#[test]
+fn init_discovers_python_and_starts_from_project_root() {
+    for (root, module) in [
+        ("app", "app.main"),
+        ("backend", "backend.main"),
+        ("api/app", "api.app.main"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(root);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.py"), "app = None\n").unwrap();
+        for format in ["yaml", "json", "txt"] {
+            bin()
+                .current_dir(tmp.path())
+                .args(["init", "--force", "--format", format])
+                .assert()
+                .success();
+            let config =
+                std::fs::read_to_string(tmp.path().join(format!("relicdig.{format}"))).unwrap();
+            assert!(
+                config.contains(&format!("python -m uvicorn {module}:app ")),
+                "{config}"
+            );
+        }
+    }
+}

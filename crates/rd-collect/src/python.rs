@@ -42,6 +42,7 @@ struct FileLines {
 pub struct PythonCollector {
     start: String,
     proc: Option<Proc>,
+    bytecode: Option<tempfile::TempDir>,
     agent_port: u16,
     token: String,
     root: PathBuf,
@@ -125,6 +126,7 @@ impl PythonCollector {
         PythonCollector {
             start,
             proc: None,
+            bytecode: None,
             agent_port: 0,
             token: String::new(),
             root: PathBuf::new(),
@@ -250,6 +252,15 @@ impl Collector for PythonCollector {
         env.push(("RELICDIG_AGENT_PORT".into(), self.agent_port.to_string()));
         env.push(("RELICDIG_SOURCE".into(), ctx.root.display().to_string()));
         env.push(("RELICDIG_TOKEN".into(), self.token.clone()));
+        // CPython accepts cached code compiled with -X no_debug_ranges even
+        // when ranges are enabled again. -B only prevents writes, not reads.
+        // Isolate this launch (including any children) from previous caches.
+        let cache = tempfile::tempdir()?;
+        env.push((
+            "PYTHONPYCACHEPREFIX".into(),
+            cache.path().display().to_string(),
+        ));
+        self.bytecode = Some(cache);
         // Without this, Python buffers the app's output and a crash loses the log tail.
         if !ctx.env.iter().any(|(k, _)| k == "PYTHONUNBUFFERED")
             && std::env::var_os("PYTHONUNBUFFERED").is_none()
@@ -283,6 +294,7 @@ impl Collector for PythonCollector {
         if let Some(mut p) = self.proc.take() {
             p.kill().await;
         }
+        self.bytecode = None;
         Ok(())
     }
 }
