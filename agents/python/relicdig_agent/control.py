@@ -7,7 +7,7 @@ time, so all coverage data is read and erased from this one thread.
 
 - ``GET /health``: liveness, with the process ID and coverage.py's core.
 - ``POST /reset``: forget everything measured so far.
-- ``GET /snapshot``: ``{"<abs path>": {"executed": [...], "executable": [...]}}``
+- ``GET /snapshot``: ``{"<abs path>": {"executed": [...], "executable": [...], "positions": [...]}}``
   for every file under the backend root that ran since the last reset.
 
 Reset does not stop and restart coverage.py: called from this thread, a
@@ -26,6 +26,8 @@ import socketserver
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+
+from . import positions
 
 
 class Agent:
@@ -58,6 +60,7 @@ class Agent:
     def reset(self):
         with self.lock:
             self.cov.get_data().erase()
+            positions.reset()
             monitoring = getattr(sys, "monitoring", None)
             if monitoring is not None:
                 monitoring.restart_events()
@@ -72,6 +75,7 @@ class Agent:
                     continue
                 out[path] = {
                     "executed": sorted(lines),
+                    "positions": positions.snapshot(path),
                     "executable": self._statements(path),
                 }
             return out

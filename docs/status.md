@@ -51,7 +51,7 @@ The v1 build plan has ten milestones in strict order (see the build spec). This 
 - Only local sources; Git sources, `auth`, `publish` and `impact` report the milestone that delivers them.
 - Inline `<script>` blocks in HTML are not instrumented, and webpack's `eval` devtools cannot be (decision 0011).
 - Node, .NET and Python backends; one worker; spawn mode only.
-- Python backends run as one process (one worker, no reloader). A lambda that shares its line with other code counts as run when that line ran. gevent and eventlet apps are not tested yet.
+- Python backends run as one process (one worker, no reloader). Shared-line attribution uses CPython 3.12+ instruction positions (see [configuration](configuration.md)). gevent and eventlet apps are not tested yet.
 - .NET backends are block-precise (a line takes the status of the block that owns it, as on the frontend); VB.NET, F# and Razor files are not measured; `dotnet test` runs in VSTest mode, not the Microsoft.Testing.Platform mode.
 - Report size budget: a synthetic 2,000-test × 3,000-file report (25 MB `data.js`) opened in 1.1 s in headless Chromium on a 32-thread desktop, with every view working; it has not been measured on a typical laptop.
 - Scan budget (10,000 files, 100,000 blocks, release build, `RAYON_NUM_THREADS=4`): **warm 0.59 s** (budget 1 s, met); **cold 5.9 s** (budget 5 s, not met). On 32 threads, cold is 4.3 s. Most of the cold time is writing one cache file per source file on Windows; a single packed cache per scan is the planned fix.

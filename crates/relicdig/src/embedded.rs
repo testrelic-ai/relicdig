@@ -34,6 +34,10 @@ const AGENTS: &[(&str, &str)] = &[
         "python/relicdig_agent/control.py",
         include_str!("../../../agents/python/relicdig_agent/control.py"),
     ),
+    (
+        "python/relicdig_agent/positions.py",
+        include_str!("../../../agents/python/relicdig_agent/positions.py"),
+    ),
     ("LICENSE-MIT", include_str!("../../../agents/LICENSE-MIT")),
 ];
 
