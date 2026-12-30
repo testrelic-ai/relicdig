@@ -299,6 +299,17 @@ async fn shared_line_positions_are_scoped_to_the_request() {
     let dir = project();
     let shared = "def one(): return 42\ndef factory():\n    return lambda: 17\ndef choose(ok):\n    if ok: return 23\n    return 0\n";
     std::fs::write(dir.path().join("app/shared.py"), shared).unwrap();
+    // A normal import accepts this bytecode even though it has no columns.
+    // The collector must still distinguish bodies sharing a source line.
+    assert!(
+        std::process::Command::new(python())
+            .current_dir(dir.path())
+            .env_remove("PYTHONPYCACHEPREFIX")
+            .args(["-X", "no_debug_ranges", "-m", "py_compile", "app/shared.py"])
+            .status()
+            .unwrap()
+            .success()
+    );
     let server = SERVER.replace(
         "def greet(name):",
         r#"def greet(name):
